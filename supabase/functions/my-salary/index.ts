@@ -40,7 +40,7 @@ Deno.serve(async(req:Request)=>{
   const body=await req.json().catch(()=>({}));
   const month=typeof body.month==="string"&&/^\d{4}-(0[1-9]|1[0-2])$/.test(body.month)?body.month:currentMonth();
   const todayDate=today(),monthStart=month+"-01",monthEnd=month+"-31",malusStart=month==="2026-11"?"2026-11-10":monthStart,attendanceKey="local:cc_attendance_"+profile.employee_id;
-  const {data:rows,error:stateError}=await admin.from("crm_state").select("state_key,payload").in("state_key",["employees","kpiRows","controlRules",attendanceKey]);
+  const {data:rows,error:stateError}=await admin.from("crm_state").select("state_key,payload").in("state_key",["employees","kpiRows","controlRules","qualityHistory",attendanceKey]);
   if(stateError)throw stateError;
   const state=Object.fromEntries((rows||[]).map((row:any)=>[row.state_key,row.payload]));
   const employee=(Array.isArray(state.employees)?state.employees:[]).find((item:any)=>String(item?.id)===String(profile.employee_id));
@@ -50,7 +50,7 @@ Deno.serve(async(req:Request)=>{
   const configured={
     base:baseSalary,rdvTarget:target,rdv0:money(rules.rdv0),rdv1:money(rules.rdv1),rdv2:money(rules.rdv2),
     lateGreen:money(rules.lateGreen),lateOrange:money(rules.lateOrange),lateRed:money(rules.lateRed),
-    absenceHalf:money(rules.absenceHalf),absenceFull:money(rules.absenceFull),rdvBonusPerExtra:money(rules.rdvBonusPerExtra,10000)
+    absenceHalf:money(rules.absenceHalf),absenceFull:money(rules.absenceFull),rdvBonusPerExtra:money(rules.rdvBonusPerExtra,10000),invalidAppointment:money(rules.invalidAppointment,30000)
   };
   const settings={...configured};
   let demoDefaultsApplied=false;
@@ -147,8 +147,28 @@ Deno.serve(async(req:Request)=>{
     absenceMalus+=amount;
     maluses.push({date:dateOf(item.date),label:dateLabel(dateOf(item.date)),kind:"absence",detail:"Absence · "+(half?"demi-journée":"journée"),amount});
   }
+  const invalidAppointmentCategory=normalize("Rendez-vous non valable (fictif ou non conforme)");
+  const employeeReviews=(Array.isArray(state.qualityHistory)?state.qualityHistory:[]).filter((item:any)=>{
+    const date=dateOf(item?.date||item?.completedAt||item?.createdAt);
+    const linkedId=item?.employeeId??item?.collaboratorId;
+    const sameEmployee=linkedId!=null?String(linkedId)===String(employee.id):normalize(item?.employee||item?.collaborator||item?.name)===normalize(employee.name);
+    const category=normalize(item?.category||item?.observationCategory||item?.theme);
+    const invalid=category===invalidAppointmentCategory||item?.appointmentValidity==="invalid"||item?.invalidAppointment===true;
+    return sameEmployee&&invalid&&date>=malusStart&&date<=monthEnd;
+  });
+  const seenInvalidReviews=new Set<string>();
+  let invalidAppointmentMalus=0;
+  for(const [index,item] of employeeReviews.entries()){
+    const key=String(item?.id??item?.uuid??item?.createdAt??(dateOf(item?.date)+"-"+index));
+    if(seenInvalidReviews.has(key))continue;
+    seenInvalidReviews.add(key);
+    const date=dateOf(item?.date||item?.completedAt||item?.createdAt);
+    const amount=configured.invalidAppointment;
+    invalidAppointmentMalus+=amount;
+    maluses.push({date,label:date?dateLabel(date):"Date de contrôle",kind:"invalidAppointment",detail:"Rendez-vous non valable · après écoute",amount});
+  }
   maluses.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
-  const totalDeductions=productionMalus+lateMalus+absenceMalus;
+  const totalDeductions=productionMalus+lateMalus+absenceMalus+invalidAppointmentMalus;
   const bonuses:any[]=[];
   let totalBonuses=0;
   for(const [date,count] of [...perDay.entries()].sort(([a],[b])=>a.localeCompare(b))){
@@ -170,10 +190,11 @@ Deno.serve(async(req:Request)=>{
   const rdvMalusConfigured=[settings.rdv0,settings.rdv1,settings.rdv2].some(v=>v>0);
   const lateMalusConfigured=[settings.lateGreen,settings.lateOrange,settings.lateRed].some(v=>v>0);
   const absenceMalusConfigured=[settings.absenceHalf,settings.absenceFull].some(v=>v>0);
+  const invalidAppointmentMalusConfigured=settings.invalidAppointment>0;
   const rdvBonusConfigured=settings.rdvBonusPerExtra>0;
   return json({
     month,username:profile.username,displayName:profile.display_name,employeeName:employee.name,
-    baseSalary,fullMonthBaseSalary,isNovember2026Prorata,salaryAfterMaluses,totalDeductions,totalBonuses,productionMalus,lateMalus,absenceMalus,
+    baseSalary,fullMonthBaseSalary,isNovember2026Prorata,salaryAfterMaluses,totalDeductions,totalBonuses,productionMalus,lateMalus,absenceMalus,invalidAppointmentMalus,
     currentRankEstimate:openingRank?salaryAfterMaluses*openingRank.coefficient:null,
     nextRankEstimate:nextRank?salaryAfterMaluses*nextRank.coefficient:null,
     rank:openingRank?{name:openingRank.name,min:openingRank.min,coefficient:openingRank.coefficient}:null,
@@ -183,7 +204,7 @@ Deno.serve(async(req:Request)=>{
     missingRdv:hasAppointmentData?missingRdv:null,productionDays:perDay.size,maluses,bonuses,
     configuration:configured,settings,demoDefaultsApplied,
     hasKpiData:hasAppointmentData,hasOpeningData,hasAttendanceData:Object.prototype.hasOwnProperty.call(state,attendanceKey),
-    rdvMalusConfigured,lateMalusConfigured,absenceMalusConfigured,rdvBonusConfigured,demoMode,updatedAt:new Date().toISOString()
+    rdvMalusConfigured,lateMalusConfigured,absenceMalusConfigured,invalidAppointmentMalusConfigured,rdvBonusConfigured,demoMode,updatedAt:new Date().toISOString()
   });
  }catch(error){console.error("my-salary:",error);return json({error:"Impossible de charger ton estimation de salaire pour le moment."},500);}
 });
