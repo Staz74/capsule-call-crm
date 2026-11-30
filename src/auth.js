@@ -448,7 +448,7 @@
 
   function applyPermissions(role) {
     const pages = {
-      admin: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","documents","payroll","control","settings"],
+      admin: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","documents","payroll","control","settings","contracts"],
       rh: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","formationAgenda","documents"],
       directeur_operationnel:["formationAgenda"],
       imperator:["synthesis","tasks"],
@@ -1673,6 +1673,45 @@ function setupTaskBoardEnhancements() {
     });
     return formationAgendaModulePromise;
   }
+  let contractsModulePromise = null;
+  function ensureContractsModule() {
+    if (window.ccContractsInitialized) return Promise.resolve(true);
+    if (contractsModulePromise) return contractsModulePromise;
+    contractsModulePromise = new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = "./src/contracts.js?v=20261130a";
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.head.append(script);
+    });
+    return contractsModulePromise;
+  }
+  function setupContractsRolePermissionEditor() {
+    if (typeof window.renderRolePermissionEditor !== "function" || window.ccContractsPermissionEditorWrapped) return;
+    const original = window.renderRolePermissionEditor;
+    window.renderRolePermissionEditor = function(...args) {
+      const result = original.apply(this, args), host = $("permissionModuleList");
+      if (host) {
+        let label = host.querySelector("[data-cc-contracts-option]");
+        if (!label) {
+          label = document.createElement("label");
+          label.className = "permission-module";
+          label.dataset.ccContractsOption = "true";
+          label.innerHTML = '<input type="checkbox" data-permission-module value="contracts"><span>Contrats</span>';
+          host.append(label);
+        }
+        let saved = {};
+        try { saved = JSON.parse(localStorage.getItem("capsule_appPermissions") || "{}"); } catch {}
+        const role = $("permissionRole")?.value || "";
+        const modules = saved?.moduleAccess?.[role];
+        const checkbox = label.querySelector("input");
+        if (checkbox) checkbox.checked = Array.isArray(modules) && modules.includes("contracts");
+      }
+      return result;
+    };
+    window.ccContractsPermissionEditorWrapped = true;
+  }
   function ensureFormationAgendaRoleDefaults() {
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem("capsule_appPermissions") || "{}"); } catch {}
@@ -1713,14 +1752,17 @@ function setupTaskBoardEnhancements() {
     }
     if (refreshAppStateIfStale()) return false;
     try { if (await ensureFormationAgendaModule()) ensureFormationAgendaRoleDefaults(); } catch (error) { console.warn("Formation & agenda module:", error); }
+    try { if (await ensureContractsModule()) window.crmMountContracts?.(); } catch (error) { console.warn("Contrats module:", error); }
     if (["admin", "rh", "chef_plateau"].includes(profile.role)) {
       try { await invokeAdmin({ action:"deactivate-archived-callers" }); }
       catch (archiveError) { console.warn("Archived salary access sync:", archiveError); }
     }
     applyPermissions(profile.role);
     window.crmRenderFormationAgenda?.();
+    window.crmRenderContracts?.();
     setupModuleBrowserHistory();
     setupSalaryAccessRolePermissions();
+    setupContractsRolePermissionEditor();
     setupSalaryAccessSettingsRouting();
     if(profile.role==="admin"||salaryAccessRoleAllowed(profile.role))renderSalaryAccessRegistry();
     setupProfileMonthlyAppointments();
