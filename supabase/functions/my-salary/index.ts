@@ -5,6 +5,9 @@ const cors = { "Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers"
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});
 const normalize=(value:unknown)=>String(value??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("fr").replace(/[^a-z0-9]+/g," ").trim();
 const dateOf=(value:unknown)=>{const text=String(value??"");const iso=text.match(/\d{4}-\d{2}-\d{2}/);if(iso)return iso[0];const fr=text.match(/(?:^|\D)(\d{1,2})[/.](\d{1,2})[/.](\d{4})(?:\D|$)/);return fr?fr[3]+"-"+fr[2].padStart(2,"0")+"-"+fr[1].padStart(2,"0"):"";};
+const isWorkday=(value:unknown)=>{const date=dateOf(value);if(!date)return false;const day=new Date(date+"T12:00:00Z").getUTCDay();return day!==0&&day!==6;};
+const noLatePenaltyDates=new Set(["2026-11-27"]);
+const isNoLatePenaltyDate=(value:unknown)=>noLatePenaltyDates.has(dateOf(value));
 const numeric=(value:unknown):number|null=>{if(value===null||value===undefined||value==="")return null;const match=String(value).replace(/\s/g,"").replace(",",".").match(/-?\d+(?:\.\d+)?/);return match?Number(match[0]):null;};
 const field=(row:Record<string,unknown>,names:string[])=>{const set=new Set(names.map(normalize));const key=Object.keys(row||{}).find(item=>set.has(normalize(item)));return key?row[key]:null;};
 const currentMonth=()=>{const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Paris",year:"numeric",month:"2-digit"}).formatToParts(new Date());return parts.find(p=>p.type==="year")!.value+"-"+parts.find(p=>p.type==="month")!.value;};
@@ -65,8 +68,8 @@ Deno.serve(async(req:Request)=>{
   });
   let monthRows=matched.filter((row:any)=>{const d=dateOf(field(row,["date","jour","date_activite","created_at"]));return d>=monthStart&&d<=monthEnd;});
   const attendance=state[attendanceKey]&&typeof state[attendanceKey]==="object"?state[attendanceKey]:{};
-  let lates=(Array.isArray(attendance.lates)?attendance.lates:[]).filter((item:any)=>{const d=dateOf(item.date);return d>=malusStart&&d<=monthEnd;});
-  let absences=(Array.isArray(attendance.absences)?attendance.absences:[]).filter((item:any)=>{const d=dateOf(item.date);return d>=malusStart&&d<=monthEnd;});
+  let lates=(Array.isArray(attendance.lates)?attendance.lates:[]).filter((item:any)=>{const d=dateOf(item.date);return d>=malusStart&&d<=monthEnd&&isWorkday(d)&&!isNoLatePenaltyDate(d);});
+  let absences=(Array.isArray(attendance.absences)?attendance.absences:[]).filter((item:any)=>{const d=dateOf(item.date);return d>=malusStart&&d<=monthEnd&&isWorkday(d);});
   const demoMode=profile.employee_id===3&&profile.username==="christelle.laivao"&&month===currentMonth()&&monthRows.length===0&&lates.length===0&&absences.length===0;
   if(demoMode){
     const demoDates=[month+"-10",month+"-11",month+"-12",month+"-13"];
@@ -92,7 +95,7 @@ Deno.serve(async(req:Request)=>{
     const firstLoginByDate=new Map<string,string>();
     const addLogin=(dateValue:unknown,timeValue:unknown)=>{
       const d=dateOf(dateValue),raw=String(timeValue??"").trim(),match=raw.match(/(?:^|T|\s)(\d{1,2}:\d{2})/);
-      if(!d||d<monthStart||d>monthEnd||!match)return;
+      if(!d||d<monthStart||d>monthEnd||!isWorkday(d)||isNoLatePenaltyDate(d)||!match)return;
       const time=match[1].padStart(5,"0"),previous=firstLoginByDate.get(d);
       if(!previous||time<previous)firstLoginByDate.set(d,time);
     };
@@ -107,8 +110,8 @@ Deno.serve(async(req:Request)=>{
     }
   }
   // Reapply the payroll cutoff after demo rows and schedule-derived lateness have been added.
-  lates=lates.filter((item:any)=>{const d=dateOf(item.date);return d>=malusStart&&d<=monthEnd;});
-  absences=absences.filter((item:any)=>{const d=dateOf(item.date);return d>=malusStart&&d<=monthEnd;});
+  lates=lates.filter((item:any)=>{const d=dateOf(item.date);return d>=malusStart&&d<=monthEnd&&isWorkday(d)&&!isNoLatePenaltyDate(d);});
+  absences=absences.filter((item:any)=>{const d=dateOf(item.date);return d>=malusStart&&d<=monthEnd&&isWorkday(d);});
   const appointmentAliases=["rdv_pris","rendez_vous","appointments","appointment_count"];
   const openingAliases=["ouverture_validee","ouvertures_validees","ouverture_confirmee","ouvertures_confirmees","signature_confirmee","signatures_confirmees","signatures_validees","ouvertures_lpp","signatures_lca","confirmed_signatures","validated_signatures","signed_accounts","signatures","openings","validated_openings"];
   const perDay=new Map<string,number>(),opensByDay=new Map<string,number>();
@@ -124,7 +127,7 @@ Deno.serve(async(req:Request)=>{
   const maluses:any[]=[];
   let productionMalus=0,missingRdv=0;
   for(const [date,count] of [...perDay.entries()].sort(([a],[b])=>a.localeCompare(b))){
-    if(date<malusStart||date>=todayDate||absenceDays.has(date))continue;
+    if(!isWorkday(date)||date<malusStart||date>=todayDate||absenceDays.has(date))continue;
     if(count<target){
       const amount=rdvAmount(count);productionMalus+=amount;missingRdv+=Math.max(0,target-count);
       maluses.push({date,label:dateLabel(date),kind:"rdv",detail:count+" rendez-vous sur "+target,amount});
@@ -172,7 +175,7 @@ Deno.serve(async(req:Request)=>{
   const bonuses:any[]=[];
   let totalBonuses=0;
   for(const [date,count] of [...perDay.entries()].sort(([a],[b])=>a.localeCompare(b))){
-    if(date<malusStart||date>monthEnd||absenceDays.has(date)||count<=target)continue;
+    if(!isWorkday(date)||date<malusStart||date>monthEnd||absenceDays.has(date)||count<=target)continue;
     const extraAppointments=count-target,amount=extraAppointments*configured.rdvBonusPerExtra;
     if(amount<=0)continue;
     totalBonuses+=amount;
