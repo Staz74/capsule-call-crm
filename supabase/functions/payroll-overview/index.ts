@@ -37,6 +37,8 @@ const currentMonth = () => {
   return parts.find(part => part.type === "year")!.value + "-" + parts.find(part => part.type === "month")!.value;
 };
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const noLatePenaltyDates = new Set(["2026-11-27"]);
+const isNoLatePenaltyDate = (value: unknown) => noLatePenaltyDates.has(dateOf(value));
 const money = (value: unknown, fallback = 0) => {
   const number = Number(value);
   return Number.isFinite(number) ? Math.max(0, number) : fallback;
@@ -151,7 +153,7 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
   }
 
   let lates = (Array.isArray(attendance.lates) ? attendance.lates : [])
-    .filter((item: any) => { const date = dateOf(item.date); return date >= malusStart && date <= lastDay && isWorkday(date); });
+    .filter((item: any) => { const date = dateOf(item.date); return date >= malusStart && date <= lastDay && isWorkday(date) && !isNoLatePenaltyDate(date); });
   let absences = (Array.isArray(attendance.absences) ? attendance.absences : [])
     .filter((item: any) => { const date = dateOf(item.date); return date >= malusStart && date <= lastDay && isWorkday(date); });
 
@@ -164,7 +166,7 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     const firstLoginByDate = new Map<string, string>();
     const addLogin = (dateValue: unknown, timeValue: unknown) => {
       const date = dateOf(dateValue), raw = String(timeValue ?? "").trim(), match = raw.match(/(?:^|T|\s)(\d{1,2}:\d{2})/);
-      if (!date || date < monthStart || date > lastDay || !isWorkday(date) || !match) return;
+      if (!date || date < monthStart || date > lastDay || !isWorkday(date) || isNoLatePenaltyDate(date) || !match) return;
       const time = match[1].padStart(5, "0"), previous = firstLoginByDate.get(date);
       if (!previous || time < previous) firstLoginByDate.set(date, time);
     };
@@ -196,7 +198,7 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
   }
   for (const item of lates) {
     const date = dateOf(item.date);
-    if (!date || date < malusStart || date > lastDay || !isWorkday(date)) continue;
+    if (!date || date < malusStart || date > lastDay || !isWorkday(date) || isNoLatePenaltyDate(date)) continue;
     const minutes = numeric(item.minutes ?? item.duration ?? item.retardMinutes) ?? 0;
     const level = String(item.level || item.color || item.severity || (minutes <= 10 ? "green" : minutes <= 30 ? "orange" : "red")).toLowerCase();
     const key = level.includes("red") || level.includes("rouge") ? "lateRed" : level.includes("orange") ? "lateOrange" : "lateGreen";
