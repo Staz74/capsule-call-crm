@@ -127,13 +127,15 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     return date >= monthStart && date <= lastDay;
   });
 
-  let appointments = 0, signatures = 0, hasAppointmentData = false, hasSignatureData = false;
+  let callsMade = 0, appointments = 0, signatures = 0, hasCallData = false, hasAppointmentData = false, hasSignatureData = false;
   const appointmentsByDate = new Map<string, number>();
   const workdayAppointments = new Map<string, number>();
   for (const row of matchedRows) {
     const date = dateOf(field(row, dateAliases));
+    const calls = numeric(field(row, callAliases));
     const rdv = numeric(field(row, appointmentAliases));
     const signed = numeric(field(row, openingAliases));
+    if (calls !== null) { hasCallData = true; callsMade += calls; }
     if (rdv !== null) {
       hasAppointmentData = true;
       appointments += rdv;
