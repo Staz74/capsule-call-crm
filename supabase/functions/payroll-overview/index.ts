@@ -97,7 +97,7 @@ function summarizeFormerEmployee(employee: Record<string, any>, rows: any[], mon
   };
 }
 
-function summarizeEmployee(employee: Record<string, any>, rows: any[], attendance: Record<string, any>, salaryRules: Record<string, any>, onboardingHistory: Record<string, any>, month: string, todayDate: string) {
+function summarizeEmployee(employee: Record<string, any>, rows: any[], attendance: Record<string, any>, salaryRules: Record<string, any>, onboardingHistory: Record<string, any>, qualityHistory: any[], month: string, todayDate: string) {
   const monthStart = month + "-01";
   const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
   const malusStart = month === "2026-11" ? "2026-11-10" : monthStart;
@@ -112,7 +112,8 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     lateRed: money(salaryRules.lateRed),
     absenceHalf: money(salaryRules.absenceHalf),
     absenceFull: money(salaryRules.absenceFull),
-    rdvBonusPerExtra: money(salaryRules.rdvBonusPerExtra, 10000)
+    rdvBonusPerExtra: money(salaryRules.rdvBonusPerExtra, 10000),
+    invalidAppointment: money(salaryRules.invalidAppointment, 30000)
   };
   const names = new Set([employee.name, employee.brokerlinkAccountName, employee.brokerlinkId].filter(Boolean).map(normalize));
   const emails = new Set([employee.brokerlinkEmail, employee.brokerlink_email, employee.email_brokerlink].filter(Boolean).map((value: unknown) => String(value).trim().toLowerCase()));
@@ -181,7 +182,7 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
 
   const absenceDays = new Set(absences.map((item: any) => dateOf(item.date)));
   const rdvAmount = (count: number) => count >= configured.rdvTarget ? 0 : count === 2 ? configured.rdv2 : count === 1 ? configured.rdv1 : configured.rdv0;
-  let productionMalus = 0, lateMalus = 0, absenceMalus = 0, totalBonuses = 0;
+  let productionMalus = 0, lateMalus = 0, absenceMalus = 0, invalidAppointmentMalus = 0, totalBonuses = 0;
   const maluses: any[] = [], bonuses: any[] = [];
   for (const [date, count] of [...workdayAppointments.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (date < malusStart || date >= todayDate || absenceDays.has(date)) continue;
@@ -210,6 +211,24 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     absenceMalus += amount;
     maluses.push({ date, detail: "Absence · " + (half ? "demi-journée" : "journée"), amount });
   }
+  const invalidAppointmentCategory = normalize("Rendez-vous non valable (fictif ou non conforme)");
+  const employeeReviews = (Array.isArray(qualityHistory) ? qualityHistory : []).filter((item: any) => {
+    const date = dateOf(item?.date || item?.completedAt || item?.createdAt);
+    const linkedId = item?.employeeId ?? item?.collaboratorId;
+    const sameEmployee = linkedId != null ? String(linkedId) === String(employee.id) : normalize(item?.employee || item?.collaborator || item?.name) === normalize(employee.name);
+    const category = normalize(item?.category || item?.observationCategory || item?.theme);
+    const invalid = category === invalidAppointmentCategory || item?.appointmentValidity === "invalid" || item?.invalidAppointment === true;
+    return sameEmployee && invalid && date >= malusStart && date <= lastDay;
+  });
+  const seenInvalidReviews = new Set<string>();
+  for (const [index, item] of employeeReviews.entries()) {
+    const key = String(item?.id ?? item?.uuid ?? item?.createdAt ?? (dateOf(item?.date) + "-" + index));
+    if (seenInvalidReviews.has(key)) continue;
+    seenInvalidReviews.add(key);
+    const date = dateOf(item?.date || item?.completedAt || item?.createdAt);
+    invalidAppointmentMalus += configured.invalidAppointment;
+    maluses.push({ date, detail: "Rendez-vous non valable · après écoute", amount: configured.invalidAppointment });
+  }
   for (const [date, count] of [...workdayAppointments.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (date < malusStart || date > lastDay || absenceDays.has(date) || count <= configured.rdvTarget) continue;
     const extraAppointments = count - configured.rdvTarget;
@@ -219,7 +238,7 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     bonuses.push({ date, amount });
   }
 
-  const totalDeductions = productionMalus + lateMalus + absenceMalus;
+  const totalDeductions = productionMalus + lateMalus + absenceMalus + invalidAppointmentMalus;
   const salaryBeforeRank = Math.max(0, configured.base - totalDeductions + totalBonuses);
   const currentRank = hasSignatureData ? rankFor(signatures) : null;
   const currentRankIndex = currentRank ? ranks.findIndex(rank => rank.name === currentRank.name) : -1;
@@ -283,7 +302,7 @@ Deno.serve(async (request: Request) => {
     const month = typeof body.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(body.month) ? body.month : currentMonth();
     const todayDate = today();
     const { data: baseRows, error: baseError } = await admin.from("crm_state")
-      .select("state_key,payload").in("state_key", ["employees", "archivedEmployees", "kpiRows", "controlRules", "onboardingHistory"]);
+      .select("state_key,payload").in("state_key", ["employees", "archivedEmployees", "kpiRows", "controlRules", "onboardingHistory", "qualityHistory"]);
     if (baseError) throw baseError;
     const state = Object.fromEntries((baseRows || []).map((row: any) => [row.state_key, row.payload]));
     const allEmployees = Array.isArray(state.employees) ? state.employees : [];
@@ -312,11 +331,12 @@ Deno.serve(async (request: Request) => {
     }
     const attendanceByKey = new Map(attendanceRows.map(row => [row.state_key, row.payload]));
     const salaryRules = state.controlRules?.salary && typeof state.controlRules.salary === "object" ? state.controlRules.salary : {};
+    const qualityHistory = Array.isArray(state.qualityHistory) ? state.qualityHistory : [];
     const entries = eligible.map((employee: any) => {
       const key = "local:cc_attendance_" + employee.id;
       const attendance = attendanceByKey.get(key);
       const status = normalize(employee.status);
-      return summarizeEmployee(employee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, state.onboardingHistory && typeof state.onboardingHistory === "object" ? state.onboardingHistory : {}, month, todayDate);
+      return summarizeEmployee(employee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, state.onboardingHistory && typeof state.onboardingHistory === "object" ? state.onboardingHistory : {}, qualityHistory, month, todayDate);
     }).sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
     return json({ month, entries, formerEntries, updatedAt: new Date().toISOString() });
   } catch (error) {
