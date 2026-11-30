@@ -43,7 +43,7 @@ Deno.serve(async(req:Request)=>{
   const body=await req.json().catch(()=>({}));
   const month=typeof body.month==="string"&&/^\d{4}-(0[1-9]|1[0-2])$/.test(body.month)?body.month:currentMonth();
   const todayDate=today(),monthStart=month+"-01",monthEnd=month+"-31",malusStart=month==="2026-11"?"2026-11-10":monthStart,attendanceKey="local:cc_attendance_"+profile.employee_id;
-  const {data:rows,error:stateError}=await admin.from("crm_state").select("state_key,payload").in("state_key",["employees","kpiRows","controlRules","qualityHistory",attendanceKey]);
+  const {data:rows,error:stateError}=await admin.from("crm_state").select("state_key,payload").in("state_key",["employees","kpiRows","controlRules","qualityHistory","appointmentReviewHistory",attendanceKey]);
   if(stateError)throw stateError;
   const state=Object.fromEntries((rows||[]).map((row:any)=>[row.state_key,row.payload]));
   const employee=(Array.isArray(state.employees)?state.employees:[]).find((item:any)=>String(item?.id)===String(profile.employee_id));
@@ -159,6 +159,12 @@ Deno.serve(async(req:Request)=>{
     const invalid=category===invalidAppointmentCategory||item?.appointmentValidity==="invalid"||item?.invalidAppointment===true;
     return sameEmployee&&invalid&&date>=malusStart&&date<=monthEnd;
   });
+  const appointmentReviewEntries=(Array.isArray(state.appointmentReviewHistory)?state.appointmentReviewHistory:[]).filter((item:any)=>{
+    const date=dateOf(item?.date||item?.completedAt||item?.createdAt);
+    const linkedId=item?.employeeId??item?.collaboratorId;
+    const sameEmployee=linkedId!=null?String(linkedId)===String(employee.id):normalize(item?.employee||item?.collaborator||item?.name)===normalize(employee.name);
+    return sameEmployee&&String(item?.status||"").toLowerCase()==="invalid"&&date>=malusStart&&date<=monthEnd;
+  });
   const seenInvalidReviews=new Set<string>();
   let invalidAppointmentMalus=0;
   for(const [index,item] of employeeReviews.entries()){
@@ -169,6 +175,15 @@ Deno.serve(async(req:Request)=>{
     const amount=configured.invalidAppointment;
     invalidAppointmentMalus+=amount;
     maluses.push({date,label:date?dateLabel(date):"Date de contrôle",kind:"invalidAppointment",detail:"Rendez-vous non valable · après écoute",amount});
+  }
+  for(const [index,item] of appointmentReviewEntries.entries()){
+    const key=String(item?.id??item?.uuid??(dateOf(item?.date)+"-appointment-"+index));
+    if(seenInvalidReviews.has(key))continue;
+    seenInvalidReviews.add(key);
+    const date=dateOf(item?.date||item?.completedAt||item?.createdAt);
+    const amount=configured.invalidAppointment;
+    invalidAppointmentMalus+=amount;
+    maluses.push({date,label:date?dateLabel(date):"Date de contrôle",kind:"invalidAppointment",detail:"Rendez-vous non valable · après contrôle",amount});
   }
   maluses.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
   const totalDeductions=productionMalus+lateMalus+absenceMalus+invalidAppointmentMalus;
