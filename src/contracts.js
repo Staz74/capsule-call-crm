@@ -303,6 +303,7 @@
       { type: "Malus", label: "1 rendez-vous sur la journée", detail: "Sous l’objectif journalier", amount: Number(config.rdv1 ?? 40000) },
       { type: "Malus", label: "0 rendez-vous sur la journée", detail: "Sous l’objectif journalier", amount: Number(config.rdv0 ?? 60000) },
       { type: "Bonus", label: "Rendez-vous supplémentaires", detail: "+" + money(bonus) + " par RDV à partir du " + (target + 1) + "e", amount: bonus },
+      { type: "Malus", label: "Rendez-vous non valable (fictif ou non conforme)", detail: "Par rendez-vous signalé après écoute", amount: Number(config.invalidAppointment ?? 30000) },
       { type: "Malus", label: "Retard vert · 0 à 10 minutes", detail: "Par occurrence", amount: Number(config.lateGreen ?? 10000) },
       { type: "Malus", label: "Retard orange · 11 à 30 minutes", detail: "Par occurrence", amount: Number(config.lateOrange ?? 20000) },
       { type: "Malus", label: "Retard rouge · plus de 30 minutes", detail: "Par occurrence", amount: Number(config.lateRed ?? 30000) },
