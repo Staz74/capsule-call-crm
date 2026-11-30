@@ -81,6 +81,7 @@
     ["Saisie dans Brokerlink", [
       "Brokerlink — mauvais type de rendez-vous sélectionné",
       "Brokerlink — rendez-vous non enregistré",
+      "Rendez-vous non valable (fictif ou non conforme)",
       "Brokerlink — erreur ou oubli lors de la saisie"
     ]],
     ["Respect du cadre", [
@@ -108,11 +109,16 @@
     hint.textContent="« Pas besoin de formation » conserve l’écoute sans créer de groupe. « Autre » apparaîtra dans la Synthèse opérationnelle ; précise le point dans l’observation.";
     hint.style.cssText="display:block;color:#c9babb;font-size:10px;line-height:1.45;margin-top:5px";
     select.insertAdjacentElement("afterend",hint);
+    const invalidAppointmentHint=document.createElement("small");
+    invalidAppointmentHint.textContent="Cette catégorie confirme qu’un rendez-vous n’est pas valable et déclenche le malus configuré dans Contrôle & règles.";
+    invalidAppointmentHint.style.cssText="display:none;color:#f0a0a8;font-size:10px;line-height:1.45;margin-top:5px";
+    hint.insertAdjacentElement("afterend",invalidAppointmentHint);
     const notes=$("modalBody")?.querySelector('textarea[name="notes"]');
     const syncOtherRequirement=()=>{
       if(!notes)return;
       notes.required=select.value==="Autre";
       notes.placeholder=select.value==="Autre"?"Décris précisément le fait observé et le comportement à travailler…":"Faits observés, exemple précis et axe de progression éventuel…";
+      invalidAppointmentHint.style.display=normalizeCategoryContext(select.value)===normalizeCategoryContext("Rendez-vous non valable (fictif ou non conforme)")?"block":"none";
     };
     select.addEventListener("change",syncOtherRequirement);
     syncOtherRequirement();
@@ -1158,6 +1164,71 @@
     meta.textContent=target?Math.max(0,target-done)+" écoute(s) à réaliser aujourd’hui":"Aucune écoute prévue aujourd’hui";
   }
 
+  function setupInvalidAppointmentRuleSetting() {
+    const renderRulePanel = () => {
+      const screen = $("screen-control");
+      if (!screen) return;
+      let panel = $("ccInvalidAppointmentRulePanel");
+      if (!panel) {
+        panel = document.createElement("section");
+        panel.id = "ccInvalidAppointmentRulePanel";
+        panel.className = "panel";
+        panel.innerHTML =
+          '<div class="panel-head"><div><div class="panel-title">Malus · rendez-vous non valable</div><div class="panel-desc">Montant appliqué pour chaque rendez-vous explicitement signalé comme fictif ou non conforme après écoute.</div></div><span class="pill">Par rendez-vous</span></div>' +
+          '<div style="display:grid;grid-template-columns:minmax(180px,300px) auto;gap:12px;align-items:end;padding:14px 18px">' +
+          '<label class="field" style="margin:0"><span>Montant du malus (Ar)</span><input id="ccInvalidAppointmentAmount" type="number" min="0" step="1000" inputmode="numeric"></label>' +
+          '<button class="btn primary" type="button" data-save-invalid-appointment-rule>Enregistrer la règle</button><small id="ccInvalidAppointmentRuleStatus" aria-live="polite" style="grid-column:1/-1;color:#cdbfc1"></small></div>';
+        screen.append(panel);
+        panel.addEventListener("click", async event => {
+          const button = event.target.closest("[data-save-invalid-appointment-rule]");
+          if (!button) return;
+          const input = panel.querySelector("#ccInvalidAppointmentAmount");
+          const raw = String(input?.value ?? "").trim(), amount = Number(raw);
+          const status = panel.querySelector("#ccInvalidAppointmentRuleStatus");
+          if (!raw || !Number.isFinite(amount) || amount < 0 || !Number.isInteger(amount)) {
+            if (status) status.textContent = "Saisis un montant entier positif ou nul.";
+            return;
+          }
+          button.disabled = true;
+          if (status) status.textContent = "Enregistrement de la règle…";
+          try {
+            let rules = {};
+            try { rules = JSON.parse(localStorage.getItem("capsule_controlRules") || "{}"); } catch {}
+            rules.salary = { ...(rules.salary || {}), invalidAppointment: amount };
+            localStorage.setItem("capsule_controlRules", JSON.stringify(rules));
+            const pending = queues.get("controlRules");
+            if (pending) await pending;
+            if (status) status.textContent = "Règle enregistrée et synchronisée.";
+            window.crmRenderContracts?.();
+          } catch (error) {
+            if (status) status.textContent = error?.message || "Impossible d’enregistrer la règle.";
+          } finally { button.disabled = false; }
+        });
+      }
+      let rules = {};
+      try { rules = JSON.parse(localStorage.getItem("capsule_controlRules") || "{}"); } catch {}
+      const input = panel.querySelector("#ccInvalidAppointmentAmount");
+      if (input && document.activeElement !== input) {
+        const configured = Number(rules?.salary?.invalidAppointment);
+        input.value = Number.isFinite(configured) ? String(Math.max(0, configured)) : "30000";
+      }
+    };
+    if (typeof window.renderControlModule === "function" && !window.ccInvalidAppointmentRuleWrapped) {
+      const original = window.renderControlModule;
+      window.renderControlModule = function(...args) {
+        const result = original.apply(this, args);
+        window.setTimeout(renderRulePanel, 0);
+        return result;
+      };
+      window.ccInvalidAppointmentRuleWrapped = true;
+    }
+    renderRulePanel();
+    if (!window.ccInvalidAppointmentRuleObserver && typeof MutationObserver !== "undefined") {
+      window.ccInvalidAppointmentRuleObserver = new MutationObserver(renderRulePanel);
+      window.ccInvalidAppointmentRuleObserver.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
   function setupRoleTaskRules() {
     if (window.ccRoleTaskRulesInstalled || typeof window.ensureMandatoryTasks !== "function") return;
     window.ccRoleTaskRulesInstalled = true;
@@ -1763,6 +1834,7 @@ function setupTaskBoardEnhancements() {
     setupModuleBrowserHistory();
     setupSalaryAccessRolePermissions();
     setupContractsRolePermissionEditor();
+    setupInvalidAppointmentRuleSetting();
     setupSalaryAccessSettingsRouting();
     if(profile.role==="admin"||salaryAccessRoleAllowed(profile.role))renderSalaryAccessRegistry();
     setupProfileMonthlyAppointments();
