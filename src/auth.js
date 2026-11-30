@@ -12,7 +12,7 @@
   // those keys part of the central state reader so every view and sync hook sees them.
   if (!window.ccExtraStateReaderInstalled) {
     const baseGetLocalState = window.crmGetLocalState;
-    const extensionStateKeys = ["synthesisActions","trainingThemes","trainingAgenda","trainingHistory","trainingObservationArchive","trainingObservationArchiveInitialized"];
+    const extensionStateKeys = ["synthesisActions","trainingThemes","trainingAgenda","trainingHistory","trainingObservationArchive","trainingObservationArchiveInitialized","appointmentReviewHistory"];
     window.crmGetLocalState = () => {
       const current = typeof baseGetLocalState === "function" ? (baseGetLocalState() || {}) : {};
       for (const key of extensionStateKeys) {
@@ -166,7 +166,7 @@
       return true;
     }).map(task => ["En cours","In progress"].includes(String(task.status || "")) ? { ...task, status:"À faire" } : task);
   }
-  const dataKeys = ["employees","candidates","archivedEmployees","archivedCandidates","appPermissions","tasks","taskHistory","qualityHistory","coachingHistory","synthesisActions","onboardingHistory","attendanceHistory","reports","meetings","docs","kpiRows","controlRules","trainingThemes","trainingAgenda","trainingHistory","trainingObservationArchive","trainingObservationArchiveInitialized"];
+  const dataKeys = ["employees","candidates","archivedEmployees","archivedCandidates","appPermissions","tasks","taskHistory","qualityHistory","coachingHistory","synthesisActions","onboardingHistory","attendanceHistory","reports","meetings","docs","kpiRows","controlRules","trainingThemes","trainingAgenda","trainingHistory","trainingObservationArchive","trainingObservationArchiveInitialized","appointmentReviewHistory"];
   const storedOriginal = Storage.prototype.setItem;
   const removedOriginal = Storage.prototype.removeItem;
   const scopedKey = (key) => key.startsWith("capsule_") ? key.slice(8) : (key.startsWith("cc_onboarding_steps_") || key.startsWith("cc_attendance_")) ? "local:" + key : null;
@@ -192,7 +192,7 @@
       } catch {}
     }
     storedOriginal.call(this, key, value);
-    if (["employees","tasks","kpiRows"].includes(syncKey) || String(syncKey || "").startsWith("local:cc_attendance_")) {
+    if (["employees","tasks","kpiRows","appointmentReviewHistory"].includes(syncKey) || String(syncKey || "").startsWith("local:cc_attendance_")) {
       window.dispatchEvent(new Event("cc:dashboard-data-updated"));
     }
     if (["qualityHistory","coachingHistory","reports","meetings"].includes(syncKey)) {
@@ -1452,7 +1452,10 @@
         if(value===undefined||value===null||String(value).trim()==="")return;
         fields.push('<div class="cc-history-field"><strong>'+escapeHtml(label)+'</strong><p>'+escapeHtml(String(value))+'</p></div>');
       };
-      if(action==="dailyReport"||/rapport journalier/i.test(String(entry.title||""))){
+      if(action==="appointmentReview"){
+        const review=details;
+        addField("Date",review.date||day);addField("Collaborateur",review.employee||employeeName);addField("Rendez-vous contrôlés",review.total);addField("Valables",review.valid);addField("Non valables",review.invalid);addField("En attente",review.pending||0);
+      }else if(action==="dailyReport"||/rapport journalier/i.test(String(entry.title||""))){
         const report=details.issues||details.actions||details.decisions?details:
           (Array.isArray(state.reports)?state.reports.find(row=>String(row.date||"").slice(0,10)===day&&/rapport journalier/i.test(String(row.kind||""))):null)||details;
         addField("Résumé",report.summary);
@@ -1798,6 +1801,15 @@ function setupTaskBoardEnhancements() {
     localStorage.setItem("capsule_appPermissions", JSON.stringify(saved));
   }
 
+  let appointmentReviewModulePromise = null;
+  async function ensureAppointmentReviewModule() {
+    if (!appointmentReviewModulePromise) {
+      const script = Array.from(document.scripts).find(item => String(item.src || "").includes("/src/auth.js"));
+      const moduleUrl = script ? new URL("appointment-reviews.js",script.src).href : new URL("./src/appointment-reviews.js",document.baseURI).href;
+      appointmentReviewModulePromise = import(moduleUrl).then(module => { module.setupAppointmentReviewModule(); return true; }).catch(error => { appointmentReviewModulePromise = null; throw error; });
+    }
+    return appointmentReviewModulePromise;
+  }
   async function activate(session) {
     const user = session?.user;
     if (!user) return false;
@@ -1843,6 +1855,7 @@ function setupTaskBoardEnhancements() {
     setupRoleTaskRules();
     window.ensureMandatoryTasks?.();
     window.renderTasks?.(); window.renderTaskHistory?.(); window.renderDash?.();
+    try { await ensureAppointmentReviewModule(); } catch (reviewError) { console.warn("Contrôle des rendez-vous:", reviewError); }
     setupEmployeeStatusColors();
     setupDailyTaskReset();
     if (window.crmCanPage?.("dashboard")) ensureDashboardOperationalView();
