@@ -9,13 +9,20 @@ const cors = {
 };
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: cors });
 const normalizeEmail = (value: unknown) => String(value ?? "").trim().toLowerCase();
-const asCount = (value: unknown) => {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : 0;
+const asCount = (value: unknown, label: string, rowRef: string) => {
+  if (value === null || value === undefined || value === "") return null;
+  const text = typeof value === "string" ? value.trim() : value;
+  const parsed = typeof text === "number" ? text : typeof text === "string" && /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw Object.assign(new Error(`Valeur numérique Brokerlink invalide pour ${label} (${rowRef}).`), { status: 422 });
+  }
+  return parsed;
 };
 const parseDate = (value: unknown) => {
   const text = String(value ?? "");
-  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return "";
+  const parsed = new Date(text + "T00:00:00.000Z");
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text ? "" : text;
 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -39,19 +46,32 @@ function getPublishableKey() {
 }
 
 async function brokerlinkJson(url: URL, apiKey: string) {
-  const response = await fetch(url, {
-    method: "GET",
-    headers: { "Authorization": "Bearer " + apiKey, "Accept": "application/json" },
-  });
-  if (!response.ok) {
-    const message = response.status === 401 ? "La clé Brokerlink a été refusée." :
-      response.status === 403 ? "La clé n’a pas accès à cette API Brokerlink." :
-      response.status === 422 ? "La période demandée n’est pas valide." :
-      response.status === 429 ? "Limite de requêtes Brokerlink atteinte. Réessaie dans une minute." :
-      "Brokerlink est momentanément indisponible (HTTP " + response.status + ").";
-    throw Object.assign(new Error(message), { status: response.status });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch(url, {
+        method: "GET",
+        headers: { "Authorization": "Bearer " + apiKey, "Accept": "application/json" },
+      });
+      if (!response.ok) {
+        const retryable = [502, 503, 504].includes(response.status);
+        if (retryable && attempt < 2) {
+          await sleep(500 * (attempt + 1));
+          continue;
+        }
+        const message = response.status === 401 ? "La clé Brokerlink a été refusée." :
+          response.status === 403 ? "La clé n’a pas accès à cette API Brokerlink." :
+          response.status === 422 ? "La période demandée n’est pas valide." :
+          response.status === 429 ? "Limite de requêtes Brokerlink atteinte. La synchronisation réessaiera au prochain cycle." :
+          "Brokerlink est momentanément indisponible (HTTP " + response.status + ").";
+        throw Object.assign(new Error(message), { status: response.status });
+      }
+      return await response.json();
+    } catch (error) {
+      if ((error as { status?: number })?.status || attempt >= 2) throw error;
+      await sleep(500 * (attempt + 1));
+    }
   }
-  return await response.json();
+  throw Object.assign(new Error("Brokerlink est momentanément indisponible."), { status: 502 });
 }
 
 Deno.serve(async (request: Request) => {
@@ -64,18 +84,26 @@ Deno.serve(async (request: Request) => {
     const cronSecret = request.headers.get("x-brokerlink-sync-secret") || "";
     const projectUrl = Deno.env.get("SUPABASE_URL") || "";
     const publishableKey = getPublishableKey();
-    if ((!token && !cronSecret) || !projectUrl || !publishableKey) return reply({ error: "Session CRM invalide." }, 401);
+    if ((!token && !cronSecret) || !projectUrl || (token && !publishableKey)) return reply({ error: "Session CRM invalide." }, 401);
 
-    const supabase = createClient(projectUrl, publishableKey, {
+    const supabase = publishableKey ? createClient(projectUrl, publishableKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       ...(authorization ? { global: { headers: { Authorization: authorization } } } : {}),
+    }) : null;
+    const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}");
+    const serviceKey = secretKeys.default || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    if (!serviceKey) return reply({ error: "La clé serveur Supabase n’est pas configurée." }, 503);
+    const storageClient = createClient(projectUrl, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
+
     let scheduledRun = false;
     if (cronSecret) {
-      const { data: validSecret, error: secretError } = await supabase.rpc("validate_brokerlink_sync_cron_secret", { p_candidate: cronSecret });
+      const { data: validSecret, error: secretError } = await storageClient.rpc("validate_brokerlink_sync_cron_secret", { p_candidate: cronSecret });
       if (secretError || validSecret !== true) return reply({ error: "Authentification de synchronisation invalide." }, 401);
       scheduledRun = true;
     } else {
+      if (!supabase) return reply({ error: "Session CRM invalide." }, 401);
       const { data: authData, error: authError } = await supabase.auth.getUser(token);
       if (authError || !authData.user) return reply({ error: "Session CRM expirée. Reconnecte-toi." }, 401);
 
@@ -89,12 +117,6 @@ Deno.serve(async (request: Request) => {
         return reply({ error: "Ce rôle n’est pas autorisé à synchroniser les données de performance." }, 403);
       }
     }
-    const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}");
-    const serviceKey = secretKeys.default || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    if (!serviceKey) return reply({ error: "La clé serveur Supabase n’est pas configurée." }, 503);
-    const storageClient = createClient(projectUrl, serviceKey, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    });
 
     const rawApiKey = Deno.env.get("BROKERLINK_API_KEY") || "";
     const keyLines = [...rawApiKey.matchAll(/(?:^|\r?\n)\s*(\d{4}\|[A-Za-z0-9]+)\s*(?=\r?\n|$)/gm)];
@@ -133,16 +155,28 @@ Deno.serve(async (request: Request) => {
       .in("state_key", ["employees", "archivedEmployees"]);
     if (linkedStateError) throw linkedStateError;
     const linkedEmails = new Set<string>();
+    const crmOwnersByEmail = new Map<string, Set<string>>();
     for (const state of linkedStateRows || []) {
       if (!["employees", "archivedEmployees"].includes(String(state.state_key))) continue;
       const employees = Array.isArray(state.payload) ? state.payload : [];
       for (const employee of employees) {
         const email = normalizeEmail(employee?.brokerlinkEmail || employee?.brokerlink_email);
-        if (email) linkedEmails.add(email);
+        if (!email) continue;
+        linkedEmails.add(email);
+        const owner = String(employee?.id ?? employee?.name ?? state.state_key);
+        const owners = crmOwnersByEmail.get(email) || new Set<string>();
+        owners.add(owner);
+        crmOwnersByEmail.set(email, owners);
       }
+    }
+    const ambiguousEmails = [...crmOwnersByEmail.entries()].filter(([, owners]) => owners.size > 1).map(([email]) => email);
+    if (ambiguousEmails.length) {
+      return reply({ error: "Une adresse Brokerlink est attribuée à plusieurs fiches CRM. Corrige les liaisons avant la synchronisation.", ambiguousMappings: ambiguousEmails.length }, 409);
     }
 
     const rows: Record<string, unknown>[] = [];
+    const seenSourceKeys = new Set<string>();
+    let sourceRows = 0, unlinkedRows = 0, missingEmailRows = 0, invalidDateRows = 0, outOfRangeRows = 0, duplicateRows = 0;
     const endpoint = new URL("/api/integrations/capsule-call/daily-stats", base);
     endpoint.searchParams.set("from", from);
     endpoint.searchParams.set("to", to);
@@ -153,13 +187,21 @@ Deno.serve(async (request: Request) => {
       endpoint.searchParams.set("page", String(page));
       const result = await brokerlinkJson(endpoint, apiKey);
       const data = Array.isArray(result?.data) ? result.data : [];
+      sourceRows += data.length;
       for (const row of data) {
         const email = normalizeEmail(row?.email);
+        if (!email) { missingEmailRows++; continue; }
+        if (!linkedEmails.has(email)) { unlinkedRows++; continue; }
         const date = parseDate(row?.date);
-        if (!email || !date || date < cutoff || !linkedEmails.has(email)) continue;
-        const lpp = asCount(row?.ouvertures_lpp);
-        const lca = asCount(row?.signatures_lca);
-        const signatures = lpp + lca;
+        if (!date) { invalidDateRows++; continue; }
+        if (date < from || date > to) { outOfRangeRows++; continue; }
+        const rowKey = email + "|" + date;
+        if (seenSourceKeys.has(rowKey)) { duplicateRows++; continue; }
+        seenSourceKeys.add(rowKey);
+        const rowRef = email + " / " + date;
+        const lpp = asCount(row?.ouvertures_lpp, "ouvertures_lpp", rowRef);
+        const lca = asCount(row?.signatures_lca, "signatures_lca", rowRef);
+        const signatures = lpp === null || lca === null ? null : lpp + lca;
         rows.push({
           source: "brokerlink-api",
           email,
@@ -168,16 +210,16 @@ Deno.serve(async (request: Request) => {
           date,
           premiere_connexion: row?.premiere_connexion ?? null,
           first_login: row?.premiere_connexion ?? null,
-          fiches_traitees: asCount(row?.fiches_traitees),
-          appels_passes: asCount(row?.appels_passes),
-          appels_repondus: asCount(row?.appels_repondus),
-          rdv_pris: asCount(row?.rdv_pris),
+          fiches_traitees: asCount(row?.fiches_traitees, "fiches_traitees", rowRef),
+          appels_passes: asCount(row?.appels_passes, "appels_passes", rowRef),
+          appels_repondus: asCount(row?.appels_repondus, "appels_repondus", rowRef),
+          rdv_pris: asCount(row?.rdv_pris, "rdv_pris", rowRef),
           ouvertures_lpp: lpp,
           signatures_lca: lca,
           signatures_confirmees: signatures,
-          alertes_plus_10min: asCount(row?.alertes_plus_10min),
-          alertes: asCount(row?.alertes_plus_10min),
-          secondes_en_ligne: asCount(row?.secondes_en_ligne),
+          alertes_plus_10min: asCount(row?.alertes_plus_10min, "alertes_plus_10min", rowRef),
+          alertes: asCount(row?.alertes_plus_10min, "alertes_plus_10min", rowRef),
+          secondes_en_ligne: asCount(row?.secondes_en_ligne, "secondes_en_ligne", rowRef),
           fuseau: String(row?.fuseau || collaboratorResponse?.timezone || "Europe/Zurich"),
         });
       }
@@ -187,19 +229,34 @@ Deno.serve(async (request: Request) => {
       if (page > 101) return reply({ error: "L’import dépasse la limite de pages autorisée." }, 413);
     } while (page <= lastPage);
 
+    const rejectedRows = invalidDateRows + outOfRangeRows + duplicateRows + missingEmailRows;
+    if (rejectedRows) {
+      console.error("brokerlink-sync validation failed", { from, to, invalidDateRows, outOfRangeRows, duplicateRows, missingEmailRows });
+      return reply({
+        error: "Les données reçues contiennent des dates hors plage ou des lignes dupliquées. Les statistiques enregistrées n’ont pas été remplacées.",
+        invalidDateRows, outOfRangeRows, duplicateRows, missingEmailRows,
+      }, 422);
+    }
+    if (rows.length === 0 && sourceRows > 0 && unlinkedRows === sourceRows) {
+      return reply({ error: "Aucune ligne reçue ne correspond aux e-mails Brokerlink reliés au CRM. Les données enregistrées n’ont pas été remplacées.", sourceRows, linkedCollaborators: linkedEmails.size }, 422);
+    }
     const { error: kpiSaveError } = await storageClient.rpc("crm_sync_brokerlink_rows", {
       p_next: rows,
     });
     if (kpiSaveError) throw kpiSaveError;
 
     const rowDates = rows.map((row) => String(row.date || "")).filter(Boolean).sort();
-    console.info("brokerlink-sync success", {
+    const audit = {
       requestedFrom: from, requestedTo: to, collaborators: collaboratorRows.length,
-      rows: rows.length, firstDate: rowDates[0] || null, lastDate: rowDates[rowDates.length - 1] || null,
-    });
+      linkedCollaborators: linkedEmails.size, sourceRows, storedRows: rows.length,
+      unlinkedRows, missingEmailRows, duplicateRows, invalidDateRows, outOfRangeRows,
+      firstDate: rowDates[0] || null, lastDate: rowDates[rowDates.length - 1] || null,
+    };
+    console.info("brokerlink-sync quality-check", audit);
     return reply({
-      from, to, timezone: collaboratorResponse?.timezone || "Europe/Zurich",
-      collaborators: collaboratorRows.length, linkedCollaborators: linkedEmails.size, rows,
+      ok: true, from, to, timezone: collaboratorResponse?.timezone || "Europe/Zurich",
+      collaborators: collaboratorRows.length, linkedCollaborators: linkedEmails.size,
+      sourceRows, storedRows: rows.length, unlinkedRows, lastDate: rowDates[rowDates.length - 1] || null,
     });
   } catch (error) {
     const status = Number((error as { status?: number })?.status) || 502;

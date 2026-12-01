@@ -94,11 +94,114 @@
   }
   function selectedIds(prefix, choices) { return new Set([...choices.querySelectorAll("input:checked")].map((input) => input.value)); }
 
+  function renderKpiIntegrity(context, employees, selected, rows, from, to) {
+    const host = $("#performanceKpiTable");
+    const tablePanel = host?.closest(".performance-table-panel");
+    if (!tablePanel) return;
+    let panel = $("#performanceIntegrityStatus");
+    if (!panel) {
+      panel = document.createElement("section");
+      panel.id = "performanceIntegrityStatus";
+      panel.className = "kpi-integrity";
+      panel.setAttribute("aria-live", "polite");
+      tablePanel.before(panel);
+    }
+
+    const apiRows = (Array.isArray(rows) ? rows : []).filter((row) => row?.source === "brokerlink-api");
+    const allEmployees = [
+      ...(Array.isArray(context.employees) ? context.employees : employees),
+      ...(Array.isArray(context.archivedEmployees) ? context.archivedEmployees : []),
+    ];
+    const ownersByEmail = new Map();
+    allEmployees.forEach((employee) => {
+      const email = String(employee?.brokerlinkEmail || employee?.brokerlink_email || employee?.brokerlinkId || "").trim().toLowerCase();
+      if (!email) return;
+      const owners = ownersByEmail.get(email) || new Set();
+      owners.add(String(employee?.id ?? employee?.name ?? ""));
+      ownersByEmail.set(email, owners);
+    });
+    const duplicateMappings = [...ownersByEmail.values()].filter((owners) => owners.size > 1).length;
+    const emailSet = new Set(ownersByEmail.keys());
+    const seen = new Set();
+    let duplicateRows = 0, malformedDates = 0, missingEmails = 0, unknownEmails = 0, invalidMetrics = 0;
+    const metricKeys = ["fiches_traitees", "appels_passes", "appels_repondus", "rdv_pris", "ouvertures_lpp", "signatures_lca", "signatures_confirmees", "alertes_plus_10min", "secondes_en_ligne"];
+    let latestDate = "";
+    apiRows.forEach((row) => {
+      const email = String(row?.brokerlink_email || row?.email || "").trim().toLowerCase();
+      const date = String(row?.date || "");
+      if (!email) missingEmails++;
+      else if (!emailSet.has(email)) unknownEmails++;
+      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || Number.isNaN(new Date(date + "T00:00:00.000Z").getTime()) || new Date(date + "T00:00:00.000Z").toISOString().slice(0, 10) !== date) {
+        malformedDates++;
+      } else if (date > latestDate) latestDate = date;
+      if (email && date) {
+        const key = email + "|" + date;
+        if (seen.has(key)) duplicateRows++;
+        seen.add(key);
+      }
+      metricKeys.forEach((key) => {
+        const value = row?.[key];
+        if (value === null || value === undefined || value === "") return;
+        const parsed = Number(value);
+        if (!Number.isSafeInteger(parsed) || parsed < 0) invalidMetrics++;
+      });
+    });
+
+    const selectedWithoutLink = employees.filter((employee) => selected.has(String(employee.id)) && !String(employee?.brokerlinkEmail || employee?.brokerlink_email || employee?.brokerlinkId || "").trim()).length;
+    const selectedWithoutRows = employees.filter((employee) => {
+      if (!selected.has(String(employee.id))) return false;
+      const email = String(employee?.brokerlinkEmail || employee?.brokerlink_email || employee?.brokerlinkId || "").trim().toLowerCase();
+      return email && !apiRows.some((row) => String(row?.brokerlink_email || row?.email || "").trim().toLowerCase() === email && inPeriod(row?.date, from, to));
+    }).length;
+    const hardIssues = duplicateMappings + duplicateRows + malformedDates + missingEmails + unknownEmails + invalidMetrics;
+    const lastSync = window.crmKpiSyncUpdatedAt ? new Date(window.crmKpiSyncUpdatedAt) : null;
+    const ageMinutes = lastSync && Number.isFinite(lastSync.getTime()) ? Math.max(0, (Date.now() - lastSync.getTime()) / 60000) : null;
+    const stale = ageMinutes !== null && ageMinutes > 30;
+    const pending = ageMinutes === null && !window.crmKpiSyncError;
+    const warning = Boolean(window.crmKpiSyncError) || stale || selectedWithoutLink > 0 || selectedWithoutRows > 0;
+    const state = hardIssues ? "error" : pending ? "pending" : warning ? "warning" : "ok";
+    const statusText = hardIssues
+      ? hardIssues + " anomalie(s) structurelle(s) détectée(s)"
+      : window.crmKpiSyncError
+        ? "Chargement indisponible : " + String(window.crmKpiSyncError).slice(0, 180)
+        : pending
+          ? "Chargement de la dernière synchronisation…"
+          : stale
+            ? "La synchronisation date de " + Math.round(ageMinutes) + " min."
+            : "Les lignes sont rapprochées par e-mail Brokerlink et date.";
+    const syncText = lastSync && Number.isFinite(lastSync.getTime())
+      ? new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Zurich", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(lastSync)
+      : "en attente";
+    const info = [
+      apiRows.length.toLocaleString("fr-FR") + " ligne(s) API",
+      latestDate ? "dernière date reçue : " + formatDate(latestDate) : "aucune date reçue",
+      "base mise à jour : " + syncText,
+    ];
+    if (selectedWithoutRows) info.push(selectedWithoutRows + " collaborateur(s) sélectionné(s) sans ligne sur cette période");
+    if (selectedWithoutLink) info.push(selectedWithoutLink + " collaborateur(s) sélectionné(s) sans e-mail Brokerlink");
+    const summary = hardIssues
+      ? [
+          duplicateMappings ? duplicateMappings + " e-mail(s) relié(s) à plusieurs fiches" : "",
+          duplicateRows ? duplicateRows + " doublon(s) e-mail/date" : "",
+          malformedDates ? malformedDates + " date(s) invalide(s)" : "",
+          missingEmails ? missingEmails + " ligne(s) sans e-mail" : "",
+          unknownEmails ? unknownEmails + " e-mail(s) non relié(s)" : "",
+          invalidMetrics ? invalidMetrics + " valeur(s) KPI invalide(s)" : "",
+        ].filter(Boolean).join(" · ")
+      : "Une ligne absente reste « — » : elle n’est pas interprétée comme zéro. Les totaux quotidiens ne permettent pas de vérifier chaque rendez-vous individuellement.";
+    panel.className = "kpi-integrity kpi-integrity--" + state;
+    panel.innerHTML =
+      '<div class="kpi-integrity__top"><div><span class="kpi-integrity__eyebrow">Contrôle automatique</span><strong>' + esc(statusText) + '</strong></div><span class="kpi-integrity__badge">' + (state === "ok" ? "Vérifié" : state === "pending" ? "Chargement" : state === "warning" ? "À vérifier" : "Anomalie") + '</span></div>' +
+      '<div class="kpi-integrity__meta">' + info.map((item) => '<span>' + esc(item) + '</span>').join("") + '</div>' +
+      '<p>' + esc(summary) + '</p>';
+  }
+
   function renderPerformance(context, employees) {
     const choices = $("#performanceEmployeeChoices"), host = $("#performanceKpiTable");
     if (!choices || !host) return;
     const selected = selectedIds("performance", choices), { from, to } = dateRange("performance");
     const rows = context.kpiRows || [];
+    renderKpiIntegrity(context, employees, selected, rows, from, to);
     const records = employees.filter((employee) => selected.has(String(employee.id))).map((employee) => {
       const matching = rows.filter((row) => rowMatchesEmployee(row, employee) && inPeriod(field(row, aliases.date), from, to));
       return { employee, files: sumField(matching, aliases.files), calls: sumField(matching, aliases.calls), responded: sumField(matching, aliases.responded), appointments: sumField(matching, aliases.appointments), signatures: sumField(matching, aliases.signatures) };
@@ -113,7 +216,7 @@
     const description = host.closest(".performance-table-panel")?.querySelector(".panel-desc");
     if (description) description.textContent = "Fiches traitées, appels passés et répondus, rendez-vous pris et signatures confirmées.";
     const note = $("#performanceSourceNote");
-    if (note) note.textContent = (from || to ? "Période : " + (from ? formatDate(from) : "début") + " → " + (to ? formatDate(to) : "aujourd’hui") + ". " : "Période : toutes les dates. ") + "Les colonnes absentes du fichier restent affichées « — ». Les lignes sans date ne sont incluses que lorsque la période n’est pas filtrée.";
+    if (note) note.textContent = (from || to ? "Période : " + (from ? formatDate(from) : "début") + " → " + (to ? formatDate(to) : "aujourd’hui") + ". " : "Période : toutes les dates. ") + "Les données sont mises à jour depuis la base partagée. Les lignes absentes restent affichées « — ».";
   }
 
   function renderAttendance(context, employees) {
@@ -163,8 +266,10 @@
     if (!context) return;
     // The dashboard owns kpiRows in a closure. Read the newly synced cache so
     // fresh Brokerlink rows are reflected without requiring a page reload.
-    try {
-      const cachedRows = JSON.parse(localStorage.getItem("capsule_kpiRows") || "null");
+    if (Array.isArray(window.crmKpiRowsCache)) {
+      context = { ...context, kpiRows: window.crmKpiRowsCache };
+    } else try {
+      const cachedRows = JSON.parse(localStorage.getItem("capsule_kpiRows") || sessionStorage.getItem("capsule_kpiRows") || "null");
       if (Array.isArray(cachedRows)) context = { ...context, kpiRows: cachedRows };
     } catch {}
     const employees = employeesOf(context);
@@ -190,87 +295,11 @@
     });
     document.querySelectorAll("[data-attendance-pane]").forEach((pane) => { pane.hidden = pane.dataset.attendancePane !== view; });
   }
-  const brokerlinkAllowedRoles = new Set(["admin","chef_plateau","directeur_operationnel","imperator"]);
-  let brokerlinkSyncRunning = false, brokerlinkLastAttempt = 0, brokerlinkLastSuccess = 0;
-  const brokerlinkMinDate = "2026-03-02";
-  const brokerlinkToday = () => {
-    const parts = new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
-    const fields = Object.fromEntries(parts.map(part=>[part.type,part.value]));
-    return fields.year+"-"+fields.month+"-"+fields.day;
-  };
-  const brokerlinkAddDays = (date,days) => { const value=new Date(date+"T12:00:00Z");value.setUTCDate(value.getUTCDate()+days);return value.toISOString().slice(0,10); };
-  const brokerlinkNormalize = (value) => String(value??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("fr").replace(/[^a-z0-9]+/g," ").trim();
-  const brokerlinkDate = (row) => String(row?.date||row?.jour||row?.date_activite||row?.date_appel||"").slice(0,10);
-  const brokerlinkEmail = (row) => String(row?.brokerlink_email||row?.email_brokerlink||row?.agent_email||row?.caller_email||row?.user_email||row?.email||row?.courriel||row?.mail||"").trim().toLowerCase();
-  const brokerlinkName = (row) => String(row?.name||row?.collaborateur||row?.employee_name||row?.nom_complet||row?.collaborateur_nom||row?.nom||"").trim();
-  function setBrokerlinkSyncStatus(message) {
-    const note=$("#performanceSourceNote");if(!note)return;
-    const base=note.dataset.baseText||note.textContent||"";
-    note.dataset.baseText=base.replace(/\s*·\s*Brokerlink[^.]*\.?$/,"");
-    note.textContent=note.dataset.baseText+" · Brokerlink : "+message;
-  }
-  async function mergeBrokerlinkRows(rows,from,to) {
-    const allIncoming=Array.isArray(rows)?rows:[];
-    const linkedEmails=new Set((window.crmPerformanceContext?.().employees||[]).map(employee=>String(employee.brokerlinkEmail||employee.brokerlink_email||"").trim().toLowerCase()).filter(Boolean));
-    const incoming=linkedEmails.size?allIncoming.filter(row=>linkedEmails.has(brokerlinkEmail(row))):[];
-    let existing=[];try{existing=JSON.parse(localStorage.getItem("capsule_kpiRows")||"[]")}catch{}
-    if(!Array.isArray(existing))existing=[];
-    const emails=new Set(incoming.map(brokerlinkEmail).filter(Boolean));
-    const names=new Set(incoming.map(brokerlinkName).map(brokerlinkNormalize).filter(Boolean));
-    const retained=existing.filter(row=>{
-      const date=brokerlinkDate(row);
-      if(!date||date<from||date>to)return true;
-      if(row?.source==="brokerlink-api")return false;
-      const email=brokerlinkEmail(row);
-      if(email&&emails.has(email))return false;
-      const name=brokerlinkNormalize(brokerlinkName(row));
-      return !name||!names.has(name);
-    });
-    const uniqueIncoming=new Map();
-    for(const row of incoming){
-      const email=brokerlinkEmail(row),date=brokerlinkDate(row);
-      if(email&&date)uniqueIncoming.set(email+"|"+date,row);
-    }
-    const merged=[...retained,...uniqueIncoming.values()];
-    window.crmBrokerlinkRemoteSave = true;
-    try { localStorage.setItem("capsule_kpiRows",JSON.stringify(merged)); }
-    finally { window.crmBrokerlinkRemoteSave = false; }
+  window.addEventListener("cc:kpi-updated", () => {
     render();
     window.crmRebuildAutomaticLates?.();
-  }
-  async function syncBrokerlink() {
-    if(brokerlinkSyncRunning)return;
-    const role=typeof window.crmCurrentRole==="function"?window.crmCurrentRole():"";
-    if(!brokerlinkAllowedRoles.has(role))return;
-    brokerlinkSyncRunning=true;brokerlinkLastAttempt=Date.now();
-    try{
-      const today=brokerlinkToday(),history=sessionStorage.getItem("ccBrokerlinkHistorySynced")!=="1";
-      const earliest=history?brokerlinkMinDate:(brokerlinkAddDays(today,-29)<brokerlinkMinDate?brokerlinkMinDate:brokerlinkAddDays(today,-29));
-      let cursor=earliest,total=0;
-      while(cursor<=today){
-        const end=brokerlinkAddDays(cursor,91)>today?today:brokerlinkAddDays(cursor,91);
-        const {data,error}=await window.crmSupabase.functions.invoke("brokerlink-sync",{body:{from:cursor,to:end}});
-        if(error||!data||data.error)throw new Error(data?.error||"La synchronisation Brokerlink a échoué.");
-        await mergeBrokerlinkRows(data.rows,cursor,end);
-        total+=Array.isArray(data.rows)?data.rows.length:0;
-        cursor=brokerlinkAddDays(end,1);
-      }
-      if(history)sessionStorage.setItem("ccBrokerlinkHistorySynced","1");
-      brokerlinkLastSuccess=Date.now();
-      const time=new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Zurich",hour:"2-digit",minute:"2-digit"}).format(new Date());
-      setBrokerlinkSyncStatus(total+" ligne(s) reçue(s), mise à jour à "+time+".");
-    }catch(error){
-      const message=String(error?.message||"");
-      setBrokerlinkSyncStatus(message.includes("absente côté serveur")?"clé API à configurer dans Supabase.":message||"synchronisation indisponible.");
-    }finally{brokerlinkSyncRunning=false;}
-  }
-  setInterval(()=>{
-    if(document.visibilityState==="hidden")return;
-    const role=typeof window.crmCurrentRole==="function"?window.crmCurrentRole():"";
-    if(!brokerlinkAllowedRoles.has(role))return;
-    const due=brokerlinkLastSuccess?Date.now()-brokerlinkLastSuccess>=15*60*1000:Date.now()-brokerlinkLastAttempt>=60*1000;
-    if(due)syncBrokerlink();
-  },5000);
+  });
+
   document.addEventListener("change", (event) => {
     if (event.target.matches("#performanceFrom, #performanceTo, #attendanceFrom, #attendanceTo, [data-performance-employee], [data-attendance-employee]")) render();
   });

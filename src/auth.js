@@ -24,6 +24,7 @@
           if (!Object.prototype.hasOwnProperty.call(current, key)) current[key] = key === "trainingObservationArchiveInitialized" ? false : [];
         }
       }
+      if (Array.isArray(window.crmKpiRowsCache)) current.kpiRows = window.crmKpiRowsCache;
       return current;
     };
     window.ccExtraStateReaderInstalled = true;
@@ -295,7 +296,7 @@
   }
   client.auth.onAuthStateChange((event, session) => {
     if (event === "SIGNED_OUT") {
-      pauseCloudForSessionIssue("La session a expiré ou a été fermée dans un autre onglet. Reconnecte-toi pour reprendre la synchronisation.");
+      pauseCloudForSessionIssue("Ta session Supabase a été fermée ou a expiré. Reconnecte-toi pour reprendre la synchronisation.");
       return;
     }
     if (session?.user && currentUser && session.user.id !== currentUser.id) {
@@ -461,15 +462,78 @@
 
   window.crmFlushState = async (key) => { await (queues.get(key) || Promise.resolve()); };
 
+  let kpiRefreshRunning = false, kpiPollStarted = false;
+  async function refreshRemoteKpiRows(force = false) {
+    if (!currentUser || !cloudReady || kpiRefreshRunning) return false;
+    kpiRefreshRunning = true;
+    try {
+      const { data: meta, error: metaError } = await client.from("crm_state").select("updated_at").eq("state_key", "kpiRows").maybeSingle();
+      if (metaError) throw metaError;
+      if (!meta) {
+        window.crmKpiRowsCache = [];
+        window.crmKpiSyncUpdatedAt = null;
+        window.crmKpiSyncError = "";
+        window.dispatchEvent(new Event("cc:kpi-updated"));
+        return true;
+      }
+      if (!force && Array.isArray(window.crmKpiRowsCache) && meta.updated_at && meta.updated_at === window.crmKpiSyncUpdatedAt) return true;
+      const { data: record, error } = await client.from("crm_state").select("payload,updated_at").eq("state_key", "kpiRows").maybeSingle();
+      if (error) throw error;
+      const payload = Array.isArray(record?.payload) ? record.payload : [];
+      const state = window.crmGetLocalState?.() || {};
+      const linked = new Set([
+        ...(Array.isArray(state.employees) ? state.employees : []),
+        ...(Array.isArray(state.archivedEmployees) ? state.archivedEmployees : []),
+      ].map((employee) => String(employee?.brokerlinkEmail || employee?.brokerlink_email || employee?.brokerlinkId || "").trim().toLowerCase()).filter(Boolean));
+      const filtered = payload.filter((row) => {
+        if (row?.source !== "brokerlink-api") return true;
+        const email = String(row?.email || row?.brokerlink_email || "").trim().toLowerCase();
+        return email && linked.has(email) && String(row?.date || "") >= "2026-09-01";
+      });
+      window.crmKpiRowsCache = filtered;
+      window.crmKpiSyncUpdatedAt = record?.updated_at || meta.updated_at || null;
+      window.crmKpiSyncError = "";
+      cloudBase.set("kpiRows", payload);
+      try {
+        storedOriginal.call(localStorage, "capsule_kpiRows", JSON.stringify(filtered));
+        try { sessionStorage.removeItem("capsule_kpiRows"); } catch {}
+      } catch (storageError) {
+        try { sessionStorage.setItem("capsule_kpiRows", JSON.stringify(filtered)); } catch {}
+        console.warn("CRM KPI cache: la base est synchronisée, le cache local est indisponible.", storageError);
+      }
+      window.dispatchEvent(new Event("cc:kpi-updated"));
+      return true;
+    } catch (error) {
+      window.crmKpiSyncError = String(error?.message || "Chargement des statistiques indisponible.");
+      console.warn("CRM KPI refresh:", error);
+      window.dispatchEvent(new Event("cc:kpi-updated"));
+      return false;
+    } finally {
+      kpiRefreshRunning = false;
+    }
+  }
+  window.crmRefreshKpiRows = () => refreshRemoteKpiRows(true);
+  function startKpiCachePolling() {
+    if (kpiPollStarted) return;
+    kpiPollStarted = true;
+    const refreshWhenVisible = () => { if (document.visibilityState !== "hidden") void refreshRemoteKpiRows(false); };
+    window.setInterval(refreshWhenVisible, 30000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    window.addEventListener("focus", refreshWhenVisible);
+  }
+
   async function syncState() {
     setSync("Synchronisation…");
-    const { data, error } = await client.from("crm_state").select("state_key,payload");
+    const { data, error } = await client.from("crm_state").select("state_key,payload,updated_at").neq("state_key", "kpiRows");
     if (error) throw error;
     const rows = data || [];
     const remote = new Map(rows.map((row) => [row.state_key, row.payload]));
     cloudBase.clear(); for (const [key, payload] of remote) cloudBase.set(key, payload);
     const local = typeof window.crmGetLocalState === "function" ? window.crmGetLocalState() : {};
     if (rows.length === 0 && currentProfile?.role === "admin") {
+      const { data: existingKeys, error: existingKeysError } = await client.from("crm_state").select("state_key").limit(1);
+      if (existingKeysError) throw existingKeysError;
+      if ((existingKeys || []).length === 0) {
       const firstState = dataKeys.map((key) => ({ state_key: key, payload: local[key] ?? null, updated_by: currentUser.id }));
       for (let i = firstState.length - 1; i >= 0; i--) if (firstState[i].payload === null) firstState.splice(i, 1);
       for (let i = 0; i < localStorage.length; i++) {
@@ -483,6 +547,7 @@
         if (seedError) throw seedError;
       }
       for (const row of firstState) { remote.set(row.state_key, row.payload); cloudBase.set(row.state_key, row.payload); }
+      }
     }
     const pendingWritesSynced = await replayPendingCloudWrites(remote);
     if (Array.isArray(remote.get("employees"))) {
@@ -519,9 +584,13 @@
         remote.set("tasks", cleanTasks); cloudBase.set("tasks", cleanTasks);
       }
     }
-    const crmEmployees = Array.isArray(remote.get("employees")) ? remote.get("employees") : [];
+    const crmEmployees = [
+      ...(Array.isArray(remote.get("employees")) ? remote.get("employees") : []),
+      ...(Array.isArray(remote.get("archivedEmployees")) ? remote.get("archivedEmployees") : []),
+    ];
     const linkedBrokerlinkEmails = new Set(crmEmployees.map((employee) => String(employee.brokerlinkEmail || employee.brokerlink_email || "").trim().toLowerCase()).filter(Boolean));
     for (const key of dataKeys) {
+      if (key === "kpiRows") continue;
       if (remote.has(key)) {
         let localPayload = remote.get(key);
         if (key === "kpiRows" && Array.isArray(localPayload)) {
@@ -547,7 +616,22 @@
       if (key.startsWith("local:")) storedOriginal.call(localStorage, key.slice(6), JSON.stringify(payload));
       cloudBase.set(key, payload);
     }
+    if (!Array.isArray(window.crmKpiRowsCache)) {
+      let cachedRows = Array.isArray(local.kpiRows) ? local.kpiRows : null;
+      if (!cachedRows?.length) {
+        try {
+          const raw = localStorage.getItem("capsule_kpiRows") || sessionStorage.getItem("capsule_kpiRows") || "";
+          const parsed = raw ? JSON.parse(raw) : null;
+          if (Array.isArray(parsed) && parsed.length) cachedRows = parsed;
+        } catch {}
+      }
+      window.crmKpiRowsCache = Array.isArray(cachedRows) ? cachedRows : [];
+    }
+    window.crmKpiSyncUpdatedAt = window.crmKpiSyncUpdatedAt || null;
+    window.crmKpiSyncError = "";
     cloudReady = true;
+    void refreshRemoteKpiRows(true);
+    startKpiCachePolling();
     window.dispatchEvent(new Event("cc:crm-cloud-ready"));
     window.crmReconcileOnboardingProduction?.();
     setSync(pendingWritesSynced ? "Synchronisé" : "Modifications en attente", !pendingWritesSynced);
@@ -558,6 +642,7 @@
     if (!state) return false;
     let stale = false;
     for (const key of dataKeys) {
+      if (key === "kpiRows") continue;
       let cached = null;
       try {
         const raw = localStorage.getItem("capsule_" + key);
@@ -797,8 +882,10 @@
     let state = {};
     try { state = window.crmGetLocalState?.() || {}; } catch {}
     let kpis = [];
-    try {
-      const raw = localStorage.getItem("capsule_kpiRows") || "";
+    if (Array.isArray(window.crmKpiRowsCache)) {
+      kpis = window.crmKpiRowsCache;
+    } else try {
+      const raw = localStorage.getItem("capsule_kpiRows") || sessionStorage.getItem("capsule_kpiRows") || "";
       if (raw !== dashboardKpiCacheRaw) {
         dashboardKpiCacheRaw = raw;
         dashboardKpiCache = raw ? JSON.parse(raw) : [];
@@ -1980,8 +2067,29 @@ function setupTaskBoardEnhancements() {
   async function activate(session) {
     const user = session?.user;
     if (!user) return false;
-    const { data: profile, error } = await client.from("crm_profiles").select("id,username,display_name,role,is_active,employee_id").eq("id", user.id).maybeSingle();
-    if (error || !profile || !profile.is_active || profile.role !== user.app_metadata?.role) {
+    let profileResult = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        profileResult = await client.from("crm_profiles").select("id,username,display_name,role,is_active,employee_id").eq("id", user.id).maybeSingle();
+      } catch (profileError) {
+        profileResult = { data: null, error: profileError };
+      }
+      if (!profileResult.error) break;
+      const status = Number(profileResult.error.status);
+      const message = String(profileResult.error.message || "");
+      const transient = [408, 429, 500, 502, 503, 504].includes(status) || /fetch|network|timeout|temporar/i.test(message);
+      if (!transient || attempt === 2) break;
+      await new Promise((resolve) => window.setTimeout(resolve, 400 * (attempt + 1)));
+    }
+    const { data: profile, error } = profileResult || {};
+    if (error) {
+      console.error("CRM profile load:", error);
+      showMessage("loginMessage", "La vérification du compte est momentanément indisponible. Ta session est conservée ; attends quelques secondes puis réessaie.", true);
+      const gate = $("authGate"); if (gate) gate.hidden = false;
+      document.body.classList.remove("auth-pending", "workspace-entering");
+      return false;
+    }
+    if (!profile || !profile.is_active || profile.role !== user.app_metadata?.role) {
       await client.auth.signOut();
       currentUser = currentProfile = null;
       cloudReady = false;

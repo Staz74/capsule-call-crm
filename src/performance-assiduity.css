@@ -62,3 +62,20 @@
 .performance-picker-options label{display:flex!important;flex-direction:row!important;justify-content:flex-start!important;align-items:center!important;gap:9px!important;text-align:left!important}
 .performance-picker-options label>input[type="checkbox"]{appearance:auto;width:15px!important;height:15px!important;min-width:15px!important;max-width:15px!important;position:static!important;inset:auto!important;margin:0!important;padding:0!important;flex:0 0 15px!important;align-self:center!important}
 .performance-picker-options label>span{display:block;flex:1 1 auto;min-width:0;text-align:left}
+
+
+.kpi-integrity{margin:0 0 14px;padding:13px 16px;border:1px solid rgba(230,177,190,.2);border-radius:14px;background:rgba(42,34,37,.86);color:#f6e8eb}
+.kpi-integrity__top{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.kpi-integrity__top>div{display:flex;flex-direction:column;gap:4px}
+.kpi-integrity__eyebrow{color:#dba9b7;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}
+.kpi-integrity__top strong{font-size:13px;font-weight:700}
+.kpi-integrity__badge{flex:0 0 auto;padding:5px 9px;border:1px solid rgba(255,255,255,.13);border-radius:999px;color:#ead8dd;font-size:10px;font-weight:700}
+.kpi-integrity__meta{display:flex;flex-wrap:wrap;gap:6px 15px;margin-top:8px;color:#cbbdc0;font-size:11px}
+.kpi-integrity p{margin:8px 0 0;color:#bcaeb1;font-size:11px;line-height:1.5}
+.kpi-integrity--ok{border-color:rgba(117,194,151,.32);background:linear-gradient(110deg,rgba(24,49,39,.78),rgba(42,34,37,.9))}
+.kpi-integrity--ok .kpi-integrity__badge{border-color:rgba(117,194,151,.4);color:#a9e2bf}
+.kpi-integrity--warning,.kpi-integrity--pending{border-color:rgba(224,173,97,.38);background:linear-gradient(110deg,rgba(61,47,31,.66),rgba(42,34,37,.9))}
+.kpi-integrity--warning .kpi-integrity__badge,.kpi-integrity--pending .kpi-integrity__badge{border-color:rgba(224,173,97,.45);color:#f2cb8a}
+.kpi-integrity--error{border-color:rgba(239,120,132,.48);background:linear-gradient(110deg,rgba(67,34,39,.82),rgba(42,34,37,.92))}
+.kpi-integrity--error .kpi-integrity__badge{border-color:rgba(239,120,132,.5);color:#ffb2ba}
+@media(max-width:680px){.kpi-integrity{padding:11px 12px}.kpi-integrity__top{align-items:flex-start}.kpi-integrity__meta{gap:5px 10px}}
