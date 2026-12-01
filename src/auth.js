@@ -234,17 +234,113 @@
     const el = $("crmSyncStatus"); if (!el) return;
     el.textContent = label; el.classList.toggle("sync-error", failed); el.classList.toggle("sync-ok", !failed);
   };
+  const pendingWritesStorageKey = "capsule__pendingCloudWrites";
+  const readPendingCloudWrites = () => {
+    try { return JSON.parse(localStorage.getItem(pendingWritesStorageKey) || "{}") || {}; }
+    catch { return {}; }
+  };
+  const persistPendingCloudWrites = (writes) => {
+    try {
+      storedOriginal.call(localStorage, pendingWritesStorageKey, JSON.stringify(writes));
+      return true;
+    } catch (error) {
+      console.error("Impossible de préserver les modifications en attente:", error);
+      return false;
+    }
+  };
+  function rememberPendingCloudWrite(key, base, payload, userId, deleted = false) {
+    if (!userId || key === "kpiRows") return;
+    const writes = readPendingCloudWrites(), prior = writes[key];
+    writes[key] = {
+      userId: String(userId),
+      base: prior?.userId === String(userId) ? prior.base : (base ?? null),
+      payload: deleted ? null : payload,
+      deleted,
+      updatedAt: new Date().toISOString()
+    };
+    persistPendingCloudWrites(writes);
+  }
+  function clearPendingCloudWrite(key, userId) {
+    const writes = readPendingCloudWrites(), pending = writes[key];
+    if (!pending || (userId && pending.userId !== String(userId))) return;
+    delete writes[key];
+    persistPendingCloudWrites(writes);
+  }
+  function isCloudAuthorizationError(error) {
+    return Number(error?.status) === 401 || String(error?.code || "") === "42501";
+  }
+  function pauseCloudForSessionIssue(message) {
+    const wasActive = Boolean(currentUser || cloudReady);
+    if (!wasActive) return;
+    currentUser = currentProfile = null;
+    cloudReady = false;
+    setSync("Reconnexion requise", true);
+    showMessage("loginMessage", message, true);
+    const gate = $("authGate");
+    if (gate) gate.hidden = false;
+    document.body.classList.remove("auth-pending", "workspace-entering");
+  }
+  client.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_OUT") {
+      pauseCloudForSessionIssue("La session a expiré ou a été fermée dans un autre onglet. Reconnecte-toi pour reprendre la synchronisation.");
+      return;
+    }
+    if (session?.user && currentUser && session.user.id !== currentUser.id) {
+      pauseCloudForSessionIssue("Le compte connecté a changé dans un autre onglet. Reconnecte-toi ici avant de continuer.");
+      return;
+    }
+    if (event === "TOKEN_REFRESHED" && session?.user && currentUser?.id === session.user.id) {
+      currentUser = session.user;
+    }
+  });
+
+  async function replayPendingCloudWrites(remote) {
+    const writes = readPendingCloudWrites();
+    for (const [key, entry] of Object.entries(writes)) {
+      if (!entry || entry.userId !== String(currentUser?.id || "")) continue;
+      if (entry.deleted) {
+        const { error } = await client.from("crm_state").delete().eq("state_key", key);
+        if (error) throw error;
+        remote.delete(key);
+        cloudBase.delete(key);
+      } else {
+        const { data, error } = await client.rpc("crm_merge_state", {
+          p_state_key: key,
+          p_base: entry.base ?? null,
+          p_next: entry.payload
+        });
+        if (error) throw error;
+        const merged = data ?? entry.payload;
+        remote.set(key, merged);
+        cloudBase.set(key, merged);
+      }
+      delete writes[key];
+      if (!persistPendingCloudWrites(writes)) throw new Error("Modifications restaurées mais leur file d’attente n’a pas pu être nettoyée.");
+    }
+  }
 
   window.crmCloudSave = (key, payload) => {
+    const pendingUserId = currentUser?.id || null;
     const prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(async () => {
-      if (!currentUser || !cloudReady) return;
+      if (!currentUser || !cloudReady) {
+        if (pendingUserId) {
+          rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, payload, pendingUserId);
+          setSync("Modifications en attente", true);
+        }
+        return;
+      }
       const previousPayload = cloudBase.get(key);
-      const { error } = await client.rpc("crm_merge_state", {
+      const { data: mergedPayload, error } = await client.rpc("crm_merge_state", {
         p_state_key: key, p_base: previousPayload ?? null, p_next: payload
       });
-      if (error) throw error;
-      cloudBase.set(key, payload);
+      if (error) {
+        rememberPendingCloudWrite(key, previousPayload, payload, pendingUserId);
+        throw error;
+      }
+      const savedPayload = mergedPayload ?? payload;
+      cloudBase.set(key, savedPayload);
+      clearPendingCloudWrite(key, pendingUserId);
       let identitySyncWarning = "";
       if (key === "employees" && ["admin", "rh", "chef_plateau"].includes(currentProfile?.role) &&
           Array.isArray(previousPayload) && Array.isArray(payload)) {
@@ -283,19 +379,44 @@
       setSync("Synchronisé");
     });
     queues.set(key, next);
-    next.catch((error) => { console.error("CRM cloud save:", key, error); setSync("Erreur de synchronisation", true); });
+    next.catch((error) => {
+      console.error("CRM cloud save:", key, error);
+      setSync("Erreur de synchronisation", true);
+      if (isCloudAuthorizationError(error)) {
+        pauseCloudForSessionIssue("La session n’est plus autorisée à enregistrer les changements. Ils ont été gardés en attente ; reconnecte-toi pour les synchroniser.");
+      }
+    });
     return next;
   };
   window.crmCloudDelete = (key) => {
+    const pendingUserId = currentUser?.id || null;
     const prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(async () => {
-      if (!currentUser || !cloudReady) return;
+      if (!currentUser || !cloudReady) {
+        if (pendingUserId) {
+          rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, null, pendingUserId, true);
+          setSync("Modifications en attente", true);
+        }
+        return;
+      }
       const { error } = await client.from("crm_state").delete().eq("state_key", key);
-      if (error) throw error;
+      if (error) {
+        rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, null, pendingUserId, true);
+        throw error;
+      }
+      cloudBase.delete(key);
+      clearPendingCloudWrite(key, pendingUserId);
       setSync("Synchronisé");
     });
     queues.set(key, next);
-    next.catch((error) => { console.error("CRM cloud delete:", key, error); setSync("Erreur de synchronisation", true); });
+    next.catch((error) => {
+      console.error("CRM cloud delete:", key, error);
+      setSync("Erreur de synchronisation", true);
+      if (isCloudAuthorizationError(error)) {
+        pauseCloudForSessionIssue("La session n’est plus autorisée à enregistrer les changements. Reconnecte-toi pour terminer la synchronisation.");
+      }
+    });
+    return next;
   };
 
   window.crmFlushState = async (key) => { await (queues.get(key) || Promise.resolve()); };
@@ -323,6 +444,7 @@
       }
       for (const row of firstState) { remote.set(row.state_key, row.payload); cloudBase.set(row.state_key, row.payload); }
     }
+    await replayPendingCloudWrites(remote);
     if (Array.isArray(remote.get("employees"))) {
       const oldEmployees=remote.get("employees"), normalizedEmployees=normalizeEmployeeStatuses(oldEmployees);
       if(JSON.stringify(oldEmployees)!==JSON.stringify(normalizedEmployees)) {
