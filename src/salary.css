@@ -105,3 +105,5 @@
 @media(max-width:760px){.salary-calc-base{justify-content:flex-start}.salary-calc-base>div{min-width:calc(50% - 12px)}.salary-calc-equation{justify-content:flex-start}.salary-rank-compare-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.salary-rank-compare:last-child{grid-column:1/-1}}
 
 .salary-legacy-fixed{display:flex;align-items:center;justify-content:space-between;gap:6px 14px;flex-wrap:wrap;margin-top:9px;padding:9px 11px;border:1px solid rgba(233,196,202,.28);border-radius:10px;background:rgba(233,196,202,.07);font-size:10px}.salary-legacy-fixed span{color:#f3cfda;font-weight:700}.salary-legacy-fixed b{color:#aee0bf;font-size:12px;font-variant-numeric:tabular-nums}.salary-legacy-fixed small{flex-basis:100%;color:#bda1ab;font-size:9px}
+
+.salary-commission-adjustment{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;margin-top:8px;padding:9px 11px;border:1px solid rgba(168,199,178,.32);border-radius:10px;background:rgba(168,199,178,.08);font-size:10px}.salary-commission-adjustment span{color:#cde7d5;font-weight:700}.salary-commission-adjustment b{color:#aee0bf;font-size:12px;font-variant-numeric:tabular-nums}
