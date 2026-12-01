@@ -169,7 +169,19 @@
   const dataKeys = ["employees","candidates","archivedEmployees","archivedCandidates","appPermissions","tasks","taskHistory","qualityHistory","coachingHistory","synthesisActions","onboardingHistory","attendanceHistory","reports","meetings","docs","kpiRows","controlRules","trainingThemes","trainingAgenda","trainingHistory","trainingObservationArchive","trainingObservationArchiveInitialized","appointmentReviewHistory"];
   const storedOriginal = Storage.prototype.setItem;
   const removedOriginal = Storage.prototype.removeItem;
-  const scopedKey = (key) => key.startsWith("capsule_") ? key.slice(8) : (key.startsWith("cc_onboarding_steps_") || key.startsWith("cc_attendance_")) ? "local:" + key : null;
+  const cloudStateKeys = new Set([...dataKeys, "salaryAdjustments"]);
+  const isCloudStateKey = (key) => cloudStateKeys.has(String(key)) || /^local:cc_(?:onboarding_steps|attendance)_/.test(String(key));
+  const scopedKey = (key) => {
+    const value = String(key);
+    if (value.startsWith("capsule_")) {
+      const stateKey = value.slice(8);
+      if (!cloudStateKeys.has(stateKey)) return null;
+      if (["appPermissions","salaryAdjustments"].includes(stateKey) && currentProfile?.role !== "admin") return null;
+      return stateKey;
+    }
+    if (value.startsWith("cc_onboarding_steps_") || value.startsWith("cc_attendance_")) return "local:" + value;
+    return null;
+  };
   Storage.prototype.setItem = function(key, value) {
     const syncKey = this === localStorage && scopedKey(String(key));
     if (syncKey === "tasks" && this === localStorage) { try { value = JSON.stringify(normalizeTaskList(JSON.parse(value), true)); } catch {} }
@@ -249,7 +261,7 @@
     }
   };
   function rememberPendingCloudWrite(key, base, payload, userId, deleted = false) {
-    if (!userId || key === "kpiRows") return false;
+    if (!userId || key === "kpiRows" || !isCloudStateKey(key)) return false;
     const writes = readPendingCloudWrites(), prior = writes[key];
     writes[key] = {
       userId: String(userId),
@@ -267,7 +279,7 @@
     persistPendingCloudWrites(writes);
   }
   function isCloudAuthorizationError(error) {
-    return Number(error?.status) === 401 || String(error?.code || "") === "42501";
+    return Number(error?.status) === 401;
   }
   function pauseCloudForSessionIssue(message) {
     const wasActive = Boolean(currentUser || cloudReady);
@@ -297,30 +309,47 @@
 
   async function replayPendingCloudWrites(remote) {
     const writes = readPendingCloudWrites();
+    let allRestored = true;
     for (const [key, entry] of Object.entries(writes)) {
       if (!entry || entry.userId !== String(currentUser?.id || "")) continue;
-      if (entry.deleted) {
-        const { error } = await client.from("crm_state").delete().eq("state_key", key);
-        if (error) throw error;
-        remote.delete(key);
-        cloudBase.delete(key);
-      } else {
-        const { data, error } = await client.rpc("crm_merge_state", {
-          p_state_key: key,
-          p_base: entry.base ?? null,
-          p_next: entry.payload
-        });
-        if (error) throw error;
-        const merged = data ?? entry.payload;
-        remote.set(key, merged);
-        cloudBase.set(key, merged);
+      if (!isCloudStateKey(key) || (["appPermissions","salaryAdjustments"].includes(key) && currentProfile?.role !== "admin")) {
+        delete writes[key];
+        if (!persistPendingCloudWrites(writes)) throw new Error("Les anciennes préférences locales ne peuvent pas être nettoyées.");
+        continue;
       }
-      delete writes[key];
-      if (!persistPendingCloudWrites(writes)) throw new Error("Modifications restaurées mais leur file d’attente n’a pas pu être nettoyée.");
+      try {
+        if (entry.deleted) {
+          const { error } = await client.from("crm_state").delete().eq("state_key", key);
+          if (error) throw error;
+          remote.delete(key);
+          cloudBase.delete(key);
+        } else {
+          const { data, error } = await client.rpc("crm_merge_state", {
+            p_state_key: key,
+            p_base: entry.base ?? null,
+            p_next: entry.payload
+          });
+          if (error) throw error;
+          const merged = data ?? entry.payload;
+          remote.set(key, merged);
+          cloudBase.set(key, merged);
+        }
+        delete writes[key];
+        if (!persistPendingCloudWrites(writes)) throw new Error("Modifications restaurées mais leur file d’attente n’a pas pu être nettoyée.");
+      } catch (error) {
+        if (Number(error?.status) === 401) throw error;
+        allRestored = false;
+        console.error("Une modification reste en attente de synchronisation:", key, error);
+      }
     }
+    return allRestored;
   }
 
   window.crmCloudSave = (key, payload) => {
+    if (!isCloudStateKey(key) || (["appPermissions","salaryAdjustments"].includes(String(key)) && currentProfile?.role !== "admin")) {
+      console.warn("CRM cloud save ignored for an out-of-scope state key:", key);
+      return Promise.resolve(false);
+    }
     const pendingUserId = currentUser?.id || pendingSessionUserId || null;
     let pendingSaved = false;
     const prior = queues.get(key) || Promise.resolve();
@@ -393,6 +422,10 @@
     return next;
   };
   window.crmCloudDelete = (key) => {
+    if (!isCloudStateKey(key) || (["appPermissions","salaryAdjustments"].includes(String(key)) && currentProfile?.role !== "admin")) {
+      console.warn("CRM cloud delete ignored for an out-of-scope state key:", key);
+      return Promise.resolve(false);
+    }
     const pendingUserId = currentUser?.id || pendingSessionUserId || null;
     let pendingSaved = false;
     const prior = queues.get(key) || Promise.resolve();
@@ -436,7 +469,7 @@
     const remote = new Map(rows.map((row) => [row.state_key, row.payload]));
     cloudBase.clear(); for (const [key, payload] of remote) cloudBase.set(key, payload);
     const local = typeof window.crmGetLocalState === "function" ? window.crmGetLocalState() : {};
-    if (rows.length === 0) {
+    if (rows.length === 0 && currentProfile?.role === "admin") {
       const firstState = dataKeys.map((key) => ({ state_key: key, payload: local[key] ?? null, updated_by: currentUser.id }));
       for (let i = firstState.length - 1; i >= 0; i--) if (firstState[i].payload === null) firstState.splice(i, 1);
       for (let i = 0; i < localStorage.length; i++) {
@@ -451,7 +484,7 @@
       }
       for (const row of firstState) { remote.set(row.state_key, row.payload); cloudBase.set(row.state_key, row.payload); }
     }
-    await replayPendingCloudWrites(remote);
+    const pendingWritesSynced = await replayPendingCloudWrites(remote);
     if (Array.isArray(remote.get("employees"))) {
       const oldEmployees=remote.get("employees"), normalizedEmployees=normalizeEmployeeStatuses(oldEmployees);
       if(JSON.stringify(oldEmployees)!==JSON.stringify(normalizedEmployees)) {
@@ -500,10 +533,14 @@
         }
         storedOriginal.call(localStorage, "capsule_" + key, JSON.stringify(localPayload));
       } else if (Object.prototype.hasOwnProperty.call(local, key)) {
+        // Non-admin accounts may cache a local default for a key that has not
+        // yet been created remotely, but only an admin can seed shared state.
         storedOriginal.call(localStorage, "capsule_" + key, JSON.stringify(local[key]));
-        const { error: seedError } = await client.from("crm_state").upsert({ state_key:key, payload:local[key], updated_by:currentUser.id }, { onConflict:"state_key" });
-        if (seedError) throw seedError;
-        cloudBase.set(key, local[key]);
+        if (currentProfile?.role === "admin") {
+          const { error: seedError } = await client.from("crm_state").upsert({ state_key:key, payload:local[key], updated_by:currentUser.id }, { onConflict:"state_key" });
+          if (seedError) throw seedError;
+          cloudBase.set(key, local[key]);
+        }
       }
     }
     for (const [key, payload] of remote) {
@@ -513,7 +550,7 @@
     cloudReady = true;
     window.dispatchEvent(new Event("cc:crm-cloud-ready"));
     window.crmReconcileOnboardingProduction?.();
-    setSync("Synchronisé");
+    setSync(pendingWritesSynced ? "Synchronisé" : "Modifications en attente", !pendingWritesSynced);
   }
 
   function refreshAppStateIfStale() {
@@ -1916,6 +1953,7 @@ function setupTaskBoardEnhancements() {
     window.ccContractsPermissionEditorWrapped = true;
   }
   function ensureFormationAgendaRoleDefaults() {
+    if (currentProfile?.role !== "admin") return;
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem("capsule_appPermissions") || "{}"); } catch {}
     if (saved._formationAgendaAccessMigrated) return;
