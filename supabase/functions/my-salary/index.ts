@@ -22,38 +22,30 @@ const ranks=[
 const rankFor=(openings:number)=>ranks.slice().reverse().find(r=>openings>=r.min)||ranks[0];
 const money=(value:unknown,fallback=0)=>{const n=Number(value);return Number.isFinite(n)?Math.max(0,n):fallback;};
 const legacyFixedRate = 4973.69;
-function legacyFixedForNovember(employee: Record<string, any>, historyEntries: any[], month: string) {
+function legacyFixedForNovember(employee: Record<string, any>, _historyEntries: any[], month: string) {
   const empty = { days: 0, euros: 0, rate: legacyFixedRate, amount: 0 };
   if (month !== "2026-11" || normalize(employee.previousStatus || employee.status) !== "autonome") return empty;
   const started = dateOf(employee.actualStart || employee.date);
   const ended = dateOf(employee.archivedAt);
-  const events = (Array.isArray(historyEntries) ? historyEntries : []).map((entry: any) => {
-    const recordDate = dateOf(Array.isArray(entry) ? entry[0] : entry?.date || entry?.createdAt);
-    const title = normalize(Array.isArray(entry) ? entry[1] : entry?.title || entry?.label);
-    const detail = String(Array.isArray(entry) ? entry[2] : entry?.detail || "");
-    const transition = detail.match(/(autonome|débutant|debutant)\s*(?:→|->|vers|to)\s*(autonome|débutant|debutant)/i);
-    let from = transition ? normalize(transition[1]) : "";
-    let to = transition ? normalize(transition[2]) : "";
-    if (!to && title.includes("statut passe a autonome")) to = "autonome";
-    if (!to && title.includes("statut passe a debutant")) to = "debutant";
-    if (to && !from) from = to === "autonome" ? "debutant" : "autonome";
-    return { date: recordDate, from, to };
-  }).filter((event: any) => event.date && event.to).sort((a: any, b: any) => b.date.localeCompare(a.date));
   let days = 0;
   for (let day = 1; day <= 9; day++) {
     const date = "2026-11-" + String(day).padStart(2, "0");
-    if ((started && date < started) || (ended && date > ended)) continue;
-    let status = normalize(employee.previousStatus || employee.status);
-    for (const event of events) {
-      if (event.date > date && status === event.to) status = event.from;
-    }
-    if (status === "autonome") days++;
+    if ((!started || date >= started) && (!ended || date <= ended)) days++;
   }
   const euros = 100 * days / 30;
   return { days, euros, rate: legacyFixedRate, amount: Math.round(euros * legacyFixedRate) };
 }
+function salaryAdjustmentsForEmployee(adjustments: any[], employeeId: unknown, month: string) {
+  return (Array.isArray(adjustments) ? adjustments : [])
+    .filter((entry: any) => String(entry?.employeeId ?? entry?.employee_id ?? "") === String(employeeId) && entry?.month === month)
+    .map((entry: any) => ({
+      kind: String(entry?.kind || "adjustment"),
+      label: String(entry?.label || "Régularisation"),
+      amount: Math.round(Number(entry?.amount) || 0)
+    }))
+    .filter((entry: any) => entry.amount > 0);
+}
 
-const dateLabel=(date:string)=>new Date(date+"T12:00:00Z").toLocaleDateString("fr-FR",{timeZone:"UTC",weekday:"short",day:"numeric",month:"short"});
 
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
@@ -75,7 +67,7 @@ Deno.serve(async(req:Request)=>{
   const body=await req.json().catch(()=>({}));
   const month=typeof body.month==="string"&&/^\d{4}-(0[1-9]|1[0-2])$/.test(body.month)?body.month:currentMonth();
   const todayDate=today(),monthStart=month+"-01",monthEnd=month+"-31",malusStart=month==="2026-11"?"2026-11-10":monthStart,attendanceKey="local:cc_attendance_"+profile.employee_id;
-  const {data:rows,error:stateError}=await admin.from("crm_state").select("state_key,payload").in("state_key",["employees","kpiRows","controlRules","qualityHistory","appointmentReviewHistory","onboardingHistory",attendanceKey]);
+  const {data:rows,error:stateError}=await admin.from("crm_state").select("state_key,payload").in("state_key",["employees","kpiRows","controlRules","qualityHistory","appointmentReviewHistory","onboardingHistory","salaryAdjustments",attendanceKey]);
   if(stateError)throw stateError;
   const state=Object.fromEntries((rows||[]).map((row:any)=>[row.state_key,row.payload]));
   const employee=(Array.isArray(state.employees)?state.employees:[]).find((item:any)=>String(item?.id)===String(profile.employee_id));
@@ -83,6 +75,8 @@ Deno.serve(async(req:Request)=>{
   const rules=state.controlRules?.salary&&typeof state.controlRules.salary==="object"?state.controlRules.salary:{};
   const legacyHistory=Array.isArray(state.onboardingHistory?.[String(employee.id)])?state.onboardingHistory[String(employee.id)]:[];
   const legacyFixed=legacyFixedForNovember(employee,legacyHistory,month);
+  const legacyCommissionDetails=salaryAdjustmentsForEmployee(state.salaryAdjustments,employee.id,month);
+  const legacyCommission=legacyCommissionDetails.reduce((sum:number,item:any)=>sum+item.amount,0);
   const fullMonthBaseSalary=money(rules.base,2000000),isNovember2026Prorata=month==="2026-11",baseSalary=isNovember2026Prorata?1500000:fullMonthBaseSalary,target=money(rules.rdvTarget,3);
   const configured={
     base:baseSalary,rdvTarget:target,rdv0:money(rules.rdv0),rdv1:money(rules.rdv1),rdv2:money(rules.rdv2),
@@ -248,8 +242,9 @@ Deno.serve(async(req:Request)=>{
     month,username:profile.username,displayName:profile.display_name,employeeName:employee.name,
     baseSalary,fullMonthBaseSalary,isNovember2026Prorata,salaryAfterMaluses,totalDeductions,totalBonuses,productionMalus,lateMalus,absenceMalus,invalidAppointmentMalus,
     legacyFixedDays:legacyFixed.days,legacyFixedEuro:legacyFixed.euros,legacyFixedRate:legacyFixed.rate,legacyFixedProrata:legacyFixed.amount,
-    currentRankEstimate:openingRank?Math.round(salaryAfterMaluses*openingRank.coefficient)+legacyFixed.amount:null,
-    nextRankEstimate:nextRank?Math.round(salaryAfterMaluses*nextRank.coefficient)+legacyFixed.amount:null,
+    legacyCommission,legacyCommissionDetails,
+    currentRankEstimate:openingRank?Math.round(salaryAfterMaluses*openingRank.coefficient)+legacyFixed.amount+legacyCommission:null,
+    nextRankEstimate:nextRank?Math.round(salaryAfterMaluses*nextRank.coefficient)+legacyFixed.amount+legacyCommission:null,
     rank:openingRank?{name:openingRank.name,min:openingRank.min,coefficient:openingRank.coefficient}:null,
     nextRank:nextRank?{name:nextRank.name,min:nextRank.min,coefficient:nextRank.coefficient}:null,
     openingsRemaining:remaining,appointmentsToday:todayRdv,appointmentTarget:target,appointmentsTotal:hasAppointmentData?appointmentTotal:null,
