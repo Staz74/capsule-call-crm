@@ -43,6 +43,38 @@ const money = (value: unknown, fallback = 0) => {
   const number = Number(value);
   return Number.isFinite(number) ? Math.max(0, number) : fallback;
 };
+const legacyFixedRate = 4973.69;
+function legacyFixedForNovember(employee: Record<string, any>, historyEntries: any[], month: string) {
+  const empty = { days: 0, euros: 0, rate: legacyFixedRate, amount: 0 };
+  if (month !== "2026-11" || normalize(employee.previousStatus || employee.status) !== "autonome") return empty;
+  const started = dateOf(employee.actualStart || employee.date);
+  const ended = dateOf(employee.archivedAt);
+  const events = (Array.isArray(historyEntries) ? historyEntries : []).map((entry: any) => {
+    const recordDate = dateOf(Array.isArray(entry) ? entry[0] : entry?.date || entry?.createdAt);
+    const title = normalize(Array.isArray(entry) ? entry[1] : entry?.title || entry?.label);
+    const detail = String(Array.isArray(entry) ? entry[2] : entry?.detail || "");
+    const transition = detail.match(/(autonome|débutant|debutant)\s*(?:→|->|vers|to)\s*(autonome|débutant|debutant)/i);
+    let from = transition ? normalize(transition[1]) : "";
+    let to = transition ? normalize(transition[2]) : "";
+    if (!to && title.includes("statut passe a autonome")) to = "autonome";
+    if (!to && title.includes("statut passe a debutant")) to = "debutant";
+    if (to && !from) from = to === "autonome" ? "debutant" : "autonome";
+    return { date: recordDate, from, to };
+  }).filter((event: any) => event.date && event.to).sort((a: any, b: any) => b.date.localeCompare(a.date));
+  let days = 0;
+  for (let day = 1; day <= 9; day++) {
+    const date = "2026-11-" + String(day).padStart(2, "0");
+    if ((started && date < started) || (ended && date > ended)) continue;
+    let status = normalize(employee.previousStatus || employee.status);
+    for (const event of events) {
+      if (event.date > date && status === event.to) status = event.from;
+    }
+    if (status === "autonome") days++;
+  }
+  const euros = 100 * days / 30;
+  return { days, euros, rate: legacyFixedRate, amount: Math.round(euros * legacyFixedRate) };
+}
+
 const dateLabel = (date: string) => new Date(date + "T12:00:00Z").toLocaleDateString("fr-FR", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
 const appointmentAliases = ["rdv_pris", "rendez_vous", "appointments", "appointment_count"];
 const callAliases = ["appels", "calls", "nb_appels", "nb_call", "total_calls", "sortants", "appels_passes"];
@@ -59,6 +91,8 @@ const dateAliases = ["date", "jour", "date_activite", "created_at"];
 const loginAliases = ["premiere_connexion", "first_login", "heure_premiere_connexion", "h_1ere_co", "first_connection"];
 
 function summarizeFormerEmployee(employee: Record<string, any>, rows: any[], month: string) {
+  const legacyHistory = Array.isArray(employee.related?.onboardingHistory) ? employee.related.onboardingHistory : Array.isArray(employee.onboardingHistory) ? employee.onboardingHistory : [];
+  const legacyFixed = legacyFixedForNovember(employee, legacyHistory, month);
   const monthStart = month + "-01";
   const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
   const names = new Set([employee.name, employee.brokerlinkAccountName, employee.brokerlinkId].filter(Boolean).map(normalize));
@@ -93,6 +127,10 @@ function summarizeFormerEmployee(employee: Record<string, any>, rows: any[], mon
     employeeId: employee.id,
     name: String(employee.name || ""),
     departureDate: dateOf(employee.archivedAt),
+    legacyFixedDays: legacyFixed.days,
+    legacyFixedEuro: legacyFixed.euros,
+    legacyFixedRate: legacyFixed.rate,
+    legacyFixedProrata: legacyFixed.amount,
     appointments: hasAppointmentData ? appointments : null,
     signatures: hasSignatureData ? signatures : null,
     hasKpiData: hasAppointmentData || hasSignatureData
@@ -261,10 +299,11 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
   const currentRank = hasSignatureData ? rankFor(signatures) : null;
   const currentRankIndex = currentRank ? ranks.findIndex(rank => rank.name === currentRank.name) : -1;
   const nextRank = currentRankIndex >= 0 ? ranks[currentRankIndex + 1] || null : null;
-  const calculatedSalary = currentRank ? Math.round(salaryBeforeRank * currentRank.coefficient) : null;
-  const nextRankSalary = nextRank ? Math.round(salaryBeforeRank * nextRank.coefficient) : null;
   const employeeStatus = normalize(employee.status);
   const onboardingEntries = Array.isArray(onboardingHistory?.[String(employee.id)]) ? onboardingHistory[String(employee.id)] : [];
+  const legacyFixed = legacyFixedForNovember(employee, onboardingEntries, month);
+  const calculatedSalary = currentRank ? Math.round(salaryBeforeRank * currentRank.coefficient) + legacyFixed.amount : null;
+  const nextRankSalary = nextRank ? Math.round(salaryBeforeRank * nextRank.coefficient) + legacyFixed.amount : null;
   const productionEntry = onboardingEntries.find((entry: any) => normalize(Array.isArray(entry) ? entry[1] : entry?.title || entry?.label).includes("entree en production"));
   const beginnerSince = dateOf(employee.beginnerSince || employee.productionStartedAt || employee.statusChangedAt || (Array.isArray(productionEntry) ? productionEntry[0] : productionEntry?.date || productionEntry?.createdAt));
   return {
@@ -278,6 +317,10 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     bonus: totalBonuses,
     malus: totalDeductions,
     baseSalary: configured.base,
+    legacyFixedDays: legacyFixed.days,
+    legacyFixedEuro: legacyFixed.euros,
+    legacyFixedRate: legacyFixed.rate,
+    legacyFixedProrata: legacyFixed.amount,
     rankName: currentRank?.name ?? null,
     rankCoefficient: currentRank?.coefficient ?? null,
     salary: calculatedSalary,
@@ -335,7 +378,10 @@ Deno.serve(async (request: Request) => {
     const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
     const formerEligible = archivedEmployees.filter((employee: any) => {
       const departureDate = dateOf(employee?.archivedAt);
-      return employee && departureDate >= monthStart && departureDate <= lastDay && !activeEmployeeIds.has(String(employee.id ?? ""));
+      const leftDuringMonth = departureDate >= monthStart && departureDate <= lastDay;
+      const legacyHistory = Array.isArray(employee?.related?.onboardingHistory) ? employee.related.onboardingHistory : Array.isArray(employee?.onboardingHistory) ? employee.onboardingHistory : [];
+      const hasNovemberAutonomousProrata = month === "2026-11" && departureDate >= "2026-11-01" && legacyFixedForNovember(employee, legacyHistory, month).amount > 0;
+      return employee && (leftDuringMonth || hasNovemberAutonomousProrata) && !activeEmployeeIds.has(String(employee.id ?? ""));
     });
     const rows = Array.isArray(state.kpiRows) ? state.kpiRows : [];
     const formerEntries = formerEligible.map((employee: any) => summarizeFormerEmployee(employee, rows, month))
