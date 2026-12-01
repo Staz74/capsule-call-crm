@@ -2,7 +2,7 @@
   const cfg = window.CRM_SUPABASE_CONFIG;
   const client = window.supabase.createClient(cfg.url, cfg.publishableKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
   window.crmSupabase = client;
-  let currentUser = null, currentProfile = null, cloudReady = false, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
+  let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
   let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false;
   const liveCollaboratorRefreshKeys = new Set();
   const liveStateVersions = new Map();
@@ -249,7 +249,7 @@
     }
   };
   function rememberPendingCloudWrite(key, base, payload, userId, deleted = false) {
-    if (!userId || key === "kpiRows") return;
+    if (!userId || key === "kpiRows") return false;
     const writes = readPendingCloudWrites(), prior = writes[key];
     writes[key] = {
       userId: String(userId),
@@ -258,7 +258,7 @@
       deleted,
       updatedAt: new Date().toISOString()
     };
-    persistPendingCloudWrites(writes);
+    return persistPendingCloudWrites(writes);
   }
   function clearPendingCloudWrite(key, userId) {
     const writes = readPendingCloudWrites(), pending = writes[key];
@@ -272,6 +272,7 @@
   function pauseCloudForSessionIssue(message) {
     const wasActive = Boolean(currentUser || cloudReady);
     if (!wasActive) return;
+    pendingSessionUserId = currentUser?.id || pendingSessionUserId;
     currentUser = currentProfile = null;
     cloudReady = false;
     setSync("Reconnexion requise", true);
@@ -320,13 +321,14 @@
   }
 
   window.crmCloudSave = (key, payload) => {
-    const pendingUserId = currentUser?.id || null;
+    const pendingUserId = currentUser?.id || pendingSessionUserId || null;
+    let pendingSaved = false;
     const prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(async () => {
       if (!currentUser || !cloudReady) {
         if (pendingUserId) {
-          rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, payload, pendingUserId);
-          setSync("Modifications en attente", true);
+          pendingSaved = rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, payload, pendingUserId);
+          setSync(pendingSaved ? "Modifications en attente" : "Erreur de synchronisation", true);
         }
         return;
       }
@@ -335,7 +337,7 @@
         p_state_key: key, p_base: previousPayload ?? null, p_next: payload
       });
       if (error) {
-        rememberPendingCloudWrite(key, previousPayload, payload, pendingUserId);
+        pendingSaved = rememberPendingCloudWrite(key, previousPayload, payload, pendingUserId);
         throw error;
       }
       const savedPayload = mergedPayload ?? payload;
@@ -383,25 +385,28 @@
       console.error("CRM cloud save:", key, error);
       setSync("Erreur de synchronisation", true);
       if (isCloudAuthorizationError(error)) {
-        pauseCloudForSessionIssue("La session n’est plus autorisée à enregistrer les changements. Ils ont été gardés en attente ; reconnecte-toi pour les synchroniser.");
+        pauseCloudForSessionIssue(pendingSaved
+          ? "La session n’est plus autorisée à enregistrer. Les changements concernés sont gardés en attente ; reconnecte-toi pour les synchroniser."
+          : "La session n’est plus autorisée et la sauvegarde en attente a échoué. Garde cette page ouverte, puis reconnecte-toi avant de continuer.");
       }
     });
     return next;
   };
   window.crmCloudDelete = (key) => {
-    const pendingUserId = currentUser?.id || null;
+    const pendingUserId = currentUser?.id || pendingSessionUserId || null;
+    let pendingSaved = false;
     const prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(async () => {
       if (!currentUser || !cloudReady) {
         if (pendingUserId) {
-          rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, null, pendingUserId, true);
-          setSync("Modifications en attente", true);
+          pendingSaved = rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, null, pendingUserId, true);
+          setSync(pendingSaved ? "Modifications en attente" : "Erreur de synchronisation", true);
         }
         return;
       }
       const { error } = await client.from("crm_state").delete().eq("state_key", key);
       if (error) {
-        rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, null, pendingUserId, true);
+        pendingSaved = rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, null, pendingUserId, true);
         throw error;
       }
       cloudBase.delete(key);
@@ -413,7 +418,9 @@
       console.error("CRM cloud delete:", key, error);
       setSync("Erreur de synchronisation", true);
       if (isCloudAuthorizationError(error)) {
-        pauseCloudForSessionIssue("La session n’est plus autorisée à enregistrer les changements. Reconnecte-toi pour terminer la synchronisation.");
+        pauseCloudForSessionIssue(pendingSaved
+          ? "La session n’est plus autorisée. La suppression est gardée en attente ; reconnecte-toi pour la synchroniser."
+          : "La session n’est plus autorisée. La suppression n’a pas pu être conservée ; reconnecte-toi avant de continuer.");
       }
     });
     return next;
@@ -1943,7 +1950,7 @@ function setupTaskBoardEnhancements() {
       showMessage("loginMessage", profile?.is_active ? "Ton rôle vient d’être modifié. Reconnecte-toi pour appliquer les nouveaux droits." : "Ce compte est désactivé ou n’a pas de profil actif.");
       return false;
     }
-    currentUser = user; currentProfile = profile;
+    currentUser = user; currentProfile = profile; pendingSessionUserId = user.id;
     if (profile.role === "caller") return await activateCaller(profile);
     sessionStorage.removeItem("ccCallerCacheCleared");
     const displayNameField = $("ownDisplayName"); if (displayNameField) displayNameField.value = profile.display_name || "";
