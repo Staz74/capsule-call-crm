@@ -147,7 +147,6 @@ function syncDailyReviewTasks() {
   if(JSON.stringify(history)!==beforeHistory)localStorage.setItem("capsule_taskHistory",JSON.stringify(history));
 }
 
-function ensureReviewModal()
 function ensureReviewModal() {
   let modal=document.getElementById("ccAppointmentReviewModal");
   if(modal)return modal;
