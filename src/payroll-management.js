@@ -9,6 +9,8 @@
   };
   const monthLabel = month => new Date(month + "-01T12:00:00").toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
   let requestId = 0, listenersReady = false;
+  let beginnerConversionMode = "calls";
+  let currentBeginnerRows = [];
   function setMessage(text, kind) {
     const node = $("payrollStatus");
     if (!node) return;
@@ -82,18 +84,41 @@
     const row = table?.querySelector("thead tr") || table?.querySelector("tr");
     if (!row) return;
     table.classList.add("payroll-beginner-table");
-    if (row.dataset.payrollBeginnerHeaders === "true") return;
-    row.replaceChildren(...["Collaboratrice", "Débutante depuis", "Appels passés", "Rendez-vous pris", "Conversion appels → RDV", "Signatures confirmées"].map(label => {
-      const cell = document.createElement("th"); cell.scope = "col"; cell.textContent = label; return cell;
-    }));
-    row.dataset.payrollBeginnerHeaders = "true";
+    const labels = ["Collaboratrice", "Débutante depuis", "Appels passés", "Rendez-vous pris", beginnerConversionMode === "appointments" ? "Conversion RDV → signature" : "Conversion appels → RDV", "Signatures confirmées"];
+    if (row.dataset.payrollBeginnerHeaders !== "true") {
+      row.replaceChildren(...labels.map(label => {
+        const cell = document.createElement("th"); cell.scope = "col"; cell.textContent = label; return cell;
+      }));
+      row.dataset.payrollBeginnerHeaders = "true";
+    } else if (row.children[4]) {
+      row.children[4].textContent = labels[4];
+    }
   }
+  function ensureBeginnerConversionControl(host) {
+    const panel = host.closest(".payroll-panel") || host.closest(".panel");
+    const head = panel?.querySelector(".panel-head");
+    if (!panel || !head) return;
+    let select = panel.querySelector("#payrollBeginnerConversionMode");
+    if (!select) {
+      const control = document.createElement("label");
+      control.className = "payroll-beginner-conversion-control";
+      control.innerHTML = '<span>Ratio affiché</span><select id="payrollBeginnerConversionMode" aria-label="Ratio de conversion affiché"><option value="calls">Appels passés → rendez-vous pris</option><option value="appointments">Rendez-vous pris → signatures</option></select>';
+      head.append(control);
+      select = control.querySelector("select");
+      select.addEventListener("change", () => {
+        beginnerConversionMode = select.value === "appointments" ? "appointments" : "calls";
+        renderTable(currentBeginnerRows, false);
+      });
+    }
+    select.value = beginnerConversionMode;
+  }
+
   function renderTable(rows, isSalary) {
     const bodyId = isSalary ? "payrollAutonomousRows" : "payrollBeginnerRows";
     const host = $(bodyId);
     if (!host) return;
     if (isSalary) { ensureConversionHeader(host); ensureLegacyFixedHeader(host); ensureLegacyCommissionHeader(host); ensureNextRankHeader(host); }
-    else ensureBeginnerHeaders(host);
+    else { ensureBeginnerConversionControl(host); ensureBeginnerHeaders(host); }
     const emptyCols = isSalary ? 10 : 6;
     if (!rows.length) {
       host.innerHTML = '<tr><td colspan="' + emptyCols + '"><div class="payroll-empty"><b>Aucun collaborateur ' + (isSalary ? "autonome" : "débutant") + ' actif</b>Les fiches concernées apparaîtront ici.</div></td></tr>';
@@ -108,7 +133,10 @@
       const nextRankCell = !isSalary ? "" : row.nextRankSalary != null && row.nextRankName
         ? '<td class="payroll-next-salary"><strong>' + amount(row.nextRankSalary) + '</strong><small>Palier ' + escapeHtml(row.nextRankName) + ' · × ' + Number(row.nextRankCoefficient).toLocaleString("fr-FR", { minimumFractionDigits: 2 }) + '</small></td>'
         : '<td class="payroll-next-salary"><span>' + (row.rankName === "CHALLENGER" ? "Palier maximum atteint" : "À calculer") + '</span>' + (row.rankName ? '<small>Rang actuel : ' + escapeHtml(row.rankName) + '</small>' : "") + '</td>';
-      const beginnerCells = isSalary ? "" : '<td class="payroll-entry-date">' + (row.beginnerSince ? new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" }).format(new Date(String(row.beginnerSince).slice(0, 10) + "T12:00:00")) : "À renseigner") + '</td><td class="payroll-number">' + count(row.callsMade) + '</td><td class="payroll-number">' + count(row.appointments) + '</td><td class="payroll-number">' + conversionCell(row.appointments, row.callsMade) + '</td><td class="payroll-number">' + count(row.signatures) + '</td>';
+      const beginnerConversion = beginnerConversionMode === "appointments"
+        ? conversionCell(row.signatures, row.appointments)
+        : conversionCell(row.appointments, row.callsMade);
+      const beginnerCells = isSalary ? "" : '<td class="payroll-entry-date">' + (row.beginnerSince ? new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" }).format(new Date(String(row.beginnerSince).slice(0, 10) + "T12:00:00")) : "À renseigner") + '</td><td class="payroll-number">' + count(row.callsMade) + '</td><td class="payroll-number">' + count(row.appointments) + '</td><td class="payroll-number">' + beginnerConversion + '</td><td class="payroll-number">' + count(row.signatures) + '</td>';
       return '<tr><td>' + name + '</td>' + (isSalary ? '<td class="payroll-number">' + count(row.appointments) + '</td><td class="payroll-number">' + count(row.signatures) + '</td>' + conversion + salaryCell + nextRankCell : beginnerCells) + '</tr>';
     });
     if (isSalary) {
@@ -173,6 +201,7 @@
     if (period) period.textContent = "Statistiques de " + label;
     const autonomous = (data.entries || []).filter(row => row.status === "autonome");
     const beginners = (data.entries || []).filter(row => row.status === "debutant");
+    currentBeginnerRows = beginners;
     const former = Array.isArray(data.formerEntries) ? data.formerEntries : [];
     ensureFormerPanel();
     const formerTitle = $("payrollFormerPanel")?.querySelector(".payroll-panel-title h3");
