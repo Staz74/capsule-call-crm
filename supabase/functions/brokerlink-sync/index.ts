@@ -118,6 +118,43 @@ Deno.serve(async (request: Request) => {
       }
     }
 
+    let body: Record<string, unknown> = {};
+    try { body = await request.json(); } catch {}
+
+    // Legacy browser tabs may keep calling this endpoint until the page is reloaded.
+    // Serve the shared Supabase snapshot to authenticated users instead of syncing Brokerlink again.
+    if (!scheduledRun) {
+      const cutoff = "2026-09-01";
+      const requestedFrom = parseDate(body.from);
+      const requestedTo = parseDate(body.to);
+      const today = currentZurichDate();
+      const requestedStartMs = requestedFrom ? Date.parse(requestedFrom + "T12:00:00Z") : NaN;
+      const requestedEndMs = requestedTo ? Date.parse(requestedTo + "T12:00:00Z") : NaN;
+      const requestedSpan = (requestedEndMs - requestedStartMs) / 86400000 + 1;
+      if (!requestedFrom || !requestedTo || !Number.isFinite(requestedSpan) ||
+          requestedSpan < 1 || requestedSpan > 92 || requestedTo > today) {
+        return reply({ error: "Choisis une plage de 1 à 92 jours, jusqu’à aujourd’hui." }, 422);
+      }
+      const from = requestedFrom < cutoff ? cutoff : requestedFrom;
+      if (requestedTo < cutoff) return reply({ ok: true, from, to: requestedTo, rows: [] });
+
+      const { data: cachedKpi, error: cachedKpiError } = await storageClient
+        .from("crm_state")
+        .select("payload")
+        .eq("state_key", "kpiRows")
+        .maybeSingle();
+      if (cachedKpiError) throw cachedKpiError;
+      const cachedRows = Array.isArray(cachedKpi?.payload) ? cachedKpi.payload : [];
+      const rows = cachedRows.filter((row: Record<string, unknown>) => {
+        const date = String(row?.date || "");
+        return date >= from && date <= requestedTo;
+      });
+      return reply({
+        ok: true, from, to: requestedTo, timezone: "Europe/Zurich",
+        source: "shared-cache", rows,
+      });
+    }
+
     const rawApiKey = Deno.env.get("BROKERLINK_API_KEY") || "";
     const keyLines = [...rawApiKey.matchAll(/(?:^|\r?\n)\s*(\d{4}\|[A-Za-z0-9]+)\s*(?=\r?\n|$)/gm)];
     const apiKey = keyLines.length
@@ -125,8 +162,6 @@ Deno.serve(async (request: Request) => {
       : rawApiKey.trim();
     if (!apiKey) return reply({ error: "La clé API Brokerlink n’est pas encore configurée côté serveur." }, 503);
 
-    let body: Record<string, unknown> = {};
-    try { body = await request.json(); } catch {}
     const cutoff = "2026-09-01";
     const requestedFrom = parseDate(body.from);
     const from = requestedFrom && requestedFrom < cutoff ? cutoff : requestedFrom;
