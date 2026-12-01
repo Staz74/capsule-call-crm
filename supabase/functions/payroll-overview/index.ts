@@ -48,6 +48,14 @@ const callAliases = ["appels_passes", "appels", "calls_made", "calls", "call_cou
 const appointmentAliases = ["rdv_pris", "rendez_vous", "appointments", "appointment_count", "nombre_rdv", "nb_rdv", "total_rdv"];
 const openingAliases = ["ouverture_validee", "ouvertures_validees", "ouverture_confirmee", "ouvertures_confirmees", "signature_confirmee", "signatures_confirmees", "signatures_validees", "ouvertures_lpp", "signatures_lca", "confirmed_signatures", "validated_signatures", "signed_accounts", "signatures", "openings", "validated_openings"];
 const loginAliases = ["premiere_connexion", "first_login", "heure_premiere_connexion", "h_1ere_co", "first_connection", "première connexion"];
+const ranks = [
+  { name: "IRON", min: 0, coefficient: 0.25 },
+  { name: "GOLD", min: 5, coefficient: 0.50 },
+  { name: "DIAMOND", min: 10, coefficient: 0.75 },
+  { name: "MASTER", min: 15, coefficient: 0.90 },
+  { name: "CHALLENGER", min: 20, coefficient: 1 }
+];
+const rankFor = (openings: number) => ranks.slice().reverse().find(rank => openings >= rank.min) || ranks[0];
 const legacyFixedRate = 4973.69;
 function legacyFixedForNovember(employee: Record<string, any>, _historyEntries: any[], month: string) {
   const empty = { days: 0, euros: 0, rate: legacyFixedRate, amount: 0 };
