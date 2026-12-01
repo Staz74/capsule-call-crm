@@ -55,6 +55,18 @@
     if (salaryHeader) row.insertBefore(header, salaryHeader);
     else row.append(header);
   }
+  function ensureLegacyCommissionHeader(host) {
+    const row = host.closest("table")?.querySelector("thead tr") || host.closest("table")?.querySelector("tr");
+    if (!row || row.querySelector("[data-payroll-legacy-commission-header]")) return;
+    const header = document.createElement("th");
+    header.dataset.payrollLegacyCommissionHeader = "true";
+    header.scope = "col";
+    header.textContent = "Commission à régulariser";
+    header.title = "Commission ancienne non versée à ajouter à la paie de novembre";
+    const salaryHeader = Array.from(row.children).find(cell => /salaire/i.test(cell.textContent || ""));
+    if (salaryHeader) row.insertBefore(header, salaryHeader);
+    else row.append(header);
+  }
   function ensureNextRankHeader(host) {
     const row = host.closest("table")?.querySelector("thead tr") || host.closest("table")?.querySelector("tr");
     if (!row || row.querySelector("[data-payroll-next-rank-header]")) return;
@@ -80,16 +92,16 @@
     const bodyId = isSalary ? "payrollAutonomousRows" : "payrollBeginnerRows";
     const host = $(bodyId);
     if (!host) return;
-    if (isSalary) { ensureConversionHeader(host); ensureLegacyFixedHeader(host); ensureNextRankHeader(host); }
+    if (isSalary) { ensureConversionHeader(host); ensureLegacyFixedHeader(host); ensureLegacyCommissionHeader(host); ensureNextRankHeader(host); }
     else ensureBeginnerHeaders(host);
-    const emptyCols = isSalary ? 9 : 6;
+    const emptyCols = isSalary ? 10 : 6;
     if (!rows.length) {
       host.innerHTML = '<tr><td colspan="' + emptyCols + '"><div class="payroll-empty"><b>Aucun collaborateur ' + (isSalary ? "autonome" : "débutant") + ' actif</b>Les fiches concernées apparaîtront ici.</div></td></tr>';
       return;
     }
     const bodyRows = rows.map(row => {
       const salaryCell = isSalary
-        ? '<td class="payroll-money positive">' + (row.bonus ? "+ " + amount(row.bonus) : amount(0)) + '</td><td class="payroll-money negative">' + (row.malus ? "− " + amount(row.malus) : amount(0)) + '</td><td class="payroll-legacy-fixed">' + amount(row.legacyFixedProrata || 0) + (row.legacyFixedDays ? '<small>'+row.legacyFixedDays+' jour(s)</small>':"") + '</td><td class="payroll-total"><strong>' + amount(row.salary) + '</strong><small>' + escapeHtml(row.rankName ? row.rankName + " · × " + Number(row.rankCoefficient).toLocaleString("fr-FR", { minimumFractionDigits: 2 }) : "Rang en attente") + ' · base ' + amount(row.baseSalary) + (row.legacyFixedProrata ? " + prorata" : "") + '</small></td>'
+        ? '<td class="payroll-money positive">' + (row.bonus ? "+ " + amount(row.bonus) : amount(0)) + '</td><td class="payroll-money negative">' + (row.malus ? "− " + amount(row.malus) : amount(0)) + '</td><td class="payroll-legacy-fixed">' + amount(row.legacyFixedProrata || 0) + (row.legacyFixedDays ? '<small>'+row.legacyFixedDays+' jour(s)</small>':"") + '</td><td class="payroll-legacy-commission">' + amount(row.legacyCommission || 0) + '</td><td class="payroll-total"><strong>' + amount(row.salary) + '</strong><small>' + escapeHtml(row.rankName ? row.rankName + " · × " + Number(row.rankCoefficient).toLocaleString("fr-FR", { minimumFractionDigits: 2 }) : "Rang en attente") + ' · base ' + amount(row.baseSalary) + (row.legacyFixedProrata || row.legacyCommission ? " + régularisations" : "") + '</small></td>'
         : "";
       const name = '<span class="payroll-name">' + escapeHtml(row.name || "Collaboratrice") + '</span><small class="payroll-status-tag">' + (isSalary ? "Autonome" : "Débutante") + '</small>';
       const conversion = isSalary ? '<td class="payroll-number">' + conversionCell(row.signatures, row.appointments) + '</td>' : "";
@@ -105,10 +117,11 @@
       const totalBonus = sumAvailable(rows, "bonus");
       const totalMalus = sumAvailable(rows, "malus");
       const totalLegacyFixed = sumAvailable(rows, "legacyFixedProrata");
+      const totalLegacyCommission = sumAvailable(rows, "legacyCommission");
       const totalSalary = sumAvailable(rows, "salary");
       const partial = ["appointments", "signatures", "salary"].some(key => rows.some(row => row[key] == null));
       const totalName = '<span class="payroll-name">Total autonomes (' + rows.length + ')</span><small class="payroll-status-tag">' + (partial ? "Somme des données disponibles" : "Période complète") + '</small>';
-      bodyRows.push('<tr class="payroll-summary-row"><td>' + totalName + '</td><td class="payroll-number">' + count(totalAppointments) + '</td><td class="payroll-number">' + count(totalSignatures) + '</td><td class="payroll-number">' + conversionCell(totalSignatures, totalAppointments) + '</td><td class="payroll-money positive">' + amount(totalBonus) + '</td><td class="payroll-money negative">' + amount(totalMalus) + '</td><td class="payroll-legacy-fixed">' + amount(totalLegacyFixed) + '</td><td class="payroll-total"><strong>' + amount(totalSalary) + '</strong><small>Total calculé</small></td><td class="payroll-next-salary"><span>—</span><small>Projection individuelle</small></td></tr>');
+      bodyRows.push('<tr class="payroll-summary-row"><td>' + totalName + '</td><td class="payroll-number">' + count(totalAppointments) + '</td><td class="payroll-number">' + count(totalSignatures) + '</td><td class="payroll-number">' + conversionCell(totalSignatures, totalAppointments) + '</td><td class="payroll-money positive">' + amount(totalBonus) + '</td><td class="payroll-money negative">' + amount(totalMalus) + '</td><td class="payroll-legacy-fixed">' + amount(totalLegacyFixed) + '</td><td class="payroll-legacy-commission">' + amount(totalLegacyCommission) + '</td><td class="payroll-total"><strong>' + amount(totalSalary) + '</strong><small>Total calculé</small></td><td class="payroll-next-salary"><span>—</span><small>Projection individuelle</small></td></tr>');
     }
     host.innerHTML = bodyRows.join("");
   }
@@ -124,7 +137,7 @@
     const panel = document.createElement("section");
     panel.id = "payrollFormerPanel";
     panel.className = reference.classList.contains("payroll-panel") ? reference.className : "panel payroll-panel";
-    panel.innerHTML = '<div class="panel-head"><div class="payroll-panel-title"><h3>Collaborateurs partis ce mois</h3><span id="payrollFormerCount" class="payroll-count">0 collaborateur</span></div></div><div class="payroll-table-wrap"><table class="payroll-table payroll-former-table"><thead><tr><th scope="col">Collaborateur</th><th scope="col">Rendez-vous pris</th><th scope="col">Signatures confirmées</th><th scope="col">Prorata fixe (1–9 nov.)</th></tr></thead><tbody id="payrollFormerRows"><tr><td colspan="4"><div class="payroll-empty">Chargement…</div></td></tr></tbody></table></div>';
+    panel.innerHTML = '<div class="panel-head"><div class="payroll-panel-title"><h3>Collaborateurs partis ce mois</h3><span id="payrollFormerCount" class="payroll-count">0 collaborateur</span></div></div><div class="payroll-table-wrap"><table class="payroll-table payroll-former-table"><thead><tr><th scope="col">Collaborateur</th><th scope="col">Rendez-vous pris</th><th scope="col">Signatures confirmées</th><th scope="col">Prorata fixe (1–9 nov.)</th><th scope="col">Commission à régulariser</th></tr></thead><tbody id="payrollFormerRows"><tr><td colspan="5"><div class="payroll-empty">Chargement…</div></td></tr></tbody></table></div>';
     if (reference.id === "screen-payroll") reference.append(panel);
     else reference.insertAdjacentElement("afterend", panel);
     return panel;
@@ -135,7 +148,7 @@
     if (!host) return;
     if (countNode) countNode.textContent = rows.length + (rows.length === 1 ? " collaborateur" : " collaborateurs");
     if (!rows.length) {
-      host.innerHTML = '<tr><td colspan="4"><div class="payroll-empty"><b>Aucun départ enregistré pendant ce mois</b>Les statistiques des collaborateurs partis durant la période apparaîtront ici.</div></td></tr>';
+      host.innerHTML = '<tr><td colspan="5"><div class="payroll-empty"><b>Aucun départ enregistré pendant ce mois</b>Les statistiques des collaborateurs partis durant la période apparaîtront ici.</div></td></tr>';
       return;
     }
     const bodyRows = rows.map(row => {
@@ -143,13 +156,14 @@
         ? new Date(row.departureDate + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short" })
         : "";
       const name = '<span class="payroll-name">' + escapeHtml(row.name || "Collaboratrice") + '</span><small class="payroll-status-tag">' + (departure ? "Départ le " + escapeHtml(departure) : "Partie pendant la période") + (row.legacyFixedDays ? " · Autonome au début du mois" : "") + '</small>';
-      return '<tr><td>' + name + '</td><td class="payroll-number">' + count(row.appointments) + '</td><td class="payroll-number">' + count(row.signatures) + '</td><td class="payroll-legacy-fixed">' + amount(row.legacyFixedProrata || 0) + (row.legacyFixedDays ? '<small>'+row.legacyFixedDays+' jour(s)</small>':"") + '</td></tr>';
+      return '<tr><td>' + name + '</td><td class="payroll-number">' + count(row.appointments) + '</td><td class="payroll-number">' + count(row.signatures) + '</td><td class="payroll-legacy-fixed">' + amount(row.legacyFixedProrata || 0) + (row.legacyFixedDays ? '<small>'+row.legacyFixedDays+' jour(s)</small>':"") + '</td><td class="payroll-legacy-commission">' + amount(row.legacyCommission || 0) + '</td></tr>';
     });
     const totalAppointments = sumAvailable(rows, "appointments");
     const totalSignatures = sumAvailable(rows, "signatures");
     const totalLegacyFixed = sumAvailable(rows, "legacyFixedProrata");
+    const totalLegacyCommission = sumAvailable(rows, "legacyCommission");
     const partial = rows.some(row => row.appointments == null || row.signatures == null);
-    bodyRows.push('<tr class="payroll-summary-row"><td><span class="payroll-name">Total des collaborateurs concernés (' + rows.length + ')</span><small class="payroll-status-tag">' + (partial ? "Somme des données disponibles" : "Période complète") + '</small></td><td class="payroll-number">' + count(totalAppointments) + '</td><td class="payroll-number">' + count(totalSignatures) + '</td><td class="payroll-legacy-fixed">' + amount(totalLegacyFixed) + '</td></tr>');
+    bodyRows.push('<tr class="payroll-summary-row"><td><span class="payroll-name">Total des collaborateurs concernés (' + rows.length + ')</span><small class="payroll-status-tag">' + (partial ? "Somme des données disponibles" : "Période complète") + '</small></td><td class="payroll-number">' + count(totalAppointments) + '</td><td class="payroll-number">' + count(totalSignatures) + '</td><td class="payroll-legacy-fixed">' + amount(totalLegacyFixed) + '</td><td class="payroll-legacy-commission">' + amount(totalLegacyCommission) + '</td></tr>');
     host.innerHTML = bodyRows.join("");
   }
   function render(data) {
@@ -176,7 +190,7 @@
     setMessage("Chargement des données…", "loading");
     const host = $("payrollAutonomousRows");
     const beginnerHost = $("payrollBeginnerRows");
-    if (host) host.innerHTML = '<tr><td colspan="9"><div class="payroll-empty">Chargement…</div></td></tr>';
+    if (host) host.innerHTML = '<tr><td colspan="10"><div class="payroll-empty">Chargement…</div></td></tr>';
     if (beginnerHost) beginnerHost.innerHTML = '<tr><td colspan="6"><div class="payroll-empty">Chargement…</div></td></tr>';
     try {
       if (!window.crmSupabase?.functions) throw new Error("La connexion au CRM n’est pas prête. Réessaie dans quelques instants.");
