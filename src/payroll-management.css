@@ -42,3 +42,5 @@
 .payroll-next-salary small{display:block;margin-top:4px;color:var(--muted);font-size:11px;white-space:nowrap}
 
 .payroll-table.payroll-beginner-table{min-width:1060px}.payroll-entry-date{color:var(--ink);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}.payroll-beginner-table th:nth-child(5){min-width:150px}
+
+.payroll-legacy-fixed{min-width:145px;color:var(--sakura,#e9c4ca);font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}.payroll-legacy-fixed small{display:block;margin-top:3px;color:var(--muted);font-size:10px;font-weight:500}.payroll-table.payroll-former-table{min-width:720px}
