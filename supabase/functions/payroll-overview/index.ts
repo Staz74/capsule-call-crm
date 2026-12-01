@@ -43,6 +43,11 @@ const money = (value: unknown, fallback = 0) => {
   const number = Number(value);
   return Number.isFinite(number) ? Math.max(0, number) : fallback;
 };
+const dateAliases = ["date", "jour", "date_activite", "created_at", "date_appel", "date_rdv", "date_rendez_vous", "appointment_date"];
+const callAliases = ["appels_passes", "appels", "calls_made", "calls", "call_count", "nombre_appels", "nb_appels", "total_appels"];
+const appointmentAliases = ["rdv_pris", "rendez_vous", "appointments", "appointment_count", "nombre_rdv", "nb_rdv", "total_rdv"];
+const openingAliases = ["ouverture_validee", "ouvertures_validees", "ouverture_confirmee", "ouvertures_confirmees", "signature_confirmee", "signatures_confirmees", "signatures_validees", "ouvertures_lpp", "signatures_lca", "confirmed_signatures", "validated_signatures", "signed_accounts", "signatures", "openings", "validated_openings"];
+const loginAliases = ["premiere_connexion", "first_login", "heure_premiere_connexion", "h_1ere_co", "first_connection", "première connexion"];
 const legacyFixedRate = 4973.69;
 function legacyFixedForNovember(employee: Record<string, any>, _historyEntries: any[], month: string) {
   const empty = { days: 0, euros: 0, rate: legacyFixedRate, amount: 0 };
