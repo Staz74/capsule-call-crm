@@ -1321,7 +1321,7 @@
   }
   window.crmCallerLogout = async () => {
     cloudReady = false;
-    await client.auth.signOut(); currentUser = currentProfile = null; location.reload();
+    await client.auth.signOut({ scope: "local" }); currentUser = currentProfile = null; location.reload();
   };
 
   function applyRemotePayloadToMemory(key,payload){
@@ -2123,7 +2123,7 @@ function setupTaskBoardEnhancements() {
       return false;
     }
     if (!profile || !profile.is_active || profile.role !== user.app_metadata?.role) {
-      await client.auth.signOut();
+      await client.auth.signOut({ scope: "local" });
       currentUser = currentProfile = null;
       cloudReady = false;
       showMessage("loginMessage", profile?.is_active ? "Ton rôle vient d’être modifié. Reconnecte-toi pour appliquer les nouveaux droits." : "Ce compte est désactivé ou n’a pas de profil actif.");
@@ -2744,7 +2744,7 @@ function setupTaskBoardEnhancements() {
         }
         const isCallerAccount = data.session?.user?.app_metadata?.role === "caller";
         if ((selectedLoginMode === "caller") !== isCallerAccount) {
-          await client.auth.signOut();
+          await client.auth.signOut({ scope: "local" });
           showMessage("loginMessage", selectedLoginMode === "caller" ? "Ce compte n’est pas un accès collaborateur. Choisis Gestion du call." : "Ce compte est réservé à Mon salaire. Choisis Accès collaborateur.");
           setBusy(false);
           document.body.classList.remove("auth-pending");
@@ -2848,7 +2848,7 @@ function setupTaskBoardEnhancements() {
         }
       }
     });
-    const logout = async () => { cloudReady = false; await client.auth.signOut(); currentUser = currentProfile = null; location.reload(); };
+    const logout = async () => { cloudReady = false; await client.auth.signOut({ scope: "local" }); currentUser = currentProfile = null; location.reload(); };
     $("logoutBtn")?.addEventListener("click", logout);
     $("headerLogoutBtn")?.addEventListener("click", logout);
     $("changeOwnProfile")?.addEventListener("submit", async (event) => {
