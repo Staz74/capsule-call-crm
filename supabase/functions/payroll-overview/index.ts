@@ -132,9 +132,11 @@ function summarizeFormerEmployee(employee: Record<string, any>, rows: any[], mon
   };
 }
 
-function summarizeEmployee(employee: Record<string, any>, rows: any[], attendance: Record<string, any>, salaryRules: Record<string, any>, onboardingHistory: Record<string, any>, salaryAdjustments: any[], qualityHistory: any[], appointmentReviewHistory: any[], month: string, todayDate: string) {
+function summarizeEmployee(employee: Record<string, any>, rows: any[], attendance: Record<string, any>, salaryRules: Record<string, any>, onboardingHistory: Record<string, any>, salaryAdjustments: any[], qualityHistory: any[], appointmentReviewHistory: any[], month: string, todayDate: string, departureDateOverride?: string | null, prorateBase = false) {
   const monthStart = month + "-01";
-  const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  const monthLastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  const forcedLastDay = dateOf(departureDateOverride);
+  const lastDay = forcedLastDay && forcedLastDay >= monthStart && forcedLastDay < monthLastDay ? forcedLastDay : monthLastDay;
   const malusStart = month === "2026-11" ? "2026-11-10" : monthStart;
   const configured = {
     base: month === "2026-11" ? 1500000 : money(salaryRules.base, 2000000),
@@ -290,16 +292,30 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
   }
 
   const totalDeductions = productionMalus + lateMalus + absenceMalus + invalidAppointmentMalus;
-  const salaryBeforeRank = Math.max(0, configured.base - totalDeductions + totalBonuses);
+  const salaryPeriodStart = month === "2026-11" ? "2026-11-10" : monthStart;
+  const calendarDays = (start: string, end: string) => {
+    if (!start || !end || end < start) return 0;
+    return Math.floor((Date.parse(end + "T00:00:00Z") - Date.parse(start + "T00:00:00Z")) / 86400000) + 1;
+  };
+  const employmentStart = dateOf(employee.actualStart || employee.date);
+  const baseStart = employmentStart && employmentStart > salaryPeriodStart ? employmentStart : salaryPeriodStart;
+  const salaryBaseProrataDays = prorateBase ? calendarDays(baseStart, lastDay) : 0;
+  const salaryBasePeriodDays = prorateBase ? calendarDays(salaryPeriodStart, monthLastDay) : 0;
+  const salaryBaseProrated = prorateBase
+    ? salaryBasePeriodDays ? Math.round(configured.base * salaryBaseProrataDays / salaryBasePeriodDays) : 0
+    : configured.base;
+  const salaryBeforeRank = Math.max(0, salaryBaseProrated - totalDeductions + totalBonuses);
   const currentRank = hasSignatureData ? rankFor(signatures) : null;
   const currentRankIndex = currentRank ? ranks.findIndex(rank => rank.name === currentRank.name) : -1;
   const nextRank = currentRankIndex >= 0 ? ranks[currentRankIndex + 1] || null : null;
-  const employeeStatus = normalize(employee.status);
+  const employeeStatus = normalize(employee.archivedAt ? (employee.previousStatus || employee.status) : employee.status);
   const onboardingEntries = Array.isArray(onboardingHistory?.[String(employee.id)]) ? onboardingHistory[String(employee.id)] : [];
   const legacyFixed = legacyFixedForNovember(employee, onboardingEntries, month);
   const legacyCommissionDetails = salaryAdjustmentsForEmployee(salaryAdjustments, employee.id, month);
   const legacyCommission = legacyCommissionDetails.reduce((sum: number, item: any) => sum + item.amount, 0);
-  const calculatedSalary = currentRank ? Math.round(salaryBeforeRank * currentRank.coefficient) + legacyFixed.amount + legacyCommission : null;
+  const calculatedSalary = currentRank
+    ? Math.round(salaryBeforeRank * currentRank.coefficient) + legacyFixed.amount + legacyCommission
+    : employee.archivedAt && salaryBaseProrated === 0 ? legacyFixed.amount + legacyCommission : null;
   const nextRankSalary = nextRank ? Math.round(salaryBeforeRank * nextRank.coefficient) + legacyFixed.amount + legacyCommission : null;
   const productionEntry = onboardingEntries.find((entry: any) => normalize(Array.isArray(entry) ? entry[1] : entry?.title || entry?.label).includes("entree en production"));
   const beginnerSince = dateOf(employee.beginnerSince || employee.productionStartedAt || employee.statusChangedAt || (Array.isArray(productionEntry) ? productionEntry[0] : productionEntry?.date || productionEntry?.createdAt));
@@ -314,6 +330,11 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     bonus: totalBonuses,
     malus: totalDeductions,
     baseSalary: configured.base,
+    salaryBaseProrated,
+    salaryProrataDays: prorateBase ? salaryBaseProrataDays : null,
+    salaryProrataPeriodDays: prorateBase ? salaryBasePeriodDays : null,
+    isFormer: Boolean(employee.archivedAt),
+    departureDate: employee.archivedAt ? dateOf(employee.archivedAt) : null,
     legacyFixedDays: legacyFixed.days,
     legacyFixedEuro: legacyFixed.euros,
     legacyFixedRate: legacyFixed.rate,
@@ -367,26 +388,46 @@ Deno.serve(async (request: Request) => {
     const state = Object.fromEntries((baseRows || []).map((row: any) => [row.state_key, row.payload]));
     const allEmployees = Array.isArray(state.employees) ? state.employees : [];
     const eligible = allEmployees.filter((employee: any) => {
-      if (!employee || employee.archivedAt || employee.status === "Sorti") return false;
+      if (!employee || employee.archivedAt || normalize(employee.status) === "sorti") return false;
       const status = normalize(employee.status);
       return status === "autonome" || status === "debutant";
     });
-    const activeEmployeeIds = new Set(allEmployees.map((employee: any) => String(employee?.id ?? "")));
+    const activeEmployeeIds = new Set(eligible.map((employee: any) => String(employee?.id ?? "")));
     const archivedEmployees = Array.isArray(state.archivedEmployees) ? state.archivedEmployees : [];
     const monthStart = month + "-01";
     const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    const statusCategory = (employee: any) => {
+      const statuses = [employee?.status, employee?.previousStatus].map(normalize);
+      return statuses.find((status: string) => status === "autonome" || status === "debutant") || "";
+    };
+    const seenFormerPayrollIds = new Set<string>();
+    const formerPayrollEligible = archivedEmployees.filter((employee: any) => {
+      const id = String(employee?.id ?? "");
+      const departureDate = dateOf(employee?.archivedAt);
+      if (!id || departureDate < monthStart || departureDate > lastDay || !statusCategory(employee)
+        || activeEmployeeIds.has(id) || seenFormerPayrollIds.has(id)) return false;
+      seenFormerPayrollIds.add(id);
+      return true;
+    });
+    const formerPayrollIds = new Set(formerPayrollEligible.map((employee: any) => String(employee.id)));
+    const salaryAdjustments = Array.isArray(state.salaryAdjustments) ? state.salaryAdjustments : [];
+    const seenFormerAdjustmentIds = new Set<string>();
     const formerEligible = archivedEmployees.filter((employee: any) => {
+      const id = String(employee?.id ?? "");
       const departureDate = dateOf(employee?.archivedAt);
       const leftDuringMonth = departureDate >= monthStart && departureDate <= lastDay;
       const legacyHistory = Array.isArray(employee?.related?.onboardingHistory) ? employee.related.onboardingHistory : Array.isArray(employee?.onboardingHistory) ? employee.onboardingHistory : [];
       const hasNovemberAutonomousProrata = month === "2026-11" && departureDate >= "2026-11-01" && legacyFixedForNovember(employee, legacyHistory, month).amount > 0;
-      const hasMonthAdjustment = salaryAdjustmentsForEmployee(Array.isArray(state.salaryAdjustments) ? state.salaryAdjustments : [], employee?.id, month).length > 0;
-      return employee && (leftDuringMonth || hasNovemberAutonomousProrata || hasMonthAdjustment) && !activeEmployeeIds.has(String(employee.id ?? ""));
+      const hasMonthAdjustment = salaryAdjustmentsForEmployee(salaryAdjustments, employee?.id, month).length > 0;
+      if (!id || leftDuringMonth || (!hasNovemberAutonomousProrata && !hasMonthAdjustment)
+        || activeEmployeeIds.has(id) || formerPayrollIds.has(id) || seenFormerAdjustmentIds.has(id)) return false;
+      seenFormerAdjustmentIds.add(id);
+      return true;
     });
     const rows = Array.isArray(state.kpiRows) ? state.kpiRows : [];
-    const formerEntries = formerEligible.map((employee: any) => summarizeFormerEmployee(employee, rows, month, Array.isArray(state.salaryAdjustments) ? state.salaryAdjustments : []))
+    const formerEntries = formerEligible.map((employee: any) => summarizeFormerEmployee(employee, rows, month, salaryAdjustments))
       .sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
-    const attendanceKeys = eligible.map((employee: any) => "local:cc_attendance_" + employee.id);
+    const attendanceKeys = [...new Set([...eligible, ...formerPayrollEligible].map((employee: any) => "local:cc_attendance_" + employee.id))];
     let attendanceRows: any[] = [];
     if (attendanceKeys.length) {
       const { data, error } = await admin.from("crm_state").select("state_key,payload").in("state_key", attendanceKeys);
@@ -397,13 +438,32 @@ Deno.serve(async (request: Request) => {
     const salaryRules = state.controlRules?.salary && typeof state.controlRules.salary === "object" ? state.controlRules.salary : {};
     const qualityHistory = Array.isArray(state.qualityHistory) ? state.qualityHistory : [];
     const appointmentReviewHistory = Array.isArray(state.appointmentReviewHistory) ? state.appointmentReviewHistory : [];
+    const onboardingHistory = state.onboardingHistory && typeof state.onboardingHistory === "object" ? state.onboardingHistory : {};
+    const adjustmentsForMonth = salaryAdjustments;
+    const historyForEmployee = (employee: any) => {
+      const id = String(employee.id ?? "");
+      if (Array.isArray(onboardingHistory[id])) return onboardingHistory;
+      const fallback = Array.isArray(employee.related?.onboardingHistory) ? employee.related.onboardingHistory
+        : Array.isArray(employee.onboardingHistory) ? employee.onboardingHistory : [];
+      return fallback.length ? { ...onboardingHistory, [id]: fallback } : onboardingHistory;
+    };
     const entries = eligible.map((employee: any) => {
       const key = "local:cc_attendance_" + employee.id;
       const attendance = attendanceByKey.get(key);
-      const status = normalize(employee.status);
-      return summarizeEmployee(employee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, state.onboardingHistory && typeof state.onboardingHistory === "object" ? state.onboardingHistory : {}, Array.isArray(state.salaryAdjustments) ? state.salaryAdjustments : [], qualityHistory, appointmentReviewHistory, month, todayDate);
+      return summarizeEmployee(employee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(employee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate);
     }).sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
-    return json({ month, entries, formerEntries, updatedAt: new Date().toISOString() });
+    const formerPayrollEntries = formerPayrollEligible.map((employee: any) => {
+      const category = statusCategory(employee);
+      const archivedEmployee = { ...employee, status: category, previousStatus: category };
+      const key = "local:cc_attendance_" + employee.id;
+      const attendance = attendanceByKey.get(key);
+      return {
+        ...summarizeEmployee(archivedEmployee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(archivedEmployee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate, dateOf(employee.archivedAt), true),
+        isFormer: true,
+        departureDate: dateOf(employee.archivedAt)
+      };
+    }).sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
+    return json({ month, entries, formerPayrollEntries, formerEntries, updatedAt: new Date().toISOString() });
   } catch (error) {
     console.error("payroll-overview:", error);
     return json({ error: "Impossible de charger le tableau de gestion des salaires." }, 500);

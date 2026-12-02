@@ -121,23 +121,31 @@
     else { ensureBeginnerConversionControl(host); ensureBeginnerHeaders(host); }
     const emptyCols = isSalary ? 10 : 6;
     if (!rows.length) {
-      host.innerHTML = '<tr><td colspan="' + emptyCols + '"><div class="payroll-empty"><b>Aucun collaborateur ' + (isSalary ? "autonome" : "débutant") + ' actif</b>Les fiches concernées apparaîtront ici.</div></td></tr>';
+      host.innerHTML = '<tr><td colspan="' + emptyCols + '"><div class="payroll-empty"><b>Aucun collaborateur ' + (isSalary ? "autonome" : "débutant") + ' concerné ce mois</b>Les fiches concernées apparaîtront ici.</div></td></tr>';
       return;
     }
     const bodyRows = rows.map(row => {
+      const baseInfo = row.isFormer
+        ? 'base ' + amount(row.baseSalary) + ' · prorata ' + count(row.salaryProrataDays) + '/' + count(row.salaryProrataPeriodDays) + ' jours = ' + amount(row.salaryBaseProrated)
+        : 'base ' + amount(row.baseSalary);
       const salaryCell = isSalary
-        ? '<td class="payroll-money positive">' + (row.bonus ? "+ " + amount(row.bonus) : amount(0)) + '</td><td class="payroll-money negative">' + (row.malus ? "− " + amount(row.malus) : amount(0)) + '</td><td class="payroll-legacy-fixed">' + amount(row.legacyFixedProrata || 0) + (row.legacyFixedDays ? '<small>'+row.legacyFixedDays+' jour(s)</small>':"") + '</td><td class="payroll-legacy-commission">' + amount(row.legacyCommission || 0) + '</td><td class="payroll-total"><strong>' + amount(row.salary) + '</strong><small>' + escapeHtml(row.rankName ? row.rankName + " · × " + Number(row.rankCoefficient).toLocaleString("fr-FR", { minimumFractionDigits: 2 }) : "Rang en attente") + ' · base ' + amount(row.baseSalary) + (row.legacyFixedProrata || row.legacyCommission ? " + régularisations" : "") + '</small></td>'
+        ? '<td class="payroll-money positive">' + (row.bonus ? "+ " + amount(row.bonus) : amount(0)) + '</td><td class="payroll-money negative">' + (row.malus ? "− " + amount(row.malus) : amount(0)) + '</td><td class="payroll-legacy-fixed">' + amount(row.legacyFixedProrata || 0) + (row.legacyFixedDays ? '<small>'+row.legacyFixedDays+' jour(s)</small>':"") + '</td><td class="payroll-legacy-commission">' + amount(row.legacyCommission || 0) + '</td><td class="payroll-total"><strong>' + amount(row.salary) + '</strong><small>' + escapeHtml(row.rankName ? row.rankName + " · × " + Number(row.rankCoefficient).toLocaleString("fr-FR", { minimumFractionDigits: 2 }) : "Rang en attente") + ' · ' + baseInfo + (row.legacyFixedProrata || row.legacyCommission ? " + régularisations" : "") + '</small></td>'
         : "";
-      const name = '<span class="payroll-name">' + escapeHtml(row.name || "Collaboratrice") + '</span><small class="payroll-status-tag">' + (isSalary ? "Autonome" : "Débutante") + '</small>';
+      const departureLabel = row.isFormer && row.departureDate
+        ? " · départ le " + new Date(row.departureDate + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short" })
+        : "";
+      const name = '<span class="payroll-name">' + escapeHtml(row.name || "Collaboratrice") + '</span><small class="payroll-status-tag' + (row.isFormer ? ' is-former' : '') + '">' + (isSalary ? "Autonome" : "Débutante") + departureLabel + '</small>';
       const conversion = isSalary ? '<td class="payroll-number">' + conversionCell(row.signatures, row.appointments) + '</td>' : "";
-      const nextRankCell = !isSalary ? "" : row.nextRankSalary != null && row.nextRankName
-        ? '<td class="payroll-next-salary"><strong>' + amount(row.nextRankSalary) + '</strong><small>Palier ' + escapeHtml(row.nextRankName) + ' · × ' + Number(row.nextRankCoefficient).toLocaleString("fr-FR", { minimumFractionDigits: 2 }) + '</small></td>'
-        : '<td class="payroll-next-salary"><span>' + (row.rankName === "CHALLENGER" ? "Palier maximum atteint" : "À calculer") + '</span>' + (row.rankName ? '<small>Rang actuel : ' + escapeHtml(row.rankName) + '</small>' : "") + '</td>';
+      const nextRankCell = !isSalary ? "" : row.isFormer
+        ? '<td class="payroll-next-salary"><span>—</span><small>Collaborateur parti</small></td>'
+        : row.nextRankSalary != null && row.nextRankName
+          ? '<td class="payroll-next-salary"><strong>' + amount(row.nextRankSalary) + '</strong><small>Palier ' + escapeHtml(row.nextRankName) + ' · × ' + Number(row.nextRankCoefficient).toLocaleString("fr-FR", { minimumFractionDigits: 2 }) + '</small></td>'
+          : '<td class="payroll-next-salary"><span>' + (row.rankName === "CHALLENGER" ? "Palier maximum atteint" : "À calculer") + '</span>' + (row.rankName ? '<small>Rang actuel : ' + escapeHtml(row.rankName) + '</small>' : "") + '</td>';
       const beginnerConversion = beginnerConversionMode === "appointments"
         ? conversionCell(row.signatures, row.appointments)
         : conversionCell(row.appointments, row.callsMade);
       const beginnerCells = isSalary ? "" : '<td class="payroll-entry-date">' + (row.beginnerSince ? new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" }).format(new Date(String(row.beginnerSince).slice(0, 10) + "T12:00:00")) : "À renseigner") + '</td><td class="payroll-number">' + count(row.callsMade) + '</td><td class="payroll-number">' + count(row.appointments) + '</td><td class="payroll-number">' + beginnerConversion + '</td><td class="payroll-number">' + count(row.signatures) + '</td>';
-      return '<tr><td>' + name + '</td>' + (isSalary ? '<td class="payroll-number">' + count(row.appointments) + '</td><td class="payroll-number">' + count(row.signatures) + '</td>' + conversion + salaryCell + nextRankCell : beginnerCells) + '</tr>';
+      return '<tr' + (row.isFormer ? ' class="payroll-former-row"' : '') + '><td>' + name + '</td>' + (isSalary ? '<td class="payroll-number">' + count(row.appointments) + '</td><td class="payroll-number">' + count(row.signatures) + '</td>' + conversion + salaryCell + nextRankCell : beginnerCells) + '</tr>';
     });
     if (isSalary) {
       const totalAppointments = sumAvailable(rows, "appointments");
@@ -148,7 +156,8 @@
       const totalLegacyCommission = sumAvailable(rows, "legacyCommission");
       const totalSalary = sumAvailable(rows, "salary");
       const partial = ["appointments", "signatures", "salary"].some(key => rows.some(row => row[key] == null));
-      const totalName = '<span class="payroll-name">Total autonomes (' + rows.length + ')</span><small class="payroll-status-tag">' + (partial ? "Somme des données disponibles" : "Période complète") + '</small>';
+      const formerCount = rows.filter(row => row.isFormer).length;
+      const totalName = '<span class="payroll-name">Total à verser (' + rows.length + ')</span><small class="payroll-status-tag">' + (formerCount ? formerCount + " départ(s) inclus · " : "") + (partial ? "Somme des données disponibles" : "Période complète") + '</small>';
       bodyRows.push('<tr class="payroll-summary-row"><td>' + totalName + '</td><td class="payroll-number">' + count(totalAppointments) + '</td><td class="payroll-number">' + count(totalSignatures) + '</td><td class="payroll-number">' + conversionCell(totalSignatures, totalAppointments) + '</td><td class="payroll-money positive">' + amount(totalBonus) + '</td><td class="payroll-money negative">' + amount(totalMalus) + '</td><td class="payroll-legacy-fixed">' + amount(totalLegacyFixed) + '</td><td class="payroll-legacy-commission">' + amount(totalLegacyCommission) + '</td><td class="payroll-total"><strong>' + amount(totalSalary) + '</strong><small>Total calculé</small></td><td class="payroll-next-salary"><span>—</span><small>Projection individuelle</small></td></tr>');
     }
     host.innerHTML = bodyRows.join("");
@@ -176,14 +185,14 @@
     if (!host) return;
     if (countNode) countNode.textContent = rows.length + (rows.length === 1 ? " collaborateur" : " collaborateurs");
     if (!rows.length) {
-      host.innerHTML = '<tr><td colspan="5"><div class="payroll-empty"><b>Aucun départ enregistré pendant ce mois</b>Les statistiques des collaborateurs partis durant la période apparaîtront ici.</div></td></tr>';
+      host.innerHTML = '<tr><td colspan="5"><div class="payroll-empty"><b>Aucune régularisation supplémentaire</b>Les corrections d’anciens départs à régler ce mois apparaîtront ici.</div></td></tr>';
       return;
     }
     const bodyRows = rows.map(row => {
       const departure = row.departureDate
         ? new Date(row.departureDate + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short" })
         : "";
-      const name = '<span class="payroll-name">' + escapeHtml(row.name || "Collaboratrice") + '</span><small class="payroll-status-tag">' + (departure ? "Départ le " + escapeHtml(departure) : "Partie pendant la période") + (row.legacyFixedDays ? " · Autonome au début du mois" : "") + '</small>';
+      const name = '<span class="payroll-name">' + escapeHtml(row.name || "Collaboratrice") + '</span><small class="payroll-status-tag">' + (departure ? "Régularisation après départ · " + escapeHtml(departure) : "Régularisation en attente") + (row.legacyFixedDays ? " · Autonome au début du mois" : "") + '</small>';
       return '<tr><td>' + name + '</td><td class="payroll-number">' + count(row.appointments) + '</td><td class="payroll-number">' + count(row.signatures) + '</td><td class="payroll-legacy-fixed">' + amount(row.legacyFixedProrata || 0) + (row.legacyFixedDays ? '<small>'+row.legacyFixedDays+' jour(s)</small>':"") + '</td><td class="payroll-legacy-commission">' + amount(row.legacyCommission || 0) + '</td></tr>';
     });
     const totalAppointments = sumAvailable(rows, "appointments");
@@ -201,18 +210,21 @@
     if (period) period.textContent = "Statistiques de " + label;
     const autonomous = (data.entries || []).filter(row => row.status === "autonome");
     const beginners = (data.entries || []).filter(row => row.status === "debutant");
-    currentBeginnerRows = beginners;
+    const formerPayroll = Array.isArray(data.formerPayrollEntries) ? data.formerPayrollEntries : [];
+    const allAutonomous = [...autonomous, ...formerPayroll.filter(row => row.status === "autonome")];
+    const allBeginners = [...beginners, ...formerPayroll.filter(row => row.status === "debutant")];
+    currentBeginnerRows = allBeginners;
     const former = Array.isArray(data.formerEntries) ? data.formerEntries : [];
     ensureFormerPanel();
     const formerTitle = $("payrollFormerPanel")?.querySelector(".payroll-panel-title h3");
-    if (formerTitle) formerTitle.textContent = month === "2026-11" ? "Collaborateurs partis et anciens autonomes" : "Collaborateurs partis ce mois";
+    if (formerTitle) formerTitle.textContent = "Régularisations à régler ce mois";
     const autoCount = $("payrollAutonomousCount"), beginnerCount = $("payrollBeginnerCount");
-    if (autoCount) autoCount.textContent = autonomous.length + (autonomous.length === 1 ? " collaborateur" : " collaborateurs");
-    if (beginnerCount) beginnerCount.textContent = beginners.length + (beginners.length === 1 ? " collaboratrice" : " collaboratrices");
-    renderTable(autonomous, true);
-    renderTable(beginners, false);
+    if (autoCount) autoCount.textContent = allAutonomous.length + (allAutonomous.length === 1 ? " collaborateur" : " collaborateurs");
+    if (beginnerCount) beginnerCount.textContent = allBeginners.length + (allBeginners.length === 1 ? " collaboratrice" : " collaboratrices");
+    renderTable(allAutonomous, true);
+    renderTable(allBeginners, false);
     renderFormerTable(former);
-    setMessage("Calcul basé sur les règles Mon salaire et les KPI Brokerlink synchronisés. Les collaborateurs archivés pendant le mois sélectionné restent visibles ici pour faciliter le rapprochement.", "info");
+    setMessage("Les collaborateurs archivés apparaissent dans leur catégorie pour le mois de départ. Leur base autonome est proratisée jusqu’à la date d’archivage ; les débutants restent dans la section statistiques.", "info");
   }
   async function load(month) {
     const currentRequest = ++requestId;
@@ -232,7 +244,7 @@
       if (currentRequest !== requestId) return;
       const message = String(error?.message || error || "Erreur inconnue");
       setMessage(message, "error");
-      if (host) host.innerHTML = '<tr><td colspan="8"><div class="payroll-empty">Les données ne sont pas disponibles.</div></td></tr>';
+      if (host) host.innerHTML = '<tr><td colspan="10"><div class="payroll-empty">Les données ne sont pas disponibles.</div></td></tr>';
       if (beginnerHost) beginnerHost.innerHTML = '<tr><td colspan="6"><div class="payroll-empty">Les données ne sont pas disponibles.</div></td></tr>';
     }
   }

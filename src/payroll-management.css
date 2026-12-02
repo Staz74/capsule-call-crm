@@ -17,6 +17,9 @@
 .payroll-table tbody tr:hover{background:rgba(255,255,255,.025)}
 .payroll-name{display:block;color:var(--ink);font-size:15px;font-weight:700}
 .payroll-status-tag{display:inline-block;margin-top:4px;color:var(--muted);font-size:11px}
+.payroll-status-tag.is-former{color:var(--warning,#e7b662);font-weight:650}
+.payroll-table tbody tr.payroll-former-row td{background:rgba(231,182,98,.045)}
+.payroll-table tbody tr.payroll-former-row:hover td{background:rgba(231,182,98,.075)}
 .payroll-number,.payroll-money{font-variant-numeric:tabular-nums}
 .payroll-total strong{display:block;font-size:15px;color:var(--sakura,#e9c4ca)}
 .payroll-total small{display:block;margin-top:4px;color:var(--muted);font-size:11px}
