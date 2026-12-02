@@ -1,4 +1,21 @@
 (() => {
+  const authHostname = String(window.location?.hostname || "").toLowerCase();
+  const isLocalAuthOrigin = window.location?.protocol === "file:" || ["localhost", "127.0.0.1", "::1"].includes(authHostname);
+  if (isLocalAuthOrigin) {
+    const blockLocalLogin = () => {
+      const message = document.getElementById("loginMessage");
+      if (message) {
+        message.textContent = "Cette version locale ne peut pas se connecter. Utilise https://capsule-call.com pour éviter les conflits de session.";
+        message.classList.add("auth-error");
+      }
+      const form = document.getElementById("loginForm");
+      form?.querySelectorAll("input, button").forEach(control => { control.disabled = true; });
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", blockLocalLogin, { once: true });
+    else blockLocalLogin();
+    console.error("Connexion Supabase bloquée depuis une origine locale. Utilise https://capsule-call.com.");
+    return;
+  }
   if (window.__capsuleCallAuthModuleInitialized) {
     console.warn("Capsule Call auth.js chargé une seconde fois : initialisation ignorée.");
     return;
