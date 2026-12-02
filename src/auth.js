@@ -2715,6 +2715,14 @@ function setupTaskBoardEnhancements() {
           document.body.classList.remove("auth-pending");
           return;
         }
+        if (data.session?.user?.app_metadata?.role === "chef_plateau") {
+          try {
+            const { error: otherSessionsError } = await client.auth.signOut({ scope: "others" });
+            if (otherSessionsError) throw otherSessionsError;
+          } catch (otherSessionsError) {
+            console.warn("Nettoyage des anciennes sessions de la cheffe de plateau:", otherSessionsError);
+          }
+        }
         showMessage("loginMessage", "Ouverture de votre espace…", false);
         const transition = playCherryTransition(button);
         const activated = await activate(data.session);
