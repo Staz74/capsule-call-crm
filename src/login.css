@@ -148,3 +148,15 @@ body.workspace-entering .app{animation:workspaceArrival .68s cubic-bezier(.2,.72
 .auth-button-spinner{width:16px;height:16px;flex:0 0 16px;border:2px solid #231b1d55;border-top-color:#231b1d;border-radius:50%;animation:authButtonSpin .78s linear infinite}
 @keyframes authButtonSpin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.auth-gate,.auth-shell{transition:none!important}body.workspace-entering .app{animation:none!important}.auth-button-spinner{animation:none!important;border-top-color:transparent}}
+
+
+/* Keep labels and text steady when pointing at interactive cards. */
+@media (hover:hover) {
+  .auth-wide:hover,
+  .report-action:hover,
+  .permission-module:hover,
+  #screen-onboarding .onboard-step-tile:hover,
+  #screen-onboarding #onboardingDetail .onboard-step-tile:hover {
+    transform: none !important;
+  }
+}
