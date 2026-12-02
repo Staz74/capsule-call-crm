@@ -304,7 +304,18 @@
   function isCloudAuthorizationError(error) {
     return Number(error?.status) === 401;
   }
+  function resetLoginSubmission() {
+    const form = $("loginForm");
+    const button = form?.querySelector('button[type="submit"]');
+    form?.classList.remove("auth-submitting");
+    form?.removeAttribute("aria-busy");
+    if (button) {
+      button.disabled = false;
+      button.innerHTML = button.dataset.idleLabel || "Se connecter";
+    }
+  }
   function pauseCloudForSessionIssue(message) {
+    resetLoginSubmission();
     const wasActive = Boolean(currentUser || cloudReady);
     if (!wasActive) return;
     pendingSessionUserId = currentUser?.id || pendingSessionUserId;
@@ -2130,6 +2141,7 @@ function setupTaskBoardEnhancements() {
       showMessage("loginMessage", "Connexion réussie, mais le chargement de la base a échoué : " + (error.message || "vérifie la connexion au projet."));
       return false;
     }
+    if (currentUser?.id !== user.id || !cloudReady) return false;
     if (refreshAppStateIfStale()) return false;
     try { if (await ensureFormationAgendaModule()) ensureFormationAgendaRoleDefaults(); } catch (error) { console.warn("Formation & agenda module:", error); }
     try { if (await ensureContractsModule()) window.crmMountContracts?.(); } catch (error) { console.warn("Contrats module:", error); }
@@ -2709,6 +2721,7 @@ function setupTaskBoardEnhancements() {
       event.preventDefault();
       const form = $("loginForm"), button = form.querySelector('button[type="submit"]');
       const buttonLabel = button?.textContent.trim() || "Se connecter";
+      if (button) button.dataset.idleLabel = buttonLabel;
       const username = $("loginUsername").value.trim().toLowerCase(), password = $("loginPassword").value;
       const setBusy = (busy) => {
         form.setAttribute("aria-busy", String(busy));
@@ -2736,14 +2749,6 @@ function setupTaskBoardEnhancements() {
           setBusy(false);
           document.body.classList.remove("auth-pending");
           return;
-        }
-        if (data.session?.user?.app_metadata?.role === "chef_plateau") {
-          try {
-            const { error: otherSessionsError } = await client.auth.signOut({ scope: "others" });
-            if (otherSessionsError) throw otherSessionsError;
-          } catch (otherSessionsError) {
-            console.warn("Nettoyage des anciennes sessions de la cheffe de plateau:", otherSessionsError);
-          }
         }
         showMessage("loginMessage", "Ouverture de votre espace…", false);
         const transition = playCherryTransition(button);
