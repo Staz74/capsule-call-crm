@@ -1,6 +1,11 @@
 (() => {
+  if (window.__capsuleCallAuthModuleInitialized) {
+    console.warn("Capsule Call auth.js chargé une seconde fois : initialisation ignorée.");
+    return;
+  }
+  window.__capsuleCallAuthModuleInitialized = true;
   const cfg = window.CRM_SUPABASE_CONFIG;
-  const client = window.supabase.createClient(cfg.url, cfg.publishableKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
+  const client = window.crmSupabase || window.supabase.createClient(cfg.url, cfg.publishableKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
   window.crmSupabase = client;
   let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
   let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false;
