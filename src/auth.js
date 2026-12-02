@@ -25,7 +25,7 @@
   const client = window.crmSupabase || window.supabase.createClient(cfg.url, cfg.publishableKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
   window.crmSupabase = client;
   let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
-  let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false;
+  let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false, liveCollaboratorPollRunning = false;
   const liveCollaboratorRefreshKeys = new Set();
   const liveStateVersions = new Map();
   const queues = new Map(), cloudBase = new Map();
@@ -1410,21 +1410,26 @@
   }
 
   async function pollRemoteCollaboratorChanges() {
-    if (!currentUser || !cloudReady) return;
-    const { data, error } = await client.from("crm_state").select("state_key,updated_at").neq("state_key","kpiRows");
-    if (error) {
+    if (!currentUser || !cloudReady || liveCollaboratorPollRunning || document.visibilityState === "hidden") return;
+    liveCollaboratorPollRunning = true;
+    try {
+      const { data, error } = await client.from("crm_state").select("state_key,updated_at").neq("state_key","kpiRows");
+      if (error) {
+        if (!liveCollaboratorLogWarned) { console.warn("CRM live state fallback sync:",error); liveCollaboratorLogWarned=true; }
+        return;
+      }
+      liveCollaboratorLogWarned=false;
+      const changedKeys=[];
+      for (const row of data||[]) {
+        const version=row?.updated_at||null, key=row?.state_key;
+        if (!key) continue;
+        if (!liveStateVersions.has(key)) { liveStateVersions.set(key,version); changedKeys.push(key); continue; }
+        if (liveStateVersions.get(key)!==version) { liveStateVersions.set(key,version); changedKeys.push(key); }
+      }
+      changedKeys.forEach(key=>scheduleRemoteStateRefresh(key));
+    } catch (error) {
       if (!liveCollaboratorLogWarned) { console.warn("CRM live state fallback sync:",error); liveCollaboratorLogWarned=true; }
-      return;
-    }
-    liveCollaboratorLogWarned=false;
-    const changedKeys=[];
-    for (const row of data||[]) {
-      const version=row?.updated_at||null, key=row?.state_key;
-      if (!key) continue;
-      if (!liveStateVersions.has(key)) { liveStateVersions.set(key,version); changedKeys.push(key); continue; }
-      if (liveStateVersions.get(key)!==version) { liveStateVersions.set(key,version); changedKeys.push(key); }
-    }
-    changedKeys.forEach(key=>scheduleRemoteStateRefresh(key));
+    } finally { liveCollaboratorPollRunning = false; }
   }
 
   function crmLocalData(key, fallback) {
@@ -1998,7 +2003,9 @@ function setupTaskBoardEnhancements() {
     else for (const row of data||[]) liveStateVersions.set(row.state_key,row.updated_at||null);
     if (!liveCollaboratorWatcherStarted) {
       liveCollaboratorWatcherStarted=true;
-      window.setInterval(pollRemoteCollaboratorChanges,5000);
+      window.setInterval(pollRemoteCollaboratorChanges,30000);
+      document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="hidden")void pollRemoteCollaboratorChanges()});
+      window.addEventListener("focus",()=>void pollRemoteCollaboratorChanges());
       document.addEventListener("focusout",()=>{if(liveCollaboratorRefreshPending){window.clearTimeout(liveCollaboratorRefreshTimer);liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250)}});
       const modal=$("modalbg");
       if(modal)new MutationObserver(()=>{if(liveCollaboratorRefreshPending&&!modal.classList.contains("open")){window.clearTimeout(liveCollaboratorRefreshTimer);liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250)}}).observe(modal,{attributes:true,attributeFilter:["class"]});
