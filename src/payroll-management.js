@@ -207,7 +207,7 @@
       const former = !!row.isFormer;
       const isBeginner = category === "Débutante";
       rows.push({
-        id: String(row.id), name: row.name, category: category + (former ? " · partie" : ""),
+        id: String(row.id ?? row.employeeId ?? ("employee:" + String(row.name || ""))), name: row.name, category: category + (former ? " · partie" : ""),
         appointments: row.appointments, signatures: row.signatures,
         bonus: isBeginner ? 0 : row.bonus || 0, malus: isBeginner ? 0 : row.malus || 0,
         amount: isBeginner ? (former ? 0 : Math.max(0, Number(row.signatures) || 0) * 40000) : row.salary || 0,
@@ -219,10 +219,17 @@
     (autonomousRows || []).forEach(row => addEmployee(row, "Autonome"));
     (beginnerRows || []).forEach(row => addEmployee(row, "Débutante"));
     (formerRows || []).forEach(row => {
-      if (rows.some(item => item.id === String(row.id))) return;
-      rows.push({id:String(row.id),name:row.name,category:(row.status==="autonome"?"Autonome":"Débutante")+" · régularisation",appointments:row.appointments,signatures:row.signatures,bonus:0,malus:0,amount:row.salary||0,detail:"Régularisation de novembre",former:true});
+      const formerId = String(row.id ?? row.employeeId ?? ("employee:" + String(row.name || "")));
+      if (rows.some(item => item.id === formerId)) return;
+      rows.push({id:formerId,name:row.name,category:(row.status==="autonome"?"Autonome":"Débutante")+" · régularisation",appointments:row.appointments,signatures:row.signatures,bonus:0,malus:0,amount:row.salary||0,detail:"Régularisation de novembre",former:true});
     });
-    const storageKey = "capsule_payroll_selected_" + month;
+    const seenPayeeIds = new Set();
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const key = String(rows[index].id || "");
+      if (!key || seenPayeeIds.has(key)) rows.splice(index, 1);
+      else seenPayeeIds.add(key);
+    }
+    const storageKey = "capsule_payroll_selected_v2_" + month;
     let selectedIds = new Set();
     try { selectedIds = new Set(JSON.parse(localStorage.getItem(storageKey) || "[]").map(String)); } catch {}
     const body = $("payrollSettlementRows");
