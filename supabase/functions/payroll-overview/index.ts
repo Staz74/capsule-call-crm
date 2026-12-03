@@ -465,7 +465,12 @@ Deno.serve(async (request: Request) => {
         departureDate: dateOf(employee.archivedAt)
       };
     }).sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
-    return json({ month, entries, formerPayrollEntries, formerEntries, updatedAt: new Date().toISOString() });
+    const managementPayroll = month === "2026-11" ? [
+      { id: "manager-anna-2026-11", name: "Rakotoarison Antsa Zo Anna", role: "Cheffe de plateau", category: "Encadrement", salary: 1900000, baseSalary: 1300000, bonus: 600000, malus: 0, note: "Forfait 1 300 000 Ar + prime palier 68 ouvertures." },
+      { id: "caller-rivo-2026-11", name: "Rivohery Manantsoa Razafindrajery", role: "Caller 3P", category: "Caller 3P", salary: 1326667, baseSalary: 1026667, bonus: 300000, malus: 0, note: "Forfait de 1 100 000 Ar proratisé du 3 au 30 novembre (28/30) + 300 000 Ar de primes." },
+      { id: "rh-sahra-2026-11", name: "ANDRIANJAKAHARIVELO Rado Ialinoro Sahra", role: "Responsable RH", category: "Ressources humaines", salary: 1428571, baseSalary: 2000000, bonus: 0, malus: 571429, note: "2 000 000 Ar moins 6 jours d’absence, prorata sur 21 jours ouvrés." }
+    ] : [];
+    return json({ month, entries, formerPayrollEntries, formerEntries, managementPayroll, updatedAt: new Date().toISOString() });
   } catch (error) {
     console.error("payroll-overview:", error);
     return json({ error: "Impossible de charger le tableau de gestion des salaires." }, 500);
