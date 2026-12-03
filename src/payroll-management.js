@@ -168,7 +168,7 @@
     host.innerHTML = bodyRows.join("");
   }
   function renderSettlementPanel(month, autonomousRows, beginnerRows, formerRows, managementRows) {
-    if (window.crmCurrentRole?.() !== "admin") { $("payrollSettlementPanel")?.remove(); return; }
+    if (window.crmCurrentRole?.() !== "admin") { $("payrollSettlementPanel")?.remove(); $("payrollSettlementTab")?.remove(); return; }
     const screen = $("screen-payroll");
     if (!screen) return;
     let tab = $("payrollSettlementTab");
@@ -179,7 +179,7 @@
       tab.className = "btn primary payroll-settlement-tab";
       tab.textContent = "Paies à régler";
       tab.setAttribute("aria-controls", "payrollSettlementPanel");
-      tab.setAttribute("aria-label", "Afficher le récapitulatif des paies à régler");
+      tab.setAttribute("aria-label", "Afficher les paies à régler");
       tab.style.cssText = "display:block;margin:8px 0 14px;padding:10px 18px;border-radius:999px;font-weight:800";
       const head = screen.querySelector(".head") || screen.firstElementChild;
       if (head?.parentNode === screen) head.after(tab); else screen.prepend(tab);
@@ -190,12 +190,12 @@
       panel = document.createElement("section");
       panel.id = "payrollSettlementPanel";
       panel.className = "panel payroll-panel";
-      panel.innerHTML = '<div class="panel-head"><div><div class="panel-title">Règlement du mois</div><div class="panel-desc" id="payrollSettlementLabel"></div></div><span class="payroll-count">Vue administrateur</span></div><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Personne</th><th>Catégorie</th><th>RDV</th><th>Ouvertures confirmées</th><th>Bonus</th><th>Malus</th><th>À régler</th><th>Détail</th></tr></thead><tbody id="payrollSettlementRows"></tbody><tfoot id="payrollSettlementFoot"></tfoot></table></div>';
+      panel.innerHTML = '<div class="panel-head"><div><div class="panel-title">Paies à régler</div><div class="panel-desc" id="payrollSettlementLabel"></div></div><span class="payroll-count">Administrateur</span></div><h3 style="margin:12px 0 8px">Choisir les personnes à payer</h3><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Sélection</th><th>Personne</th><th>Catégorie</th><th>RDV</th><th>Ouvertures confirmées</th><th>Bonus</th><th>Malus</th><th>Montant calculé</th><th>Détail</th></tr></thead><tbody id="payrollSettlementRows"></tbody></table></div><h3 style="margin:18px 0 8px">Récapitulatif sélectionné</h3><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Personne</th><th>Catégorie</th><th>À régler</th></tr></thead><tbody id="payrollSelectedRows"></tbody><tfoot id="payrollSettlementFoot"></tfoot></table></div>';
     }
     if (tab.parentNode === screen) screen.insertBefore(panel, tab.nextSibling);
     else screen.prepend(panel);
     const label = $("payrollSettlementLabel");
-    if (label) label.textContent = "Récapitulatif de " + monthLabel(month) + " · les fiches parties restent visibles pour clôturer le mois.";
+    if (label) label.textContent = "Sélectionne les personnes à payer pour " + monthLabel(month) + ". Les choix sont enregistrés dans ce navigateur.";
     const esc = escapeHtml;
     const rows = [];
     (managementRows || []).forEach(row => rows.push({
@@ -222,15 +222,36 @@
       if (rows.some(item => item.id === String(row.id))) return;
       rows.push({id:String(row.id),name:row.name,category:(row.status==="autonome"?"Autonome":"Débutante")+" · régularisation",appointments:row.appointments,signatures:row.signatures,bonus:0,malus:0,amount:row.salary||0,detail:"Régularisation de novembre",former:true});
     });
+    const storageKey = "capsule_payroll_selected_" + month;
+    let selectedIds = new Set();
+    try { selectedIds = new Set(JSON.parse(localStorage.getItem(storageKey) || "[]").map(String)); } catch {}
     const body = $("payrollSettlementRows");
     if (!body) return;
-    let total = 0;
     body.innerHTML = rows.map(row => {
-      if (!row.former || !String(row.category).includes("Débutante")) total += Number(row.amount)||0;
-      return '<tr' + (row.former ? ' class="payroll-former-row"' : '') + '><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td>' + count(row.appointments) + '</td><td>' + count(row.signatures) + '</td><td>' + amount(row.bonus) + '</td><td>' + amount(row.malus) + '</td><td><strong>' + (row.former && String(row.category).includes("Débutante") ? "À confirmer" : amount(row.amount)) + '</strong></td><td>' + esc(row.detail || "—") + '</td></tr>';
-    }).join("") || '<tr><td colspan="8">Aucun montant pour ce mois.</td></tr>';
-    const foot = $("payrollSettlementFoot");
-    if (foot) foot.innerHTML = '<tr><th colspan="6">Total provisoire à régler (hors débutantes parties)</th><th colspan="2"><strong>' + amount(total) + '</strong></th></tr>';
+      const unknown = row.former && String(row.category).includes("Débutante");
+      const amountCell = unknown ? "À confirmer" : amount(row.amount);
+      return '<tr' + (row.former ? ' class="payroll-former-row"' : '') + '><td><input type="checkbox" data-payroll-select="' + esc(row.id) + '"' + (selectedIds.has(String(row.id)) ? ' checked' : '') + ' aria-label="Sélectionner ' + esc(row.name || "personne") + ' pour paiement"></td><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td>' + count(row.appointments) + '</td><td>' + count(row.signatures) + '</td><td>' + amount(row.bonus) + '</td><td>' + amount(row.malus) + '</td><td><strong>' + amountCell + '</strong></td><td>' + esc(row.detail || "—") + '</td></tr>';
+    }).join("") || '<tr><td colspan="9">Aucune personne concernée pour ce mois.</td></tr>';
+    const renderSelected = () => {
+      const chosen = rows.filter(row => selectedIds.has(String(row.id)));
+      const selectedBody = $("payrollSelectedRows");
+      const foot = $("payrollSettlementFoot");
+      if (selectedBody) selectedBody.innerHTML = chosen.map(row => {
+        const unknown = row.former && String(row.category).includes("Débutante");
+        return '<tr><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td><strong>' + (unknown ? "À confirmer" : amount(row.amount)) + '</strong></td></tr>';
+      }).join("") || '<tr><td colspan="3">Coche les personnes que tu vas payer; elles apparaîtront ici.</td></tr>';
+      const total = chosen.filter(row => !(row.former && String(row.category).includes("Débutante"))).reduce((sum,row)=>sum+(Number(row.amount)||0),0);
+      if (foot) foot.innerHTML = '<tr><th colspan="2">Total sélectionné (' + chosen.length + ')</th><th><strong>' + amount(total) + '</strong></th></tr>';
+    };
+    body.onchange = event => {
+      const checkbox = event.target.closest("[data-payroll-select]");
+      if (!checkbox) return;
+      const id = String(checkbox.dataset.payrollSelect);
+      if (checkbox.checked) selectedIds.add(id); else selectedIds.delete(id);
+      try { localStorage.setItem(storageKey, JSON.stringify([...selectedIds])); } catch {}
+      renderSelected();
+    };
+    renderSelected();
   }
   function ensureFormerPanel() {
     const existing = $("payrollFormerPanel");
