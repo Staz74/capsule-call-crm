@@ -162,6 +162,56 @@
     }
     host.innerHTML = bodyRows.join("");
   }
+  function renderSettlementPanel(month, autonomousRows, beginnerRows, formerRows, managementRows) {
+    if (window.crmCurrentRole?.() !== "admin") { $("payrollSettlementPanel")?.remove(); return; }
+    const screen = $("screen-payroll");
+    if (!screen) return;
+    let panel = $("payrollSettlementPanel");
+    if (!panel) {
+      panel = document.createElement("section");
+      panel.id = "payrollSettlementPanel";
+      panel.className = "panel payroll-panel";
+      panel.innerHTML = '<div class="panel-head"><div><div class="panel-title">Règlement du mois</div><div class="panel-desc" id="payrollSettlementLabel"></div></div><span class="payroll-count">Vue administrateur</span></div><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Personne</th><th>Catégorie</th><th>RDV</th><th>Ouvertures confirmées</th><th>Bonus</th><th>Malus</th><th>À régler</th><th>Détail</th></tr></thead><tbody id="payrollSettlementRows"></tbody><tfoot id="payrollSettlementFoot"></tfoot></table></div>';
+      screen.append(panel);
+    }
+    const label = $("payrollSettlementLabel");
+    if (label) label.textContent = "Récapitulatif de " + monthLabel(month) + " · les fiches parties restent visibles pour clôturer le mois.";
+    const esc = escapeHtml;
+    const rows = [];
+    (managementRows || []).forEach(row => rows.push({
+      id: row.id, name: row.name, category: row.category || row.role, appointments: row.appointments,
+      signatures: row.signatures, bonus: row.bonus || 0, malus: row.malus || 0,
+      amount: row.salary || 0, detail: row.note || "Rémunération contractuelle", former: false
+    }));
+    const addEmployee = (row, category) => {
+      const former = !!row.isFormer;
+      const isBeginner = category === "Débutante";
+      rows.push({
+        id: String(row.id), name: row.name, category: category + (former ? " · partie" : ""),
+        appointments: row.appointments, signatures: row.signatures,
+        bonus: isBeginner ? 0 : row.bonus || 0, malus: isBeginner ? 0 : row.malus || 0,
+        amount: isBeginner ? (former ? 0 : Math.max(0, Number(row.signatures) || 0) * 40000) : row.salary || 0,
+        detail: isBeginner ? (former ? "Partie en novembre · paiement à confirmer" : count(row.signatures) + " ouverture(s) × 40 000 Ar") :
+          (row.rankName ? row.rankName + " · × " + Number(row.rankCoefficient || 0).toLocaleString("fr-FR", {minimumFractionDigits:2}) : "Salaire calculé dans l’onglet autonomes"),
+        former
+      });
+    };
+    (autonomousRows || []).forEach(row => addEmployee(row, "Autonome"));
+    (beginnerRows || []).forEach(row => addEmployee(row, "Débutante"));
+    (formerRows || []).forEach(row => {
+      if (rows.some(item => item.id === String(row.id))) return;
+      rows.push({id:String(row.id),name:row.name,category:(row.status==="autonome"?"Autonome":"Débutante")+" · régularisation",appointments:row.appointments,signatures:row.signatures,bonus:0,malus:0,amount:row.salary||0,detail:"Régularisation de novembre",former:true});
+    });
+    const body = $("payrollSettlementRows");
+    if (!body) return;
+    let total = 0;
+    body.innerHTML = rows.map(row => {
+      if (!row.former || !String(row.category).includes("Débutante")) total += Number(row.amount)||0;
+      return '<tr' + (row.former ? ' class="payroll-former-row"' : '') + '><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td>' + count(row.appointments) + '</td><td>' + count(row.signatures) + '</td><td>' + amount(row.bonus) + '</td><td>' + amount(row.malus) + '</td><td><strong>' + (row.former && String(row.category).includes("Débutante") ? "À confirmer" : amount(row.amount)) + '</strong></td><td>' + esc(row.detail || "—") + '</td></tr>';
+    }).join("") || '<tr><td colspan="8">Aucun montant pour ce mois.</td></tr>';
+    const foot = $("payrollSettlementFoot");
+    if (foot) foot.innerHTML = '<tr><th colspan="6">Total provisoire à régler (hors débutantes parties)</th><th colspan="2"><strong>' + amount(total) + '</strong></th></tr>';
+  }
   function ensureFormerPanel() {
     const existing = $("payrollFormerPanel");
     if (existing) return existing;
@@ -224,7 +274,8 @@
     renderTable(allAutonomous, true);
     renderTable(allBeginners, false);
     renderFormerTable(former);
-    setMessage("Les collaborateurs archivés apparaissent dans leur catégorie pour le mois de départ. Leur base autonome est proratisée jusqu’à la date d’archivage ; les débutants restent dans la section statistiques.", "info");
+    renderSettlementPanel(month, allAutonomous, allBeginners, former, data.managementPayroll || []);
+    setMessage("Les collaborateurs archivés apparaissent dans leur catégorie pour le mois de départ. Les départs restent visibles dans le récapitulatif de paie.", "info");
   }
   async function load(month) {
     const currentRequest = ++requestId;
