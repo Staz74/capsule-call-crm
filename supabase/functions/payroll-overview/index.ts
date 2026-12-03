@@ -396,6 +396,7 @@ Deno.serve(async (request: Request) => {
     const archivedEmployees = Array.isArray(state.archivedEmployees) ? state.archivedEmployees : [];
     const monthStart = month + "-01";
     const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    const nextMonthStart = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1)).toISOString().slice(0, 10);
     const statusCategory = (employee: any) => {
       const statuses = [employee?.status, employee?.previousStatus].map(normalize);
       return statuses.find((status: string) => status === "autonome" || status === "debutant") || "";
@@ -404,7 +405,8 @@ Deno.serve(async (request: Request) => {
     const formerPayrollEligible = archivedEmployees.filter((employee: any) => {
       const id = String(employee?.id ?? "");
       const departureDate = dateOf(employee?.archivedAt);
-      if (!id || departureDate < monthStart || departureDate > lastDay || !statusCategory(employee)
+      const archivedForMonth = departureDate >= monthStart && (departureDate <= lastDay || departureDate === nextMonthStart);
+      if (!id || !archivedForMonth || !statusCategory(employee)
         || activeEmployeeIds.has(id) || seenFormerPayrollIds.has(id)) return false;
       seenFormerPayrollIds.add(id);
       return true;
