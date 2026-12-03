@@ -7,6 +7,11 @@
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit" }).formatToParts(new Date());
     return parts.find(part => part.type === "year").value + "-" + parts.find(part => part.type === "month").value;
   };
+  const defaultPayrollMonth = () => {
+    const [year, month] = currentMonth().split("-").map(Number);
+    const previous = new Date(Date.UTC(year, month - 2, 1));
+    return previous.getUTCFullYear() + "-" + String(previous.getUTCMonth() + 1).padStart(2, "0");
+  };
   const monthLabel = month => new Date(month + "-01T12:00:00").toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
   let requestId = 0, listenersReady = false;
   let beginnerConversionMode = "calls";
@@ -321,9 +326,9 @@
     }
     const picker = $("payrollMonth");
     if (!picker) return;
-    if (!picker.value) picker.value = currentMonth();
+    if (!picker.value) picker.value = defaultPayrollMonth();
     if (!listenersReady) {
-      picker.addEventListener("change", () => load(picker.value || currentMonth()));
+      picker.addEventListener("change", () => load(picker.value || defaultPayrollMonth()));
       $("payrollRefresh")?.addEventListener("click", () => load(picker.value || currentMonth()));
       listenersReady = true;
     }
