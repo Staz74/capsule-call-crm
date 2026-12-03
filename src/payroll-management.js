@@ -166,14 +166,29 @@
     if (window.crmCurrentRole?.() !== "admin") { $("payrollSettlementPanel")?.remove(); return; }
     const screen = $("screen-payroll");
     if (!screen) return;
+    let tab = $("payrollSettlementTab");
+    if (!tab) {
+      tab = document.createElement("button");
+      tab.id = "payrollSettlementTab";
+      tab.type = "button";
+      tab.className = "btn primary payroll-settlement-tab";
+      tab.textContent = "Paies à régler";
+      tab.setAttribute("aria-controls", "payrollSettlementPanel");
+      tab.setAttribute("aria-label", "Afficher le récapitulatif des paies à régler");
+      tab.style.cssText = "display:block;margin:8px 0 14px;padding:10px 18px;border-radius:999px;font-weight:800";
+      const head = screen.querySelector(".head") || screen.firstElementChild;
+      if (head?.parentNode === screen) head.after(tab); else screen.prepend(tab);
+      tab.addEventListener("click", () => $("payrollSettlementPanel")?.scrollIntoView({behavior:"smooth",block:"start"}));
+    }
     let panel = $("payrollSettlementPanel");
     if (!panel) {
       panel = document.createElement("section");
       panel.id = "payrollSettlementPanel";
       panel.className = "panel payroll-panel";
       panel.innerHTML = '<div class="panel-head"><div><div class="panel-title">Règlement du mois</div><div class="panel-desc" id="payrollSettlementLabel"></div></div><span class="payroll-count">Vue administrateur</span></div><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Personne</th><th>Catégorie</th><th>RDV</th><th>Ouvertures confirmées</th><th>Bonus</th><th>Malus</th><th>À régler</th><th>Détail</th></tr></thead><tbody id="payrollSettlementRows"></tbody><tfoot id="payrollSettlementFoot"></tfoot></table></div>';
-      screen.append(panel);
     }
+    if (tab.parentNode === screen) screen.insertBefore(panel, tab.nextSibling);
+    else screen.prepend(panel);
     const label = $("payrollSettlementLabel");
     if (label) label.textContent = "Récapitulatif de " + monthLabel(month) + " · les fiches parties restent visibles pour clôturer le mois.";
     const esc = escapeHtml;
