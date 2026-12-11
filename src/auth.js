@@ -379,12 +379,7 @@
     return allRestored;
   }
 
-  window.crmCloudSave = (key, payload) => {
-    if (!isCloudStateKey(key) || (["appPermissions","salaryAdjustments"].includes(String(key)) && currentProfile?.role !== "admin")) {
-      console.warn("CRM cloud save ignored for an out-of-scope state key:", key);
-      return Promise.resolve(false);
-    }
-    const pendingUserId = currentUser?.id || pendingSessionUserId || null;
+  function performCloudSave(key, payload, pendingUserId) {
     let pendingSaved = false;
     const prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(async () => {
@@ -454,8 +449,86 @@
       }
     });
     return next;
+  }
+
+  const cloudSaveQueued = new Map(), cloudSaveTimers = new Map(), cloudSaveFirstAt = new Map(), cloudSaveLastAt = new Map(), cloudSaveRunning = new Map();
+  const CLOUD_SAVE_DEBOUNCE_MS = 750, CLOUD_SAVE_MAX_WAIT_MS = 4000, CLOUD_SAVE_MIN_INTERVAL_MS = 2000;
+  function sameCloudPayload(left, right) {
+    try { return JSON.stringify(left) === JSON.stringify(right); } catch { return false; }
+  }
+  function flushCloudSave(key, force = false) {
+    const running = cloudSaveRunning.get(key);
+    if (running) {
+      scheduleCloudSaveFlush(key);
+      return running.then(() => cloudSaveQueued.has(key) ? flushCloudSave(key, force) : true);
+    }
+    const queued = cloudSaveQueued.get(key);
+    if (!queued) return queues.get(key) || Promise.resolve(true);
+    const timer = cloudSaveTimers.get(key);
+    if (timer) clearTimeout(timer);
+    cloudSaveTimers.delete(key);
+    cloudSaveFirstAt.delete(key);
+    if (!currentUser || !cloudReady || queued.userId !== String(currentUser.id || "")) {
+      cloudSaveQueued.delete(key);
+      return Promise.resolve(false);
+    }
+    cloudSaveQueued.delete(key);
+    cloudSaveLastAt.set(key, Date.now());
+    const operation = performCloudSave(key, queued.payload, queued.userId);
+    cloudSaveRunning.set(key, operation);
+    return operation.finally(() => {
+      if (cloudSaveRunning.get(key) === operation) cloudSaveRunning.delete(key);
+      if (cloudSaveQueued.has(key)) scheduleCloudSaveFlush(key);
+    });
+  }
+  function scheduleCloudSaveFlush(key) {
+    if (!cloudSaveQueued.has(key)) return;
+    const existing = cloudSaveTimers.get(key);
+    if (existing) clearTimeout(existing);
+    const now = Date.now();
+    if (!cloudSaveFirstAt.has(key)) cloudSaveFirstAt.set(key, now);
+    const firstAt = cloudSaveFirstAt.get(key);
+    const lastAt = cloudSaveLastAt.get(key) || 0;
+    const quietWait = Math.max(0, Math.min(CLOUD_SAVE_DEBOUNCE_MS, CLOUD_SAVE_MAX_WAIT_MS - (now - firstAt)));
+    const rateLimitWait = Math.max(0, CLOUD_SAVE_MIN_INTERVAL_MS - (now - lastAt));
+    const wait = Math.max(quietWait, rateLimitWait);
+    cloudSaveTimers.set(key, setTimeout(() => {
+      cloudSaveTimers.delete(key);
+      void flushCloudSave(key);
+    }, wait));
+  }
+  window.crmCloudSave = (key, payload) => {
+    if (!isCloudStateKey(key) || (["appPermissions","salaryAdjustments"].includes(String(key)) && currentProfile?.role !== "admin")) {
+      console.warn("CRM cloud save ignored for an out-of-scope state key:", key);
+      return Promise.resolve(false);
+    }
+    const pendingUserId = currentUser?.id || pendingSessionUserId || null;
+    if (!pendingUserId) return Promise.resolve(false);
+    const userId = String(pendingUserId);
+    const queued = cloudSaveQueued.get(key);
+    const pending = readPendingCloudWrites()[key];
+    const hasPendingForUser = pending?.userId === userId;
+    const latestKnown = queued?.userId === userId ? queued.payload : hasPendingForUser ? pending.payload : cloudBase.get(key);
+    if (sameCloudPayload(payload, latestKnown)) return Promise.resolve(true);
+    if (sameCloudPayload(payload, cloudBase.get(key))) {
+      cloudSaveQueued.delete(key);
+      const timer = cloudSaveTimers.get(key);
+      if (timer) clearTimeout(timer);
+      cloudSaveTimers.delete(key);
+      cloudSaveFirstAt.delete(key);
+      clearPendingCloudWrite(key, userId);
+      return Promise.resolve(true);
+    }
+    const base = hasPendingForUser ? pending.base : (cloudBase.get(key) ?? null);
+    if (!rememberPendingCloudWrite(key, base, payload, userId)) {
+      setSync("Erreur de synchronisation", true);
+      return Promise.resolve(false);
+    }
+    cloudSaveQueued.set(key, { payload, userId });
+    scheduleCloudSaveFlush(key);
+    return Promise.resolve(true);
   };
-  window.crmCloudDelete = (key) => {
+    window.crmCloudDelete = (key) => {
     if (!isCloudStateKey(key) || (["appPermissions","salaryAdjustments"].includes(String(key)) && currentProfile?.role !== "admin")) {
       console.warn("CRM cloud delete ignored for an out-of-scope state key:", key);
       return Promise.resolve(false);
@@ -493,7 +566,7 @@
     return next;
   };
 
-  window.crmFlushState = async (key) => { await (queues.get(key) || Promise.resolve()); };
+  window.crmFlushState = async (key) => { if (cloudSaveQueued.has(key)) await flushCloudSave(key, true); await (queues.get(key) || Promise.resolve()); };
 
   let kpiRefreshRunning = false, kpiPollStarted = false;
   async function refreshRemoteKpiRows(force = false) {
