@@ -295,9 +295,10 @@
     };
     return persistPendingCloudWrites(writes);
   }
-  function clearPendingCloudWrite(key, userId) {
+  function clearPendingCloudWrite(key, userId, expectedPayload) {
     const writes = readPendingCloudWrites(), pending = writes[key];
     if (!pending || (userId && pending.userId !== String(userId))) return;
+    if (arguments.length > 2 && !sameCloudPayload(pending.payload, expectedPayload)) return;
     delete writes[key];
     persistPendingCloudWrites(writes);
   }
@@ -400,7 +401,7 @@
       }
       const savedPayload = mergedPayload ?? payload;
       cloudBase.set(key, savedPayload);
-      clearPendingCloudWrite(key, pendingUserId);
+      clearPendingCloudWrite(key, pendingUserId, payload);
       let identitySyncWarning = "";
       if (key === "employees" && ["admin", "rh", "chef_plateau"].includes(currentProfile?.role) &&
           Array.isArray(previousPayload) && Array.isArray(payload)) {
@@ -494,7 +495,7 @@
     const wait = Math.max(quietWait, rateLimitWait);
     cloudSaveTimers.set(key, setTimeout(() => {
       cloudSaveTimers.delete(key);
-      void flushCloudSave(key);
+      void flushCloudSave(key).catch(() => {});
     }, wait));
   }
   window.crmCloudSave = (key, payload) => {
@@ -510,7 +511,7 @@
     const hasPendingForUser = pending?.userId === userId;
     const latestKnown = queued?.userId === userId ? queued.payload : hasPendingForUser ? pending.payload : cloudBase.get(key);
     if (sameCloudPayload(payload, latestKnown)) return Promise.resolve(true);
-    if (sameCloudPayload(payload, cloudBase.get(key))) {
+    if (!cloudSaveRunning.has(key) && sameCloudPayload(payload, cloudBase.get(key))) {
       cloudSaveQueued.delete(key);
       const timer = cloudSaveTimers.get(key);
       if (timer) clearTimeout(timer);
