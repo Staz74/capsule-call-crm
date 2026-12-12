@@ -881,6 +881,7 @@
       directeur_operationnel: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"],
       imperator: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"],
       caller: ["salary"],
+      responsable_formation: ["dashboard","employees","profile","onboarding","performance","quality","tasks","reports","formationAgenda"],
       chef_plateau: ["dashboard","employees","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"]
     };
     let configured = null;
