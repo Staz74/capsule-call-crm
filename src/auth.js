@@ -584,6 +584,7 @@
       if (metaError) throw metaError;
       if (!meta) {
         window.crmKpiRowsCache = [];
+        storedOriginal.call(localStorage, "capsule_kpiRowsUpdatedAt", "");
         window.crmKpiSyncUpdatedAt = null;
         window.crmKpiSyncError = "";
         window.dispatchEvent(new Event("cc:kpi-updated"));
@@ -605,6 +606,7 @@
       });
       window.crmKpiRowsCache = filtered;
       window.crmKpiSyncUpdatedAt = record?.updated_at || meta.updated_at || null;
+      storedOriginal.call(localStorage, "capsule_kpiRowsUpdatedAt", window.crmKpiSyncUpdatedAt || "");
       window.crmKpiSyncError = "";
       cloudBase.set("kpiRows", payload);
       try {
@@ -637,12 +639,31 @@
 
   async function syncState() {
     setSync("Synchronisation…");
-    const { data, error } = await client.from("crm_state").select("state_key,payload,updated_at").neq("state_key", "kpiRows");
+    const stateVersionsStorageKey = "capsule__stateUpdatedAt";
+    let cachedVersions = {};
+    try { cachedVersions = JSON.parse(localStorage.getItem(stateVersionsStorageKey) || "{}") || {}; } catch {}
+    const { data, error } = await client.from("crm_state").select("state_key,updated_at").neq("state_key", "kpiRows");
     if (error) throw error;
     const rows = data || [];
-    const remote = new Map(rows.map((row) => [row.state_key, row.payload]));
-    cloudBase.clear(); for (const [key, payload] of remote) cloudBase.set(key, payload);
     const local = typeof window.crmGetLocalState === "function" ? window.crmGetLocalState() : {};
+    const remote = new Map();
+    const changedKeys = [];
+    for (const row of rows) {
+      const key = row.state_key;
+      const storageKey = key.startsWith("local:") ? key.slice(6) : "capsule_" + key;
+      const rawCached = localStorage.getItem(storageKey);
+      if (rawCached !== null && cachedVersions[key] === (row.updated_at || null)) {
+        try { remote.set(key, JSON.parse(rawCached)); continue; } catch {}
+      }
+      changedKeys.push(key);
+    }
+    if (changedKeys.length) {
+      const { data: payloadRows, error: payloadError } = await client.from("crm_state")
+        .select("state_key,payload,updated_at").in("state_key", changedKeys);
+      if (payloadError) throw payloadError;
+      for (const row of payloadRows || []) remote.set(row.state_key, row.payload);
+    }
+    cloudBase.clear(); for (const [key, payload] of remote) cloudBase.set(key, payload);
     if (rows.length === 0 && currentProfile?.role === "admin") {
       const { data: existingKeys, error: existingKeysError } = await client.from("crm_state").select("state_key").limit(1);
       if (existingKeysError) throw existingKeysError;
@@ -729,6 +750,8 @@
       if (key.startsWith("local:")) storedOriginal.call(localStorage, key.slice(6), JSON.stringify(payload));
       cloudBase.set(key, payload);
     }
+    const nextVersions = Object.fromEntries(rows.map(row => [row.state_key, row.updated_at || null]));
+    storedOriginal.call(localStorage, stateVersionsStorageKey, JSON.stringify(nextVersions));
     if (!Array.isArray(window.crmKpiRowsCache)) {
       let cachedRows = Array.isArray(local.kpiRows) ? local.kpiRows : null;
       if (!cachedRows?.length) {
@@ -740,10 +763,11 @@
       }
       window.crmKpiRowsCache = Array.isArray(cachedRows) ? cachedRows : [];
     }
-    window.crmKpiSyncUpdatedAt = window.crmKpiSyncUpdatedAt || null;
+    window.crmKpiSyncUpdatedAt = window.crmKpiSyncUpdatedAt || localStorage.getItem("capsule_kpiRowsUpdatedAt") || null;
+    cloudBase.set("kpiRows", window.crmKpiRowsCache);
     window.crmKpiSyncError = "";
     cloudReady = true;
-    void refreshRemoteKpiRows(true);
+    void refreshRemoteKpiRows(false);
     startKpiCachePolling();
     window.dispatchEvent(new Event("cc:crm-cloud-ready"));
     window.crmReconcileOnboardingProduction?.();
