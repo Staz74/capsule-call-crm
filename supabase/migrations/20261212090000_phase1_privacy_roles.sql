@@ -5,14 +5,14 @@ alter table public.crm_profiles add constraint crm_profiles_role_check
   check (role = any (array[
     'admin','rh','chef_plateau','directeur_operationnel','imperator',
     'responsable_formation','caller'
-  ]::text[]);
+  ]::text[]));
 
 create or replace function public.crm_role_has_module(p_role text, p_module text)
 returns boolean
 language plpgsql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   saved_permissions jsonb;
@@ -55,8 +55,8 @@ returns jsonb
 language plpgsql
 stable
 security definer
-set search_path = public
-as $
+set search_path = ''
+as $role_access$
 declare
   role_name text;
   saved_permissions jsonb;
@@ -98,7 +98,7 @@ begin
     'deleteEmployeeRoles', case when delete_roles ? role_label then jsonb_build_array(role_label) else '[]'::jsonb end
   );
 end;
-$;
+$role_access$;
 revoke all on function public.crm_my_role_access() from public, anon;
 grant execute on function public.crm_my_role_access() to authenticated;
 
@@ -107,7 +107,7 @@ returns boolean
 language plpgsql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   if p_role is distinct from ((select auth.jwt()) -> 'app_metadata' ->> 'role') then return false; end if;
@@ -181,7 +181,7 @@ returns boolean
 language plpgsql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   saved_permissions jsonb;
