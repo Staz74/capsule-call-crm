@@ -147,7 +147,7 @@ begin
     when p_state_key = 'meetings' then
       return public.crm_role_has_module(p_role,'reports') or public.crm_role_has_module(p_role,'synthesis');
     when p_state_key = 'docs' then
-      return p_role = 'rh' and public.crm_role_has_module(p_role,'documents');
+      return public.crm_role_has_module(p_role,'documents');
     when p_state_key = 'kpiRows' then
       return public.crm_role_has_module(p_role,'performance') or public.crm_role_has_module(p_role,'kpi');
     when p_state_key = 'controlRules' then
@@ -285,17 +285,66 @@ update public.crm_profiles
 set display_name = 'Ghazi Chaouachi', updated_at = now()
 where username = 'ghazi' and role = 'imperator' and display_name = 'Ghazi';
 
--- Stored files can contain private employee/contract documents. Keep access to the explicitly authorized admin/RH paths.
+-- Files require an explicit Documents grant; do not imply it from the RH/contract role.
 drop policy if exists "crm_documents_read_active_users" on storage.objects;
-create policy "crm_documents_read_admin_rh" on storage.objects
+drop policy if exists "crm_documents_read_admin_rh" on storage.objects;
+drop policy if exists "crm_documents_delete_admin_rh" on storage.objects;
+drop policy if exists "crm_documents_update_admin_rh" on storage.objects;
+drop policy if exists "crm_documents_upload_admin_rh" on storage.objects;
+
+create policy "crm_documents_read_authorized_roles" on storage.objects
   for select to authenticated
   using (
     bucket_id = 'crm-documents'
-    and ((select auth.jwt()) -> 'app_metadata' ->> 'role') in ('admin','rh')
+    and (
+      ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
+      or public.crm_role_has_module(((select auth.jwt()) -> 'app_metadata' ->> 'role'),'documents')
+    )
     and exists (
       select 1 from public.crm_profiles self
       where self.id = (select auth.uid())
         and self.is_active
         and self.role = ((select auth.jwt()) -> 'app_metadata' ->> 'role')
     )
+  );
+
+create policy "crm_documents_delete_authorized_roles" on storage.objects
+  for delete to authenticated
+  using (
+    bucket_id = 'crm-documents'
+    and (
+      ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
+      or public.crm_role_has_module(((select auth.jwt()) -> 'app_metadata' ->> 'role'),'documents')
+    )
+    and exists (select 1 from public.crm_profiles self where self.id=(select auth.uid()) and self.is_active and self.role=((select auth.jwt()) -> 'app_metadata' ->> 'role'))
+  );
+
+create policy "crm_documents_update_authorized_roles" on storage.objects
+  for update to authenticated
+  using (
+    bucket_id = 'crm-documents'
+    and (
+      ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
+      or (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'rh' and public.crm_role_has_module('rh','documents'))
+    )
+    and exists (select 1 from public.crm_profiles self where self.id=(select auth.uid()) and self.is_active and self.role=((select auth.jwt()) -> 'app_metadata' ->> 'role'))
+  )
+  with check (
+    bucket_id = 'crm-documents'
+    and (
+      ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
+      or (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'rh' and public.crm_role_has_module('rh','documents'))
+    )
+    and exists (select 1 from public.crm_profiles self where self.id=(select auth.uid()) and self.is_active and self.role=((select auth.jwt()) -> 'app_metadata' ->> 'role'))
+  );
+
+create policy "crm_documents_upload_authorized_roles" on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'crm-documents'
+    and (
+      ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
+      or (((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'rh' and public.crm_role_has_module('rh','documents'))
+    )
+    and exists (select 1 from public.crm_profiles self where self.id=(select auth.uid()) and self.is_active and self.role=((select auth.jwt()) -> 'app_metadata' ->> 'role'))
   );
