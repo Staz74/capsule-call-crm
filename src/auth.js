@@ -608,7 +608,7 @@
     kpiLastCheckAt = now;
     kpiRefreshRunning = true;
     try {
-      const { data: meta, error: metaError } = await client.from("crm_state").select("updated_at").eq("state_key", "kpiRows").maybeSingle();
+      const { data: meta, error: metaError } = await client.from("crm_state_secure").select("updated_at").eq("state_key", "kpiRows").maybeSingle();
       if (metaError) throw metaError;
       if (!meta) {
         window.crmKpiRowsCache = [];
@@ -619,7 +619,7 @@
         return true;
       }
       if (!force && Array.isArray(window.crmKpiRowsCache) && meta.updated_at && meta.updated_at === window.crmKpiSyncUpdatedAt) return true;
-      const { data: record, error } = await client.from("crm_state").select("payload,updated_at").eq("state_key", "kpiRows").maybeSingle();
+      const { data: record, error } = await client.from("crm_state_secure").select("payload,updated_at").eq("state_key", "kpiRows").maybeSingle();
       if (error) throw error;
       const payload = Array.isArray(record?.payload) ? record.payload : [];
       const state = window.crmGetLocalState?.() || {};
@@ -670,7 +670,7 @@
     const stateVersionsStorageKey = "capsule__stateUpdatedAt";
     let cachedVersions = {};
     try { cachedVersions = JSON.parse(localStorage.getItem(stateVersionsStorageKey) || "{}") || {}; } catch {}
-    const { data, error } = await client.from("crm_state").select("state_key,updated_at").neq("state_key", "kpiRows");
+    const { data, error } = await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key", "kpiRows");
     if (error) throw error;
     const rows = data || [];
     if (currentProfile?.role && currentProfile.role !== "admin") {
@@ -692,14 +692,14 @@
       changedKeys.push(key);
     }
     if (changedKeys.length) {
-      const { data: payloadRows, error: payloadError } = await client.from("crm_state")
+      const { data: payloadRows, error: payloadError } = await client.from("crm_state_secure")
         .select("state_key,payload,updated_at").in("state_key", changedKeys);
       if (payloadError) throw payloadError;
       for (const row of payloadRows || []) remote.set(row.state_key, row.payload);
     }
     cloudBase.clear(); for (const [key, payload] of remote) cloudBase.set(key, payload);
     if (rows.length === 0 && currentProfile?.role === "admin") {
-      const { data: existingKeys, error: existingKeysError } = await client.from("crm_state").select("state_key").limit(1);
+      const { data: existingKeys, error: existingKeysError } = await client.from("crm_state_secure").select("state_key").limit(1);
       if (existingKeysError) throw existingKeysError;
       if ((existingKeys || []).length === 0) {
       const firstState = dataKeys.map((key) => ({ state_key: key, payload: local[key] ?? null, updated_by: currentUser.id }));
@@ -881,7 +881,7 @@
       directeur_operationnel: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"],
       imperator: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"],
       caller: ["salary"],
-      responsable_formation: ["dashboard","employees","profile","onboarding","performance","quality","tasks","reports","formationAgenda"],
+      responsable_formation: ["dashboard","employees","profile","onboarding","performance","quality","tasks","formationAgenda"],
       chef_plateau: ["dashboard","employees","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"]
     };
     let configured = null;
@@ -1526,7 +1526,7 @@
       }
       const keys=refreshKeys.filter(key=>key&&key!=="kpiRows");
       if(!keys.length)return;
-      const {data,error}=await client.from("crm_state").select("state_key,payload,updated_at").in("state_key",keys);
+      const {data,error}=await client.from("crm_state_secure").select("state_key,payload,updated_at").in("state_key",keys);
       if(error)throw error;
       const rows=new Map((data||[]).map(row=>[row.state_key,row]));
       const applied=[];
@@ -1562,7 +1562,7 @@
     liveCollaboratorLastPollAt = now;
     liveCollaboratorPollRunning = true;
     try {
-      const { data, error } = await client.from("crm_state").select("state_key,updated_at").neq("state_key","kpiRows");
+      const { data, error } = await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key","kpiRows");
       if (error) {
         if (!liveCollaboratorLogWarned) { console.warn("CRM live state fallback sync:",error); liveCollaboratorLogWarned=true; }
         return;
@@ -2147,7 +2147,7 @@ function setupTaskBoardEnhancements() {
 
   async function setupLiveCollaboratorSync() {
     if (!currentUser || !cloudReady) return;
-    const { data, error } = await client.from("crm_state").select("state_key,updated_at").neq("state_key","kpiRows");
+    const { data, error } = await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key","kpiRows");
     if (error) { console.warn("CRM live state sync setup:",error); }
     else for (const row of data||[]) liveStateVersions.set(row.state_key,row.updated_at||null);
     if (!liveCollaboratorWatcherStarted) {
