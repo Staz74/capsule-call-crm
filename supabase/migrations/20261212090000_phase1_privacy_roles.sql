@@ -44,7 +44,7 @@ begin
   elsif p_role in ('directeur_operationnel','imperator') then
     defaults := jsonb_build_array('dashboard','candidates','employees','employee-archive','profile','onboarding','performance','quality','tasks','reports','synthesis','formationAgenda');
   else
-    defaults := jsonb_build_array('dashboard','employees','profile','onboarding','performance','quality','tasks','reports','formationAgenda');
+    defaults := jsonb_build_array('dashboard','employees','profile','onboarding','performance','quality','tasks','formationAgenda');
   end if;
   return defaults @> jsonb_build_array(p_module);
 end;
@@ -78,7 +78,7 @@ begin
     if role_name='rh' then defaults:=jsonb_build_array('candidates','contracts','formationAgenda');
     elsif role_name='chef_plateau' then defaults:=jsonb_build_array('dashboard','employees','profile','onboarding','performance','quality','tasks','reports','synthesis','formationAgenda');
     elsif role_name in ('directeur_operationnel','imperator') then defaults:=jsonb_build_array('dashboard','candidates','employees','employee-archive','profile','onboarding','performance','quality','tasks','reports','synthesis','formationAgenda');
-    elsif role_name='responsable_formation' then defaults:=jsonb_build_array('dashboard','employees','profile','onboarding','performance','quality','tasks','reports','formationAgenda');
+    elsif role_name='responsable_formation' then defaults:=jsonb_build_array('dashboard','employees','profile','onboarding','performance','quality','tasks','formationAgenda');
     else defaults:='[]'::jsonb;
     end if;
     modules:=defaults;
@@ -120,6 +120,8 @@ begin
 
   case
     when p_state_key = 'employees' then
+      -- Formation can consult the team through the redacted view only, never the raw JSON row.
+      if p_role = 'responsable_formation' then return false; end if;
       return public.crm_role_has_module(p_role,'employees')
         or public.crm_role_has_module(p_role,'profile')
         or public.crm_role_has_module(p_role,'onboarding')
@@ -234,7 +236,7 @@ begin
       return p_role in ('rh','chef_plateau','directeur_operationnel','imperator','responsable_formation')
         and (public.crm_role_has_module(p_role,'formationAgenda') or public.crm_role_has_module(p_role,'synthesis'));
     when p_state_key = 'trainingHistory' then
-      return p_role = 'chef_plateau'
+      return p_role in ('chef_plateau','responsable_formation')
         and (public.crm_role_has_module(p_role,'formationAgenda') or public.crm_role_has_module(p_role,'synthesis'));
     when p_state_key in ('trainingObservationArchive','trainingObservationArchiveInitialized') then
       return p_role in ('rh','chef_plateau','responsable_formation')
@@ -270,7 +272,7 @@ set payload = jsonb_set(
     'chef_plateau', jsonb_build_array('dashboard','employees','profile','onboarding','performance','quality','tasks','reports','synthesis','formationAgenda'),
     'directeur_operationnel', jsonb_build_array('dashboard','candidates','employees','employee-archive','profile','onboarding','performance','quality','tasks','reports','synthesis','formationAgenda'),
     'imperator', jsonb_build_array('dashboard','candidates','employees','employee-archive','profile','onboarding','performance','quality','tasks','reports','synthesis','formationAgenda'),
-    'responsable_formation', jsonb_build_array('dashboard','employees','profile','onboarding','performance','quality','tasks','reports','formationAgenda')
+    'responsable_formation', jsonb_build_array('dashboard','employees','profile','onboarding','performance','quality','tasks','formationAgenda')
   ),
   true
 )
@@ -286,6 +288,44 @@ set display_name = 'Ghazi Chaouachi', updated_at = now()
 where username = 'ghazi' and role = 'imperator' and display_name = 'Ghazi';
 
 -- Files require an explicit Documents grant; do not imply it from the RH/contract role.
+
+-- The employee row contains private contact and Brokerlink fields in the same JSON array.
+-- Myriam receives only a projected view for team/quality work; raw-table SELECT and Realtime
+-- remain blocked for her role. Other roles continue to use their existing authorized scope.
+create or replace view public.crm_state_secure
+with (security_barrier = true, security_invoker = false)
+as
+select
+  s.state_key,
+  case
+    when s.state_key = 'employees'
+      and ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'responsable_formation'
+    then coalesce((
+      select jsonb_agg(employee - array[
+        'email','phone','discord','whatsapp','notes',
+        'brokerlinkEmail','brokerlinkId','brokerlinkAccountName',
+        'brokerlinkLinkVerified','brokerlinkReferenceProvided'
+      ]::text[])
+      from jsonb_array_elements(
+        case when jsonb_typeof(s.payload) = 'array' then s.payload else '[]'::jsonb end
+      ) as team(employee)
+    ), '[]'::jsonb)
+    else s.payload
+  end as payload,
+  s.updated_at
+from public.crm_state s
+where public.crm_role_can_read_state(
+    ((select auth.jwt()) -> 'app_metadata' ->> 'role'), s.state_key
+  )
+  or (
+    s.state_key = 'employees'
+    and ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'responsable_formation'
+    and public.crm_role_has_module('responsable_formation','employees')
+  );
+
+revoke all on public.crm_state_secure from public, anon;
+grant select on public.crm_state_secure to authenticated;
+
 drop policy if exists "crm_documents_read_active_users" on storage.objects;
 drop policy if exists "crm_documents_read_admin_rh" on storage.objects;
 drop policy if exists "crm_documents_delete_admin_rh" on storage.objects;
@@ -314,9 +354,17 @@ create policy "crm_documents_delete_authorized_roles" on storage.objects
     bucket_id = 'crm-documents'
     and (
       ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'admin'
-      or public.crm_role_has_module(((select auth.jwt()) -> 'app_metadata' ->> 'role'),'documents')
+      or (
+        ((select auth.jwt()) -> 'app_metadata' ->> 'role') = 'rh'
+        and public.crm_role_has_module('rh','documents')
+      )
     )
-    and exists (select 1 from public.crm_profiles self where self.id=(select auth.uid()) and self.is_active and self.role=((select auth.jwt()) -> 'app_metadata' ->> 'role'))
+    and exists (
+      select 1 from public.crm_profiles self
+      where self.id = (select auth.uid())
+        and self.is_active
+        and self.role = ((select auth.jwt()) -> 'app_metadata' ->> 'role')
+    )
   );
 
 create policy "crm_documents_update_authorized_roles" on storage.objects
