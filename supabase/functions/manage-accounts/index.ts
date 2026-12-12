@@ -5,7 +5,7 @@ const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: cors });
 const userPattern = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 const loginEmail = (username: string) => `${username}@login.capsule-call.invalid`;
-const roles = new Set(["rh", "chef_plateau", "directeur_operationnel", "imperator", "caller"]);
+const roles = new Set(["rh", "chef_plateau", "directeur_operationnel", "imperator", "responsable_formation", "caller"]);
 function employeeUsername(name: string, employeeId: number) {
   const slug = String(name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "");
