@@ -608,7 +608,7 @@
     kpiLastCheckAt = now;
     kpiRefreshRunning = true;
     try {
-      const { data: meta, error: metaError } = await client.from("crm_state").select("updated_at").eq("state_key", "kpiRows").maybeSingle();
+      const { data: meta, error: metaError } = await client.from("crm_state_secure").select("updated_at").eq("state_key", "kpiRows").maybeSingle();
       if (metaError) throw metaError;
       if (!meta) {
         window.crmKpiRowsCache = [];
@@ -619,7 +619,7 @@
         return true;
       }
       if (!force && Array.isArray(window.crmKpiRowsCache) && meta.updated_at && meta.updated_at === window.crmKpiSyncUpdatedAt) return true;
-      const { data: record, error } = await client.from("crm_state").select("payload,updated_at").eq("state_key", "kpiRows").maybeSingle();
+      const { data: record, error } = await client.from("crm_state_secure").select("payload,updated_at").eq("state_key", "kpiRows").maybeSingle();
       if (error) throw error;
       const payload = Array.isArray(record?.payload) ? record.payload : [];
       const state = window.crmGetLocalState?.() || {};
@@ -670,9 +670,15 @@
     const stateVersionsStorageKey = "capsule__stateUpdatedAt";
     let cachedVersions = {};
     try { cachedVersions = JSON.parse(localStorage.getItem(stateVersionsStorageKey) || "{}") || {}; } catch {}
-    const { data, error } = await client.from("crm_state").select("state_key,updated_at").neq("state_key", "kpiRows");
+    const { data, error } = await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key", "kpiRows");
     if (error) throw error;
     const rows = data || [];
+    if (currentProfile?.role && currentProfile.role !== "admin") {
+      const { data: roleAccess, error: roleAccessError } = await client.rpc("crm_my_role_access");
+      if (roleAccessError) throw roleAccessError;
+      const safeAccess = roleAccess && typeof roleAccess === "object" ? roleAccess : {};
+      storedOriginal.call(localStorage, "capsule_appPermissions", JSON.stringify(safeAccess));
+    }
     const local = typeof window.crmGetLocalState === "function" ? window.crmGetLocalState() : {};
     const remote = new Map();
     const changedKeys = [];
@@ -686,14 +692,14 @@
       changedKeys.push(key);
     }
     if (changedKeys.length) {
-      const { data: payloadRows, error: payloadError } = await client.from("crm_state")
+      const { data: payloadRows, error: payloadError } = await client.from("crm_state_secure")
         .select("state_key,payload,updated_at").in("state_key", changedKeys);
       if (payloadError) throw payloadError;
       for (const row of payloadRows || []) remote.set(row.state_key, row.payload);
     }
     cloudBase.clear(); for (const [key, payload] of remote) cloudBase.set(key, payload);
     if (rows.length === 0 && currentProfile?.role === "admin") {
-      const { data: existingKeys, error: existingKeysError } = await client.from("crm_state").select("state_key").limit(1);
+      const { data: existingKeys, error: existingKeysError } = await client.from("crm_state_secure").select("state_key").limit(1);
       if (existingKeysError) throw existingKeysError;
       if ((existingKeys || []).length === 0) {
       const firstState = dataKeys.map((key) => ({ state_key: key, payload: local[key] ?? null, updated_by: currentUser.id }));
@@ -871,17 +877,24 @@
   function applyPermissions(role) {
     const pages = {
       admin: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","documents","payroll","control","settings","contracts"],
-      rh: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","formationAgenda","documents"],
-      directeur_operationnel:["formationAgenda"],
-      imperator:["synthesis","tasks"],
-      caller:["salary"],
+      rh: ["candidates","contracts","formationAgenda"],
+      directeur_operationnel: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"],
+      imperator: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"],
+      caller: ["salary"],
+      responsable_formation: ["dashboard","employees","profile","onboarding","performance","quality","tasks","formationAgenda"],
       chef_plateau: ["dashboard","employees","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"]
     };
     let configured = null;
     try { const saved = JSON.parse(localStorage.getItem("capsule_appPermissions") || "{}")?.moduleAccess?.[role]; if (Array.isArray(saved)) configured = saved; } catch {}
-    const requested = configured || pages[role] || []; const salaryAccess = role === "admin" || requested.includes("salaryAccess"); const allowed = role === "admin" ? [...pages.admin] : role === "caller" ? [...pages.caller] : [...new Set(requested.filter((page) => page !== "salaryAccess").map((page) => page === "kpi" || page === "assiduity" ? "performance" : page))];
+    const requested = configured || pages[role] || [];
+    const salaryAccess = role === "admin" || requested.includes("salaryAccess");
+    const restrictedPages = new Set(["payroll","settings","control"]);
+    const allowed = role === "admin" ? [...pages.admin] : role === "caller" ? [...pages.caller] : [...new Set(requested
+      .filter((page) => !restrictedPages.has(page) && page !== "salaryAccess")
+      .map((page) => page === "kpi" || page === "assiduity" ? "performance" : page))];
     if (salaryAccess && role !== "admin" && !allowed.includes("settings")) allowed.push("settings");
-    const uploadControls = document.querySelector(".doc-upload-controls"); if (uploadControls) uploadControls.hidden = !(role === "admin" || role === "rh");
+    const uploadControls = document.querySelector(".doc-upload-controls");
+    if (uploadControls) uploadControls.hidden = !(role === "admin" || role === "rh");
     document.querySelectorAll("#nav [data-page]").forEach((button) => { button.hidden = !allowed.includes(button.dataset.page); });
     document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = role !== "admin"; });
     window.crmCanPage = (page) => page === "salaryAccess" ? salaryAccess : allowed.includes(page);
@@ -900,7 +913,7 @@
 
   function renderAccountList(users) {
     accountCache = users || [];
-    const crmStaffRoles = new Set(["rh","chef_plateau","directeur_operationnel","imperator"]);
+    const crmStaffRoles = new Set(["rh","chef_plateau","directeur_operationnel","imperator","responsable_formation"]);
     const crmUsers = accountCache.filter(user => crmStaffRoles.has(user.role));
     const table = $("accountUserList"); if (!table) return;
     if (!$("ccCrmAccountDeleteStyle")) {
@@ -912,10 +925,11 @@
       <div class="account-row" data-account-id="${escapeHtml(user.id)}">
         <div><b>${escapeHtml(user.display_name)}</b><small>@${escapeHtml(user.username)}</small></div>
         <label class="account-field"><span>Rôle</span><select data-account-role>
-          <option value="rh" ${user.role === "rh" ? "selected" : ""}>RH</option>
+          <option value="rh" ${user.role === "rh" ? "selected" : ""}>RH — Recrutement</option>
           <option value="chef_plateau" ${user.role === "chef_plateau" ? "selected" : ""}>Chef de plateau</option>
           <option value="directeur_operationnel" ${user.role === "directeur_operationnel" ? "selected" : ""}>Directeur opérationnel</option>
-          <option value="imperator" ${user.role === "imperator" ? "selected" : ""}>Imperator</option>
+          <option value="imperator" ${user.role === "imperator" ? "selected" : ""}>Direction (Imperator)</option>
+          <option value="responsable_formation" ${user.role === "responsable_formation" ? "selected" : ""}>Formation et qualité</option>
         </select></label>
         <label class="account-field"><span>Accès</span><select data-account-active><option value="true" ${user.is_active ? "selected" : ""}>Actif</option><option value="false" ${!user.is_active ? "selected" : ""}>Désactivé</option></select></label>
         <button class="btn account-save" type="button" data-save-account>Enregistrer</button>
@@ -923,7 +937,7 @@
         <button class="account-delete" type="button" data-delete-crm-account aria-label="Supprimer l’accès CRM de ${escapeHtml(user.display_name)}" title="Supprimer l’accès CRM">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg>
         </button>
-      </div>`).join("") : '<div class="empty"><b>Aucun compte CRM créé</b>Crée ici un accès RH, chef de plateau, directeur opérationnel ou Imperator.</div>';
+      </div>`).join("") : '<div class="empty"><b>Aucun compte CRM créé</b>Crée ici un accès RH, chef de plateau ou direction.</div>';
     renderSalaryAccessRegistry();
   }
   const issuedSalaryPasswords = new Map();
@@ -1512,7 +1526,7 @@
       }
       const keys=refreshKeys.filter(key=>key&&key!=="kpiRows");
       if(!keys.length)return;
-      const {data,error}=await client.from("crm_state").select("state_key,payload,updated_at").in("state_key",keys);
+      const {data,error}=await client.from("crm_state_secure").select("state_key,payload,updated_at").in("state_key",keys);
       if(error)throw error;
       const rows=new Map((data||[]).map(row=>[row.state_key,row]));
       const applied=[];
@@ -1548,7 +1562,7 @@
     liveCollaboratorLastPollAt = now;
     liveCollaboratorPollRunning = true;
     try {
-      const { data, error } = await client.from("crm_state").select("state_key,updated_at").neq("state_key","kpiRows");
+      const { data, error } = await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key","kpiRows");
       if (error) {
         if (!liveCollaboratorLogWarned) { console.warn("CRM live state fallback sync:",error); liveCollaboratorLogWarned=true; }
         return;
@@ -2133,7 +2147,7 @@ function setupTaskBoardEnhancements() {
 
   async function setupLiveCollaboratorSync() {
     if (!currentUser || !cloudReady) return;
-    const { data, error } = await client.from("crm_state").select("state_key,updated_at").neq("state_key","kpiRows");
+    const { data, error } = await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key","kpiRows");
     if (error) { console.warn("CRM live state sync setup:",error); }
     else for (const row of data||[]) liveStateVersions.set(row.state_key,row.updated_at||null);
     if (!liveCollaboratorWatcherStarted) {
