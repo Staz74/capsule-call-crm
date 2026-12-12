@@ -74,7 +74,7 @@ begin
 
   select payload into saved_permissions from public.crm_state where state_key='appPermissions';
   modules := saved_permissions #> array['moduleAccess',role_name];
-  if jsonb_typeof(modules) <> 'array' then
+  if jsonb_typeof(modules) is distinct from 'array' then
     if role_name='rh' then defaults:=jsonb_build_array('candidates','contracts','formationAgenda');
     elsif role_name='chef_plateau' then defaults:=jsonb_build_array('dashboard','employees','profile','onboarding','performance','quality','tasks','reports','synthesis','formationAgenda');
     elsif role_name in ('directeur_operationnel','imperator') then defaults:=jsonb_build_array('dashboard','candidates','employees','employee-archive','profile','onboarding','performance','quality','tasks','reports','synthesis','formationAgenda');
@@ -123,7 +123,7 @@ begin
       return public.crm_role_has_module(p_role,'employees')
         or public.crm_role_has_module(p_role,'profile')
         or public.crm_role_has_module(p_role,'onboarding')
-        or public.crm_role_has_module(p_role,'candidates');
+        or (p_role = 'rh' and public.crm_role_has_module(p_role,'contracts'));
     when p_state_key in ('candidates','archivedCandidates') then
       return public.crm_role_has_module(p_role,'candidates');
     when p_state_key = 'archivedEmployees' then
@@ -202,7 +202,6 @@ begin
         public.crm_role_has_module(p_role,'employees')
         or public.crm_role_has_module(p_role,'profile')
         or public.crm_role_has_module(p_role,'onboarding')
-        or public.crm_role_has_module(p_role,'candidates')
       );
     when p_state_key in ('candidates','archivedCandidates') then return public.crm_role_has_module(p_role,'candidates');
     when p_state_key = 'archivedEmployees' then
