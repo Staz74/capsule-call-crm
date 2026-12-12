@@ -25,7 +25,7 @@
   const client = window.crmSupabase || window.supabase.createClient(cfg.url, cfg.publishableKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
   window.crmSupabase = client;
   let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
-  let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false, liveCollaboratorPollRunning = false;
+  let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false, liveCollaboratorPollRunning = false, liveRealtimeConnected = false, liveCollaboratorLastPollAt = 0;
   const liveCollaboratorRefreshKeys = new Set();
   const liveStateVersions = new Map();
   const queues = new Map(), cloudBase = new Map();
@@ -226,6 +226,7 @@
         }
       } catch {}
     }
+    const unchangedCloudValue = Boolean(syncKey && this === localStorage && this.getItem(String(key)) === value);
     storedOriginal.call(this, key, value);
     if (["employees","tasks","kpiRows","appointmentReviewHistory"].includes(syncKey) || String(syncKey || "").startsWith("local:cc_attendance_")) {
       window.dispatchEvent(new Event("cc:dashboard-data-updated"));
@@ -233,7 +234,7 @@
     if (["qualityHistory","coachingHistory","reports","meetings"].includes(syncKey)) {
       window.dispatchEvent(new Event("cc:synthesis-data-updated"));
     }
-    if (syncKey && window.crmCloudSave && !(syncKey === "kpiRows" && window.crmBrokerlinkRemoteSave)) {
+    if (syncKey && !unchangedCloudValue && window.crmCloudSave && !(syncKey === "kpiRows" && window.crmBrokerlinkRemoteSave)) {
       let payload = value;
       try { payload = JSON.parse(value); } catch {}
       window.crmCloudSave(syncKey, payload);
@@ -571,9 +572,12 @@
 
   window.crmFlushState = async (key) => { if (cloudSaveQueued.has(key)) await flushCloudSave(key, true); await (queues.get(key) || Promise.resolve()); };
 
-  let kpiRefreshRunning = false, kpiPollStarted = false;
+  let kpiRefreshRunning = false, kpiPollStarted = false, kpiLastCheckAt = 0;
   async function refreshRemoteKpiRows(force = false) {
     if (!currentUser || !cloudReady || kpiRefreshRunning) return false;
+    const now = Date.now();
+    if (!force && now - kpiLastCheckAt < 120000) return true;
+    kpiLastCheckAt = now;
     kpiRefreshRunning = true;
     try {
       const { data: meta, error: metaError } = await client.from("crm_state").select("updated_at").eq("state_key", "kpiRows").maybeSingle();
@@ -626,7 +630,7 @@
     if (kpiPollStarted) return;
     kpiPollStarted = true;
     const refreshWhenVisible = () => { if (document.visibilityState !== "hidden") void refreshRemoteKpiRows(false); };
-    window.setInterval(refreshWhenVisible, 30000);
+    window.setInterval(refreshWhenVisible, 120000);
     document.addEventListener("visibilitychange", refreshWhenVisible);
     window.addEventListener("focus", refreshWhenVisible);
   }
@@ -1486,7 +1490,10 @@
   }
 
   async function pollRemoteCollaboratorChanges() {
-    if (!currentUser || !cloudReady || liveCollaboratorPollRunning || document.visibilityState === "hidden") return;
+    if (!currentUser || !cloudReady || liveRealtimeConnected || liveCollaboratorPollRunning || document.visibilityState === "hidden") return;
+    const now = Date.now();
+    if (now - liveCollaboratorLastPollAt < 120000) return;
+    liveCollaboratorLastPollAt = now;
     liveCollaboratorPollRunning = true;
     try {
       const { data, error } = await client.from("crm_state").select("state_key,updated_at").neq("state_key","kpiRows");
@@ -2079,7 +2086,7 @@ function setupTaskBoardEnhancements() {
     else for (const row of data||[]) liveStateVersions.set(row.state_key,row.updated_at||null);
     if (!liveCollaboratorWatcherStarted) {
       liveCollaboratorWatcherStarted=true;
-      window.setInterval(pollRemoteCollaboratorChanges,30000);
+      window.setInterval(pollRemoteCollaboratorChanges,120000);
       document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="hidden")void pollRemoteCollaboratorChanges()});
       window.addEventListener("focus",()=>void pollRemoteCollaboratorChanges());
       document.addEventListener("focusout",()=>{if(liveCollaboratorRefreshPending){window.clearTimeout(liveCollaboratorRefreshTimer);liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250)}});
@@ -2094,8 +2101,8 @@ function setupTaskBoardEnhancements() {
            scheduleRemoteStateRefresh(row?.state_key);
         })
         .subscribe((status,error)=>{
-          if(status==="SUBSCRIBED")console.info("CRM Realtime is connected.");
-          else if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"||status==="CLOSED")console.warn("CRM Realtime status:",status,error||"Automatic polling remains active.");
+          if(status==="SUBSCRIBED"){liveRealtimeConnected=true;console.info("CRM Realtime is connected.");}
+          else if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"||status==="CLOSED"){liveRealtimeConnected=false;console.warn("CRM Realtime status:",status,error||"Automatic polling remains active.");}
         });
     }
   }
