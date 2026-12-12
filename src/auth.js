@@ -22,7 +22,35 @@
   }
   window.__capsuleCallAuthModuleInitialized = true;
   const cfg = window.CRM_SUPABASE_CONFIG;
-  const client = window.crmSupabase || window.supabase.createClient(cfg.url, cfg.publishableKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
+  const nativeFetch = window.fetch.bind(window);
+  let authRefreshFlight = null, lastAuthRefreshAt = 0, lastAuthRefreshResponse = null;
+  const clearAuthRefreshCache = () => { lastAuthRefreshAt = 0; lastAuthRefreshResponse = null; };
+  const crmAuthFetch = async (input, init) => {
+    let url;
+    try { url = new URL(typeof input === "string" ? input : input.url, window.location.href); }
+    catch { return nativeFetch(input, init); }
+    const isAuthEndpoint = url.origin === new URL(cfg.url).origin && url.pathname.endsWith("/auth/v1/token");
+    const isRefresh = isAuthEndpoint && url.searchParams.get("grant_type") === "refresh_token";
+    if (!isRefresh) {
+      if (isAuthEndpoint || url.pathname.endsWith("/auth/v1/logout")) clearAuthRefreshCache();
+      return nativeFetch(input, init);
+    }
+    if (authRefreshFlight) return (await authRefreshFlight).clone();
+    if (lastAuthRefreshResponse && Date.now() - lastAuthRefreshAt < 10000) return lastAuthRefreshResponse.clone();
+    const flight = nativeFetch(input, init).then(response => {
+      if (response.ok) {
+        lastAuthRefreshAt = Date.now();
+        lastAuthRefreshResponse = response.clone();
+      }
+      return response.clone();
+    }).finally(() => { if (authRefreshFlight === flight) authRefreshFlight = null; });
+    authRefreshFlight = flight;
+    return (await flight).clone();
+  };
+  const client = window.crmSupabase || window.supabase.createClient(cfg.url, cfg.publishableKey, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+    global: { fetch: crmAuthFetch }
+  });
   window.crmSupabase = client;
   let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
   let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false, liveCollaboratorPollRunning = false, liveRealtimeConnected = false, liveCollaboratorLastPollAt = 0;
