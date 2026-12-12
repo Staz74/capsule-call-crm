@@ -392,14 +392,16 @@
         return;
       }
       const previousPayload = cloudBase.get(key);
-      const { data: mergedPayload, error } = await client.rpc("crm_merge_state", {
-        p_state_key: key, p_base: previousPayload ?? null, p_next: payload
+      const { data: mergeResult, error } = await client.rpc("crm_merge_state", {
+        p_state_key: key, p_base: previousPayload ?? null,
+        p_next: { __capsule_crm_merge_request: "v1", payload }
       });
       if (error) {
         pendingSaved = rememberPendingCloudWrite(key, previousPayload, payload, pendingUserId);
         throw error;
       }
-      const savedPayload = mergedPayload ?? payload;
+      const compactAck = mergeResult?.__capsule_crm_merge_ack === "v1";
+      const savedPayload = compactAck ? payload : (mergeResult ?? payload);
       cloudBase.set(key, savedPayload);
       clearPendingCloudWrite(key, pendingUserId, payload);
       let identitySyncWarning = "";
