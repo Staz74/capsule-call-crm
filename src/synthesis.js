@@ -104,7 +104,7 @@
   let ccPhase8LoadPromise;
   function ensureCcPhase8Reporting(){
     if(ccPhase8LoadPromise)return ccPhase8LoadPromise;
-    ccPhase8LoadPromise=new Promise((resolve,reject)=>{const script=document.createElement("script");script.src="./src/phase8-reporting.js?v=20261213";script.onload=resolve;script.onerror=()=>reject(new Error("Phase 8 reporting failed to load"));document.head.append(script);});
+    ccPhase8LoadPromise=new Promise((resolve,reject)=>{const script=document.createElement("script");script.src="./src/phase8-reporting.js?v=20261213-phase9";script.onload=resolve;script.onerror=()=>reject(new Error("Phase 8 reporting failed to load"));document.head.append(script);});
     return ccPhase8LoadPromise;
   }
   let ccPhase9DashboardPromise;
