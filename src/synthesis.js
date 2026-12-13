@@ -101,5 +101,12 @@
     document.addEventListener("change",e=>{const day=e.target.closest("[data-control-day]");if(!day)return;const host=day.closest("[data-schedule-path]"),path=host?.dataset.schedulePath,note=path&&document.querySelector('[data-schedule-count-for="'+path+'"]');if(note)note.textContent=host.querySelectorAll("[data-control-day]:checked").length+" jour(s) sélectionné(s)";});
   }
   installDailySchedules();
+  let ccPhase8LoadPromise;
+  function ensureCcPhase8Reporting(){
+    if(ccPhase8LoadPromise)return ccPhase8LoadPromise;
+    ccPhase8LoadPromise=new Promise((resolve,reject)=>{const script=document.createElement("script");script.src="./src/phase8-reporting.js?v=20261213";script.onload=resolve;script.onerror=()=>reject(new Error("Phase 8 reporting failed to load"));document.head.append(script);});
+    return ccPhase8LoadPromise;
+  }
+  window.addEventListener("cc:crm-cloud-ready",()=>void ensureCcPhase8Reporting().catch(console.error));
+  if(window.crmCloudIsReady?.())void ensureCcPhase8Reporting().catch(console.error);
 })();
-
