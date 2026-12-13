@@ -111,7 +111,7 @@
     const syncAt=window.crmKpiSyncUpdatedAt?new Date(window.crmKpiSyncUpdatedAt):null,stale=!syncAt||!Number.isFinite(syncAt.getTime())||(Date.now()-syncAt.getTime())>30*60*1000;
     const seen=new Set(),values={},keys={appels_passes:"appels_passes",appels_repondus:"appels_repondus",rdv_pris:"rdv_pris",signatures_confirmees:"signatures_confirmees",ouvertures_lpp:"ouvertures_lpp"};let invalid=false,unmapped=false;
     for(const r of rows){const email=String(r.brokerlink_email||r.email||"").trim().toLowerCase(),day=String(r.date||""),id=email+"|"+day;if(!email||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!byEmail.has(email))unmapped=true;if(seen.has(id))invalid=true;seen.add(id);for(const key of Object.values(keys)){if(r[key]!=null&&r[key]!==""&&(!Number.isFinite(Number(r[key]))||Number(r[key])<0))invalid=true;}}
-    const observedDays=[...new Set(rows.map(r=>String(r.date||"").slice(0,10)).filter(d=>/^\\d{4}-\\d{2}-\\d{2}$/.test(d)))].sort();
+    const observedDays=[...new Set(rows.map(r=>String(r.date||"").slice(0,10)).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)))].sort();
     const missing=all.some(e=>{const email=String(e.brokerlinkEmail||e.brokerlink_email||"").trim().toLowerCase();return !email||observedDays.some(day=>!rows.some(r=>String(r.brokerlink_email||r.email||"").trim().toLowerCase()===email&&String(r.date||"")===day));});
     for(const [key,field] of Object.entries(keys)){const hasRows=rows.length>0&&rows.every(r=>r[field]!=null&&r[field]!=="");values[key]=hasRows?rows.reduce((sum,r)=>sum+Number(r[field]),0):null;}
     const complete=rows.length>0&&!window.crmKpiSyncError&&!stale&&!invalid&&!unmapped&&!missing;
