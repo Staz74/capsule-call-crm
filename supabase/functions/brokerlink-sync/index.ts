@@ -216,15 +216,13 @@ Deno.serve(async (request: Request) => {
       const collected = new Map<string, Record<string, unknown>>();
       const appointmentStats = { sourceRows: 0, lppRows: 0, otherCampaignRows: 0, missingCaller: 0, unmappedCaller: 0, mappedCallers: 0, missingCounselor: 0, unmappedCounselor: 0, mappedCounselors: 0 };
       const employeeIdByEmail = new Map<string, string>();
-      const employeeEmails = new Set<string>();
       for (const state of linkedStateRows || []) {
         if (!["employees", "archivedEmployees"].includes(String(state.state_key))) continue;
         for (const employee of Array.isArray(state.payload) ? state.payload : []) {
           const email = normalizeEmail(employee?.brokerlinkEmail || employee?.brokerlink_email);
           const id = employee?.id == null ? "" : String(employee.id);
-          if (email && id) {
+          if (email && id && (crmOwnersByEmail.get(email)?.size || 1) === 1) {
             employeeIdByEmail.set(email, id);
-            employeeEmails.add(email);
           }
         }
       }
