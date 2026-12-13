@@ -54,7 +54,7 @@
     sourceWarning=[o.error&&"les objectifs officiels",t.error&&"les tâches liées",mt.error&&"les objectifs mensuels d’XP"].filter(Boolean).join(" et ");
     const preferredScope=role()==="rh"?"recruitment":"operations";
     selectedMain=quests.find(x=>x.quest_type==="main"&&x.status==="active"&&x.scope===preferredScope)?.id||quests.find(x=>x.quest_type==="main"&&x.status==="active")?.id||"";
-    await loadEvents();render();
+    await loadEvents();render();window.dispatchEvent(new Event("cc:phase9-sources-updated"));
   }
   async function loadEvents(){
     if(!selectedMain){events=[];return}
