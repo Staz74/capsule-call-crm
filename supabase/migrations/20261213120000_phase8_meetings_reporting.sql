@@ -214,6 +214,24 @@ drop trigger if exists crm_phase8_sync_meeting_changes on public.crm_phase8_meet
 create trigger crm_phase8_sync_meeting_changes after update of scheduled_at,status on public.crm_phase8_meetings
 for each row execute function public.crm_phase8_sync_meeting_changes();
 
+create or replace function public.crm_phase8_guard_completed_meeting()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if old.status='completed' and (
+    new.scheduled_at is distinct from old.scheduled_at or new.status is distinct from old.status or
+    new.attendance is distinct from old.attendance or new.kpi_snapshot is distinct from old.kpi_snapshot or
+    new.minutes is distinct from old.minutes
+  ) then
+    raise exception 'Completed meeting reports are immutable';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.crm_phase8_guard_completed_meeting() from public, anon, authenticated;
+drop trigger if exists crm_phase8_guard_completed_meeting on public.crm_phase8_meetings;
+create trigger crm_phase8_guard_completed_meeting before update on public.crm_phase8_meetings
+for each row execute function public.crm_phase8_guard_completed_meeting();
+
 create or replace function public.crm_phase8_guard_prep_task_done()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
