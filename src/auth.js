@@ -1728,7 +1728,7 @@
 
       const employees=(Array.isArray(state.employees)?state.employees:[]).filter(employee=>!employee.archivedAt&&["Débutant","Autonome"].includes(employee.status));
       const rules=controls.quality||{};
-      const qualityHistory=Array.isArray(state.qualityHistory)?state.qualityHistory:[];
+      const qualityHistory=(Array.isArray(state.qualityHistory)?state.qualityHistory:[]).filter(record=>record.listenType!=="appointment_validation");
       const coachingHistory=Array.isArray(state.coachingHistory)?state.coachingHistory:[];
       for(const employee of employees){
         const stage=employee.status==="Débutant"?"beginner":"autonomy",rule=rules[stage]||{};
@@ -2186,6 +2186,19 @@ function setupTaskBoardEnhancements() {
     });
     return formationAgendaModulePromise;
   }
+  let qualityTrainingModulePromise = null;
+  function ensureQualityTrainingModule() {
+    if (window.ccQualityTrainingInitialized) return Promise.resolve(true);
+    if (qualityTrainingModulePromise) return qualityTrainingModulePromise;
+    qualityTrainingModulePromise = new Promise(resolve => {
+      const script=document.createElement("script");
+      const authAsset=[...document.scripts].find(item=>item.src.includes("/src/auth.js"));
+      const assetVersion=authAsset?new URL(authAsset.src,location.href).searchParams.get("v"):"";
+      script.src="./src/quality-training.js?v="+encodeURIComponent(assetVersion||"20261213-phase5");
+      script.async=true;script.onload=()=>resolve(true);script.onerror=()=>resolve(false);document.head.append(script);
+    });
+    return qualityTrainingModulePromise;
+  }
   let contractsModulePromise = null;
   function ensureContractsModule() {
     if (window.ccContractsInitialized) return Promise.resolve(true);
@@ -2309,7 +2322,7 @@ function setupTaskBoardEnhancements() {
     }
     if (currentUser?.id !== user.id || !cloudReady) return false;
     if (refreshAppStateIfStale()) return false;
-    try { if (await ensureFormationAgendaModule()) ensureFormationAgendaRoleDefaults(); ensureQuestJournalRoleDefaults(); } catch (error) { console.warn("Formation & agenda module:", error); }
+    try { if (await ensureFormationAgendaModule()) ensureFormationAgendaRoleDefaults(); ensureQuestJournalRoleDefaults(); await ensureQualityTrainingModule(); } catch (error) { console.warn("Formation & agenda module:", error); }
     try { if (await ensureContractsModule()) window.crmMountContracts?.(); } catch (error) { console.warn("Contrats module:", error); }
     if (["admin", "rh", "chef_plateau"].includes(profile.role)) {
       try { await invokeAdmin({ action:"deactivate-archived-callers" }); }
@@ -3080,6 +3093,5 @@ function setupTaskBoardEnhancements() {
     if (session) await activate(session);
   });
 })();
-
 
 
