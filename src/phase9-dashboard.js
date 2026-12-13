@@ -4,7 +4,7 @@
  const $=(s,r=document)=>r.querySelector(s), esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
  const role=()=>window.crmCurrentRole?.()||"", state=()=>window.crmGetLocalState?.()||{}, isDir=()=>["admin","imperator","directeur_operationnel"].includes(role()), isOps=()=>["chef_plateau","responsable_formation"].includes(role()), isRh=()=>role()==="rh";
  const allowed=()=>!!window.crmCloudIsReady?.()&&!!window.crmCanPage?.("dashboard")&&(isDir()||isOps()||isRh()), zone="Europe/Zurich";
- let tab="",period="last_day",snapshot=null,stamp=0,loading=false,navReady=false,timer=0,roleReady="",recruitmentStarted=false;
+ let tab="",period="last_day",snapshot=null,snapshotKey="",stamp=0,loading=false,navReady=false,timer=0,roleReady="",recruitmentStarted=false;
  const date=d=>new Intl.DateTimeFormat("sv-SE",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"}).format(d);
  const fmt=d=>d?new Intl.DateTimeFormat("fr-FR",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(String(d).slice(0,10)+"T12:00:00Z")):"—";
  const n=v=>v==null?"—":Math.round(Number(v)).toLocaleString("fr-FR");
@@ -61,8 +61,9 @@
   return null;
  }
  async function snapshotData(){
-  if(snapshot&&Date.now()-stamp<60000)return snapshot;
   const base=window.crmPerformanceContext?.()||{},d={...base,archivedEmployees:state().archivedEmployees||base.archivedEmployees||[]},r=range(),m={start:startMonth(today()),end:lastDate()||""},src=window.ccPhase8DashboardSources;
+  const key=[role(),period,r.start,r.end,window.crmKpiSyncUpdatedAt||""].join("|");
+  if(snapshot&&snapshotKey===key&&Date.now()-stamp<60000)return snapshot;
   let daily={complete:false,reason:"Statistiques indisponibles.",values:null},monthDaily={complete:false,reason:"Statistiques indisponibles.",values:null},ap={complete:false,reason:"Rendez-vous indisponibles."};
   try{
    if(!isRh()&&src?.dailyTotals){daily=src.dailyTotals(r.start,r.end,d);monthDaily=src.dailyTotals(m.start,m.end,d);}
@@ -72,7 +73,7 @@
   if(isDir()&&target==null)try{const o=await src?.officialTargets?.(m.start,endMonth(today()),"company");const row=(o||[]).find(x=>x.metric_key==="openings");target=row?.target_value==null?null:Number(row.target_value);if(target!=null)sessionStorage.setItem("cc-p9-target-"+today().slice(0,7),String(target));}catch{}
   const employees=d.employees||[];
   snapshot={range:r,daily,monthDaily,appointments:ap,target,employees,active:employees.filter(e=>!e.archivedAt&&!/archiv|parti|sorti|inactif|pause/i.test(String(e.status||""))).length};
-  stamp=Date.now();return snapshot;
+  snapshotKey=key;stamp=Date.now();return snapshot;
  }
  function alerts(){
   const day=today(),out=[],seen=new Set(),tasks=window.ccPhase3DashboardTasks?.()||[],quests=window.ccQuestDashboardSnapshot?.()||[],p8=window.ccPhase8DashboardSnapshot?.()||{};
@@ -96,7 +97,7 @@
   +card("Alertes à traiter",String(alerts().length),"Tâches, quêtes et décisions échues","complete","pilotage")
   +'</section>'+(month.complete&&Number(s.target)>0?'<div class="p9-desc">Progression vers l’objectif interne · '+Math.round(prog)+' %</div><div class="p9-progress"><span style="width:'+prog.toFixed(1)+'%"></span></div>':month.complete?'<div class="p9-desc">L’objectif officiel interne n’est pas défini pour ce mois.</div>':'<div class="p9-desc">Progression masquée : les données ne couvrent pas la période de façon fiable.</div>');
  }
- function go(page){if(!window.crmCanPage?.(page))return;const b=$('#nav [data-page="'+CSS.escape(page)+'"]');if(b)b.click();else window.crmGo?.(page);}
+ function go(page){if(page==="pilotage"&&(isDir()||isOps()||isRh())){tab="pilotage";draw();return;}if(!window.crmCanPage?.(page))return;const b=$('#nav [data-page="'+CSS.escape(page)+'"]');if(b)b.click();else window.crmGo?.(page);}
  function row(title,detail,route,label){return '<div class="p9-row"><div><b>'+esc(title)+'</b><small>'+esc(detail||"")+'</small></div>'+(route?'<button data-p9-go="'+route+'">'+esc(label||"Ouvrir")+' ↗</button>':"")+'</div>';}
  function qualityView(){
   const s=state(),audit=window.ccPhase3FeedbackAuditSummary||{available:false,reason:"Contrôle automatique non chargé."};
@@ -135,17 +136,18 @@
  }
  const ids={"Anna":"68940d1b-7fb8-439f-9841-f6cb7c3c1cdb","Myriam":"0f470d76-a3dc-42fe-af49-5b8315974b5a","Sahra":"1475ae14-11ed-462d-bff8-a1b380be3235","Ghazi":"cdd84641-7fb5-4e22-9adb-1d74bd69eb65","Wael":"a3013e8a-506d-4dc8-9a32-25dd3ef5ecfa"};
  function p8(){return window.ccPhase8DashboardSnapshot?.()||{};}
- function taskList(){return window.ccPhase3DashboardTasks?.()||state().tasks||[];}
+ function taskList(){const structured=window.ccPhase3DashboardTasks?.()||[],legacy=Array.isArray(state().tasks)?state().tasks:[],map=new Map();[...legacy,...structured].forEach(x=>{const id=x?.id==null?"":String(x.id),key=id?"task:"+id:"legacy:"+[x?.title,x?.created_at||x?.due_at,x?.employee||""].join("|");map.set(key,{...(map.get(key)||{}),...x});});return [...map.values()];}
+ function recentTaskHistory(){const sources=[...taskList(),...(Array.isArray(state().taskHistory)?state().taskHistory:[])],map=new Map();sources.filter(x=>["completed","done","terminée","terminee"].includes(String(x.status||"").toLowerCase())||x.completedAt||x.completed_at).forEach(x=>{const id=x.taskId||x.id,key=id?"task:"+String(id):"history:"+[x.title,x.completedOn||x.completedAt||x.completed_at].join("|"),prior=map.get(key);if(!prior||String(x.completedOn||x.completedAt||x.completed_at||"")>String(prior.completedOn||prior.completedAt||prior.completed_at||""))map.set(key,x);});return [...map.values()].sort((a,b)=>String(b.completedOn||b.completedAt||b.completed_at||"").localeCompare(String(a.completedOn||a.completedAt||a.completed_at||""))).slice(0,5);}
  function questList(){return window.ccQuestDashboardSnapshot?.()||[];}
  function pilotageView(){
-  const tasks=taskList(),open=tasks.filter(x=>!["completed","done","terminée","terminee","cancelled"].includes(String(x.status||"").toLowerCase()));
+  const tasks=taskList(),open=tasks.filter(x=>!["completed","done","terminée","terminee","cancelled"].includes(String(x.status||"").toLowerCase())),recent=recentTaskHistory();
   const alerts=alertsFn(),quests=questList().filter(q=>q.status==="active"),meet=p8(),commitments=meet.commitments||[],preps=meet.preparations||[];
   const people=["Anna","Myriam","Sahra","Ghazi"].map(name=>{
    const q=quests.filter(x=>questHasPerson(x,name));
    const main=q.filter(x=>x.quest_type==="main"),side=q.filter(x=>x.quest_type==="side"),xp=q.reduce((n,x)=>n+Number(x.xp_total||0),0);
    return '<article class="p9-mini"><small><b>'+name+'</b> · '+main.length+' principale(s) · '+side.length+' annexe(s)</small><strong>'+xp+' XP</strong><small>'+ (q.slice(0,2).map(x=>esc(x.title)+" · niv. "+n(x.level)+" · "+esc(x.status)+" · "+(x.due_at?esc(fmt(x.due_at)):"sans échéance")+(x.result?" · "+esc(x.result):"")).join("<br>")||"Aucune quête active affichée")+'</small><button class="p9-link" data-p9-person="'+name+'">Ouvrir son journal ↗</button></article>';
   }).join("");
-  return '<div class="p9-layout"><section class="p9-panel"><div class="p9-panel-head"><div><h2>À surveiller</h2><p class="p9-desc">Alertes dédupliquées issues des tâches, quêtes et décisions existantes.</p></div><button class="p9-link" data-p9-go="tasks">Tâches ↗</button></div>'+(alerts.length?alerts.slice(0,6).map(x=>row(x.type+": "+(x.title||""),(x.owner||"Responsable à vérifier")+" · échéance "+fmt(x.date),x.route)): '<div class="p9-empty">Aucune alerte échue détectée dans les sources chargées.</div>')+'</section><section class="p9-panel"><h2>Réunions et engagements</h2><p class="p9-desc">Synthèse du module Rapports & réunions.</p><div class="p9-grid"><div class="p9-mini"><small>Préparations non transmises</small><strong>'+n(preps.filter(x=>x.status!=="submitted").length)+'</strong></div><div class="p9-mini"><small>Décisions en cours</small><strong>'+n(commitments.filter(x=>!["resolved","completed","cancelled"].includes(String(x.status_at_decision||"").toLowerCase())).length)+'</strong></div></div>'+row("Prochaine réunion","Consulter l’agenda et le reporting","reports")+'</section></div><div class="p9-layout"><section class="p9-panel"><div class="p9-panel-head"><div><h2>Journaux des responsables</h2><p class="p9-desc">Objets uniques du Journal de quêtes, affichés selon leurs propriétaires et participants.</p></div><button class="p9-link" data-p9-go="quests">Journal global ↗</button></div><div class="p9-grid">'+people+'</div></section><section class="p9-panel"><h2>Tâches ouvertes</h2><p class="p9-desc">Liste issue du gestionnaire existant, sans saisie supplémentaire.</p>'+(open.slice(0,8).map(x=>row(x.title||"Tâche",(x.assigned_to_role||"Responsable")+" · "+(x.status||"À faire")+(x.due_at?" · "+fmt(x.due_at):""),"tasks")).join("")||'<div class="p9-empty">Aucune tâche active chargée.</div>')+'</section></div>';
+  return '<div class="p9-layout"><section class="p9-panel"><div class="p9-panel-head"><div><h2>À surveiller</h2><p class="p9-desc">Alertes dédupliquées issues des tâches, quêtes et décisions existantes.</p></div><button class="p9-link" data-p9-go="tasks">Tâches ↗</button></div>'+(alerts.length?alerts.slice(0,6).map(x=>row(x.type+": "+(x.title||""),(x.owner||"Responsable à vérifier")+" · échéance "+fmt(x.date),x.route)): '<div class="p9-empty">Aucune alerte échue détectée dans les sources chargées.</div>')+'</section><section class="p9-panel"><h2>Réunions et engagements</h2><p class="p9-desc">Synthèse du module Rapports & réunions.</p><div class="p9-grid"><div class="p9-mini"><small>Préparations non transmises</small><strong>'+n(preps.filter(x=>x.status!=="submitted").length)+'</strong></div><div class="p9-mini"><small>Décisions en cours</small><strong>'+n(commitments.filter(x=>!["resolved","completed","cancelled"].includes(String(x.status_at_decision||"").toLowerCase())).length)+'</strong></div></div>'+row("Prochaine réunion","Consulter l’agenda et le reporting","reports")+'</section></div><div class="p9-layout"><section class="p9-panel"><div class="p9-panel-head"><div><h2>Journaux des responsables</h2><p class="p9-desc">Objets uniques du Journal de quêtes, affichés selon leurs propriétaires et participants.</p></div><button class="p9-link" data-p9-go="quests">Journal global ↗</button></div><div class="p9-grid">'+people+'</div></section><section class="p9-panel"><h2>Tâches ouvertes</h2><p class="p9-desc">Tâches structurées et obligations historiques déjà enregistrées, dédoublonnées par identifiant.</p>'+(open.slice(0,5).map(x=>row(x.title||"Tâche",(x.assigned_to_role||x.owner||"Responsable")+" · "+(x.status||"À faire")+(x.due_at?" · "+fmt(x.due_at):""),"tasks")).join("")||'<div class="p9-empty">Aucune tâche active chargée.</div>')+'</section></div><div class="p9-layout"><section class="p9-panel"><h2>Terminées récemment</h2><p class="p9-desc">Historique partagé déjà enregistré dans le CRM.</p>'+(recent.map(x=>row(x.title||"Tâche terminée",(x.owner||x.assigned_to_role||"Terminée")+" · "+fmt(x.completedOn||x.completedAt||x.completed_at),"tasks")).join("")||'<div class="p9-empty">Aucune tâche terminée récente.</div>')+'</section></div>';
  }
  function alertsFn(){
   const t=today(),seen=new Set(),out=[];
@@ -177,7 +179,6 @@
  async function refresh(force=false){
   if(!allowed()||loading)return;loading=true;
   try{
-   if(force){snapshot=null;stamp=0;}
    snapshot=await snapshotData();
    if(isRh()){window.ccSetRecruitmentDashboardPeriod?.(period);if(!window.ccRecruitmentDashboardReady?.()&&!recruitmentStarted){recruitmentStarted=true;await window.ccLoadRecruitmentDashboard?.();}}
    draw();
