@@ -93,3 +93,118 @@ using (
       )
   )
 );
+
+
+-- Return compact, role-filtered aggregates instead of downloading all appointment rows to the browser.
+create or replace function public.crm_brokerlink_appointment_kpis(p_from date, p_to date)
+returns table (
+  row_type text,
+  employee_id text,
+  covered_from date,
+  covered_to date,
+  last_success_at timestamptz,
+  unmapped_callers integer,
+  unmapped_counselors integer,
+  honored bigint,
+  signed bigint,
+  no_show bigint,
+  reports bigint,
+  pending bigint,
+  cancelled bigint,
+  unknown_status bigint,
+  non_argumented bigint,
+  reflection bigint,
+  feedback_summary jsonb
+)
+language sql
+stable
+security invoker
+set search_path = ''
+as $function$
+  with period_rows as materialized (
+    select a.*
+    from public.crm_brokerlink_appointments a
+    where p_from is not null and p_to is not null and p_to >= p_from
+      and a.appointment_date between p_from and p_to
+  ),
+  sync_row as (
+    select s.* from public.crm_brokerlink_appointment_sync s where s.scope = 'LPP'
+  ),
+  caller_rows as (
+    select
+      'caller'::text as row_type,
+      r.caller_employee_id as employee_id,
+      null::date as covered_from,
+      null::date as covered_to,
+      null::timestamptz as last_success_at,
+      null::integer as unmapped_callers,
+      null::integer as unmapped_counselors,
+      count(*) filter (where r.status_value in ('effectue_signe','effectue_non_signe','non_argumente','effectue_delai')) as honored,
+      count(*) filter (where r.status_value = 'effectue_signe') as signed,
+      count(*) filter (where r.status_value = 'lapin') as no_show,
+      count(*) filter (where r.status_value = 'deplace') as reports,
+      count(*) filter (where r.status_value = 'pending') as pending,
+      count(*) filter (where r.status_value = 'annule') as cancelled,
+      count(*) filter (where r.status_value is null or r.status_value not in ('effectue_signe','effectue_non_signe','non_argumente','effectue_delai','lapin','deplace','pending','annule')) as unknown_status,
+      count(*) filter (where r.status_value = 'non_argumente') as non_argumented,
+      count(*) filter (where r.status_value = 'effectue_delai') as reflection,
+      jsonb_build_object(
+        'nonArgumentation', coalesce((
+          select jsonb_object_agg(x.feedback_argumentation_reason, x.reason_count)
+          from (
+            select r2.feedback_argumentation_reason, count(*) as reason_count
+            from period_rows r2
+            where r2.caller_employee_id = r.caller_employee_id
+              and r2.feedback_argumentation_reason is not null
+            group by r2.feedback_argumentation_reason
+          ) x
+        ), '{}'::jsonb),
+        'nonSignature', coalesce((
+          select jsonb_object_agg(y.feedback_non_signature_reason, y.reason_count)
+          from (
+            select r3.feedback_non_signature_reason, count(*) as reason_count
+            from period_rows r3
+            where r3.caller_employee_id = r.caller_employee_id
+              and r3.feedback_non_signature_reason is not null
+            group by r3.feedback_non_signature_reason
+          ) y
+        ), '{}'::jsonb)
+      ) as feedback_summary
+    from period_rows r
+    where r.caller_employee_id is not null
+    group by r.caller_employee_id
+  ),
+  counselor_rows as (
+    select
+      'counselor'::text as row_type,
+      r.counselor_employee_id as employee_id,
+      null::date as covered_from,
+      null::date as covered_to,
+      null::timestamptz as last_success_at,
+      null::integer as unmapped_callers,
+      null::integer as unmapped_counselors,
+      count(*) filter (where r.status_value in ('effectue_signe','effectue_non_signe','non_argumente','effectue_delai')) as honored,
+      count(*) filter (where r.status_value = 'effectue_signe') as signed,
+      count(*) filter (where r.status_value = 'lapin') as no_show,
+      count(*) filter (where r.status_value = 'deplace') as reports,
+      count(*) filter (where r.status_value = 'pending') as pending,
+      count(*) filter (where r.status_value = 'annule') as cancelled,
+      count(*) filter (where r.status_value is null or r.status_value not in ('effectue_signe','effectue_non_signe','non_argumente','effectue_delai','lapin','deplace','pending','annule')) as unknown_status,
+      count(*) filter (where r.status_value = 'non_argumente') as non_argumented,
+      count(*) filter (where r.status_value = 'effectue_delai') as reflection,
+      jsonb_build_object('nonArgumentation','{}'::jsonb,'nonSignature','{}'::jsonb) as feedback_summary
+    from period_rows r
+    where r.counselor_employee_id is not null
+    group by r.counselor_employee_id
+  )
+  select
+    'sync', null, s.covered_from, s.covered_to, s.last_success_at,
+    s.unmapped_callers, s.unmapped_counselors,
+    0::bigint,0::bigint,0::bigint,0::bigint,0::bigint,0::bigint,0::bigint,0::bigint,0::bigint,'{}'::jsonb
+  from sync_row s
+  union all select * from caller_rows
+  union all select * from counselor_rows;
+$function$;
+
+revoke all on function public.crm_brokerlink_appointment_kpis(date,date) from public, anon;
+grant execute on function public.crm_brokerlink_appointment_kpis(date,date) to authenticated;
