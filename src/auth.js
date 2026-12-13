@@ -876,13 +876,13 @@
 
   function applyPermissions(role) {
     const pages = {
-      admin: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","documents","payroll","control","settings","contracts"],
-      rh: ["candidates","contracts","formationAgenda","tasks"],
-      directeur_operationnel: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"],
-      imperator: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"],
+      admin: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","quests","reports","synthesis","formationAgenda","documents","payroll","control","settings","contracts"],
+      rh: ["candidates","contracts","formationAgenda","tasks","quests"],
+      directeur_operationnel: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","quests"],
+      imperator: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","quests"],
       caller: ["salary"],
-      responsable_formation: ["dashboard","employees","profile","onboarding","performance","quality","tasks","formationAgenda"],
-      chef_plateau: ["dashboard","employees","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"]
+      responsable_formation: ["dashboard","employees","profile","onboarding","performance","quality","tasks","formationAgenda","quests"],
+      chef_plateau: ["dashboard","employees","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","quests"]
     };
     let configured = null;
     try { const saved = JSON.parse(localStorage.getItem("capsule_appPermissions") || "{}")?.moduleAccess?.[role]; if (Array.isArray(saved)) configured = saved; } catch {}
@@ -2240,6 +2240,19 @@ function setupTaskBoardEnhancements() {
     saved._formationAgendaAccessMigrated = true;
     localStorage.setItem("capsule_appPermissions", JSON.stringify(saved));
   }
+  function ensureQuestJournalRoleDefaults() {
+    if (currentProfile?.role !== "admin") return;
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem("capsule_appPermissions") || "{}"); } catch {}
+    if (saved._questJournalAccessMigrated) return;
+    if (!saved.moduleAccess || typeof saved.moduleAccess !== "object") saved.moduleAccess = {};
+    ["rh","chef_plateau","directeur_operationnel","imperator","responsable_formation"].forEach(role => {
+      const modules = saved.moduleAccess[role];
+      if (Array.isArray(modules) && !modules.includes("quests")) modules.push("quests");
+    });
+    saved._questJournalAccessMigrated = true;
+    localStorage.setItem("capsule_appPermissions", JSON.stringify(saved));
+  }
 
   let appointmentReviewModulePromise = null;
   async function ensureAppointmentReviewModule() {
@@ -2296,7 +2309,7 @@ function setupTaskBoardEnhancements() {
     }
     if (currentUser?.id !== user.id || !cloudReady) return false;
     if (refreshAppStateIfStale()) return false;
-    try { if (await ensureFormationAgendaModule()) ensureFormationAgendaRoleDefaults(); } catch (error) { console.warn("Formation & agenda module:", error); }
+    try { if (await ensureFormationAgendaModule()) ensureFormationAgendaRoleDefaults(); ensureQuestJournalRoleDefaults(); } catch (error) { console.warn("Formation & agenda module:", error); }
     try { if (await ensureContractsModule()) window.crmMountContracts?.(); } catch (error) { console.warn("Contrats module:", error); }
     if (["admin", "rh", "chef_plateau"].includes(profile.role)) {
       try { await invokeAdmin({ action:"deactivate-archived-callers" }); }
@@ -3067,5 +3080,6 @@ function setupTaskBoardEnhancements() {
     if (session) await activate(session);
   });
 })();
+
 
 
