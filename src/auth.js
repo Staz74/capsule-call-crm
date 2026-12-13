@@ -877,16 +877,16 @@
   function applyPermissions(role) {
     const pages = {
       admin: ["dashboard","candidates","recruitment","employees","employee-archive","profile","onboarding","performance","quality","tasks","quests","reports","synthesis","formationAgenda","documents","payroll","control","settings","contracts"],
-      rh: ["candidates","recruitment","contracts","formationAgenda","tasks","quests"],
+      rh: ["candidates","recruitment","contracts","formationAgenda","tasks","quests","reports"],
       directeur_operationnel: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","quests"],
       imperator: ["dashboard","candidates","recruitment","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","quests"],
       caller: ["salary"],
-      responsable_formation: ["dashboard","employees","profile","onboarding","performance","quality","tasks","formationAgenda","quests"],
+      responsable_formation: ["dashboard","employees","profile","onboarding","performance","quality","tasks","formationAgenda","quests","reports"],
       chef_plateau: ["dashboard","employees","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","quests"]
     };
     let configured = null;
     try { const saved = JSON.parse(localStorage.getItem("capsule_appPermissions") || "{}")?.moduleAccess?.[role]; if (Array.isArray(saved)) configured = saved; } catch {}
-    const requested = configured || pages[role] || [];
+    const requested = [...new Set([...(configured || pages[role] || []), ...(["rh","responsable_formation"].includes(role) ? ["reports"] : [])])];
     const salaryAccess = role === "admin" || requested.includes("salaryAccess");
     const restrictedPages = new Set(["payroll","settings","control"]);
     const allowed = role === "admin" ? [...pages.admin] : role === "caller" ? [...pages.caller] : [...new Set(requested
