@@ -4,7 +4,7 @@
  const $=(s,r=document)=>r.querySelector(s), esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
  const role=()=>window.crmCurrentRole?.()||"", state=()=>window.crmGetLocalState?.()||{}, isDir=()=>["admin","imperator","directeur_operationnel"].includes(role()), isOps=()=>["chef_plateau","responsable_formation"].includes(role()), isRh=()=>role()==="rh";
  const allowed=()=>!!window.crmCloudIsReady?.()&&!!window.crmCanPage?.("dashboard")&&(isDir()||isOps()||isRh()), zone="Europe/Zurich";
- let tab="",period="last_day",snapshot=null,stamp=0,loading=false,navReady=false,timer=0,roleReady="";
+ let tab="",period="last_day",snapshot=null,stamp=0,loading=false,navReady=false,timer=0,roleReady="",recruitmentStarted=false;
  const date=d=>new Intl.DateTimeFormat("sv-SE",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"}).format(d);
  const fmt=d=>d?new Intl.DateTimeFormat("fr-FR",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(String(d).slice(0,10)+"T12:00:00Z")):"—";
  const n=v=>v==null?"—":Math.round(Number(v)).toLocaleString("fr-FR");
@@ -162,7 +162,7 @@
   try{
    if(force){snapshot=null;stamp=0;}
    snapshot=await snapshotData();
-   if(isRh()&&!window.ccRecruitmentDashboardSummary?.()){window.ccInitRecruitment?.();await window.ccRefreshRecruitment?.();}
+   if(isRh()){window.ccSetRecruitmentDashboardPeriod?.(period);if(!window.ccRecruitmentDashboardReady?.()&&!recruitmentStarted){recruitmentStarted=true;await window.ccLoadRecruitmentDashboard?.();}}
    draw();
   }catch(e){console.error("Phase 9 dashboard:",e);}
   finally{loading=false;}
