@@ -204,9 +204,178 @@ Deno.serve(async (request: Request) => {
         crmOwnersByEmail.set(email, owners);
       }
     }
+    // Pull the individual LPP appointment records independently. A failure here
+    // must not hide the still-usable daily-statistics snapshot.
+    let appointmentsSync: Record<string, unknown> = { ok: false, error: "Synchronisation des rendez-vous non effectuée." };
+    try {
+      const appointmentEndpoint = new URL("/api/integrations/capsule-call/appointments", base);
+      appointmentEndpoint.searchParams.set("from", from);
+      appointmentEndpoint.searchParams.set("to", to);
+      appointmentEndpoint.searchParams.set("date_type", "rdv");
+      appointmentEndpoint.searchParams.set("per_page", "200");
+      const collected = new Map<string, Record<string, unknown>>();
+      const appointmentStats = { sourceRows: 0, lppRows: 0, otherCampaignRows: 0, missingCaller: 0, unmappedCaller: 0, mappedCallers: 0, missingCounselor: 0, unmappedCounselor: 0, mappedCounselors: 0 };
+      const employeeIdByEmail = new Map<string, string>();
+      for (const state of linkedStateRows || []) {
+        if (!["employees", "archivedEmployees"].includes(String(state.state_key))) continue;
+        for (const employee of Array.isArray(state.payload) ? state.payload : []) {
+          const email = normalizeEmail(employee?.brokerlinkEmail || employee?.brokerlink_email);
+          const id = employee?.id == null ? "" : String(employee.id);
+          if (email && id && (crmOwnersByEmail.get(email)?.size || 1) === 1) {
+            employeeIdByEmail.set(email, id);
+          }
+        }
+      }
+      const allowedFeedback = (value: unknown) => {
+        const raw = value && typeof value === "object" && !Array.isArray(value) ? String((value as Record<string, unknown>).value ?? "").trim().toLowerCase() : "";
+        return /^[a-z0-9_-]{1,80}$/.test(raw) ? raw : null;
+      };
+      const safeDate = (value: unknown) => {
+        const raw = String(value ?? "");
+        return parseDate(raw.slice(0, 10)) || null;
+      };
+      const safeTime = (value: unknown) => {
+        const raw = String(value ?? "").trim();
+        return /^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(raw) ? raw : null;
+      };
+      const statusLabels: Record<string, string> = {
+        effectue_signe: "Signé", lapin: "Lapin", annule: "Annulé",
+        effectue_non_signe: "Non signé", non_argumente: "Non argumenté",
+        pending: "En attente", effectue_delai: "En réflexion", deplace: "Reporté",
+      };
+      let lastPage = 0, expectedTotal = -1;
+      for (let page = 1; page <= Math.max(1, lastPage || 1); page++) {
+        appointmentEndpoint.searchParams.set("page", String(page));
+        const result = await brokerlinkJson(appointmentEndpoint, apiKey);
+        if (!Array.isArray(result?.data) || !result?.meta || Number(result.meta.page) !== page) {
+          throw new Error("Réponse appointments incomplète : pagination ou données absentes.");
+        }
+        const reportedLastPage = Number(result.meta.last_page);
+        const reportedTotal = Number(result.meta.total);
+        if (!Number.isSafeInteger(reportedTotal) || reportedTotal < 0) throw new Error("Réponse appointments incomplète : total invalide.");
+        if (!Number.isSafeInteger(reportedLastPage) || reportedLastPage < 1 || reportedLastPage > 100) {
+          throw new Error("Réponse appointments incomplète : pagination invalide.");
+        }
+        if (lastPage === 0) { lastPage = reportedLastPage; expectedTotal = reportedTotal; }
+        else if (lastPage !== reportedLastPage || expectedTotal !== reportedTotal) throw new Error("Réponse appointments incomplète : pagination modifiée pendant la lecture.");
+        const batch = result.data as Record<string, unknown>[];
+        appointmentStats.sourceRows += batch.length;
+        for (const raw of batch) {
+          const campaign = String(raw?.campagne ?? "").trim().toLocaleUpperCase("fr");
+          if (campaign !== "LPP") { appointmentStats.otherCampaignRows++; continue; }
+          appointmentStats.lppRows++;
+          const id = String(raw?.id ?? "").trim();
+          const appointmentDate = safeDate(raw?.date_rdv);
+          if (!id || id.length > 120 || !appointmentDate || appointmentDate < from || appointmentDate > to) {
+            throw new Error("Rendez-vous LPP incomplet ou hors période : aucune donnée n’a été remplacée.");
+          }
+          const callerEmail = normalizeEmail(raw?.email);
+          const counselorEmail = normalizeEmail(raw?.conseiller_email);
+          const callerId = callerEmail ? employeeIdByEmail.get(callerEmail) || null : null;
+          const counselorId = counselorEmail ? employeeIdByEmail.get(counselorEmail) || null : null;
+          if (!callerEmail) appointmentStats.missingCaller++;
+          else if (callerId) appointmentStats.mappedCallers++;
+          else appointmentStats.unmappedCaller++;
+          if (!counselorEmail) appointmentStats.missingCounselor++;
+          else if (counselorId) appointmentStats.mappedCounselors++;
+          else appointmentStats.unmappedCounselor++;
+          const status = raw?.statut && typeof raw.statut === "object" ? raw.statut as Record<string, unknown> : {};
+          const statusValueRaw = String(status.value ?? "").trim().toLowerCase();
+          const statusValue = /^[a-z0-9_-]{1,80}$/.test(statusValueRaw) ? statusValueRaw : null;
+          const feedback = raw?.feedback && typeof raw.feedback === "object" ? raw.feedback as Record<string, unknown> : {};
+          const submittedAtRaw = String(feedback.submitted_at ?? "");
+          const submittedAt = submittedAtRaw && Number.isFinite(Date.parse(submittedAtRaw)) ? new Date(submittedAtRaw).toISOString() : null;
+          const appointment: Record<string, unknown> = {
+            brokerlink_appointment_id: id,
+            campaign: "LPP",
+            appointment_type: ["visio", "physique"].includes(String(raw?.type ?? "").toLowerCase()) ? String(raw.type).toLowerCase() : null,
+            caller_employee_id: callerId,
+            counselor_employee_id: counselorId,
+            booked_date: safeDate(raw?.pris_le),
+            appointment_date: appointmentDate,
+            appointment_time: safeTime(raw?.heure),
+            status_value: statusValue,
+            status_label: statusValue ? statusLabels[statusValue] || null : null,
+            feedback_contact: allowedFeedback(feedback.contact),
+            feedback_argumentation: allowedFeedback(feedback.argumentation),
+            feedback_argumentation_reason: allowedFeedback(feedback.argumentation_non_raison),
+            feedback_result: allowedFeedback(feedback.resultat),
+            feedback_non_signature_reason: allowedFeedback(feedback.raison_non_signe),
+            feedback_submitted_at: submittedAt,
+          };
+          if (collected.has(id)) throw new Error("Identifiant de rendez-vous dupliqué dans la réponse Brokerlink.");
+          collected.set(id, appointment);
+        }
+        if (page < lastPage) await sleep(550);
+      }
+      if (appointmentStats.sourceRows !== expectedTotal) throw new Error("Réponse appointments incomplète : le nombre reçu ne correspond pas au total annoncé.");
+
+      const records = await Promise.all([...collected.values()].map(async (record) => {
+        const canonical = JSON.stringify(record);
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+        const hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+        return { ...record, record_hash: hash };
+      }));
+      const { data: existingAppointments, error: existingAppointmentsError } = await storageClient
+        .from("crm_brokerlink_appointments")
+        .select("brokerlink_appointment_id,record_hash")
+        .gte("appointment_date", from)
+        .lte("appointment_date", to);
+      if (existingAppointmentsError) throw existingAppointmentsError;
+      const currentHashes = new Map((existingAppointments || []).map((item: Record<string, unknown>) => [String(item.brokerlink_appointment_id), String(item.record_hash)]));
+      const changedRecords = records.filter((record) => currentHashes.get(String(record.brokerlink_appointment_id)) !== String(record.record_hash));
+      for (let offset = 0; offset < changedRecords.length; offset += 100) {
+        const { error } = await storageClient.from("crm_brokerlink_appointments").upsert(changedRecords.slice(offset, offset + 100), { onConflict: "brokerlink_appointment_id" });
+        if (error) throw error;
+      }
+      const { data: previousSync, error: previousSyncError } = await storageClient
+        .from("crm_brokerlink_appointment_sync")
+        .select("covered_from,covered_to")
+        .eq("scope", "LPP")
+        .maybeSingle();
+      if (previousSyncError) throw previousSyncError;
+      const syncMetadata = {
+        scope: "LPP",
+        covered_from: previousSync?.covered_from && previousSync.covered_from < from ? previousSync.covered_from : from,
+        covered_to: previousSync?.covered_to && previousSync.covered_to > to ? previousSync.covered_to : to,
+        last_success_at: new Date().toISOString(),
+        last_attempt_at: new Date().toISOString(),
+        last_failure_at: null,
+        last_failure_code: null,
+        appointment_count: records.length,
+        mapped_callers: appointmentStats.mappedCallers,
+        unmapped_callers: appointmentStats.missingCaller + appointmentStats.unmappedCaller,
+        mapped_counselors: appointmentStats.mappedCounselors,
+        unmapped_counselors: appointmentStats.missingCounselor + appointmentStats.unmappedCounselor,
+      };
+      const { error: syncStatusError } = await storageClient
+        .from("crm_brokerlink_appointment_sync")
+        .upsert(syncMetadata, { onConflict: "scope" });
+      if (syncStatusError) throw syncStatusError;
+      appointmentsSync = {
+        ok: true, coveredFrom: syncMetadata.covered_from, coveredTo: syncMetadata.covered_to,
+        sourceRows: appointmentStats.sourceRows, lppRows: records.length,
+        changedRows: changedRecords.length, otherCampaignRows: appointmentStats.otherCampaignRows,
+        unmappedCallers: syncMetadata.unmapped_callers, unmappedCounselors: syncMetadata.unmapped_counselors,
+      };
+    } catch (appointmentError) {
+      const message = appointmentError instanceof Error ? appointmentError.message : "Erreur de synchronisation appointments.";
+      console.error("brokerlink appointments sync failed", {
+        status: Number((appointmentError as { status?: number })?.status) || 502,
+        message: message.slice(0, 240),
+      });
+      const failureCode = Number((appointmentError as { status?: number })?.status) || 502;
+      try {
+        await storageClient.from("crm_brokerlink_appointment_sync")
+          .update({ last_attempt_at: new Date().toISOString(), last_failure_at: new Date().toISOString(), last_failure_code: failureCode })
+          .eq("scope", "LPP");
+      } catch {}
+      appointmentsSync = { ok: false, error: message.slice(0, 240), status: failureCode };
+    }
+
     const ambiguousEmails = [...crmOwnersByEmail.entries()].filter(([, owners]) => owners.size > 1).map(([email]) => email);
     if (ambiguousEmails.length) {
-      return reply({ error: "Une adresse Brokerlink est attribuée à plusieurs fiches CRM. Corrige les liaisons avant la synchronisation.", ambiguousMappings: ambiguousEmails.length }, 409);
+      return reply({ error: "Une adresse Brokerlink est attribuée à plusieurs fiches CRM. Corrige les liaisons avant la synchronisation.", ambiguousMappings: ambiguousEmails.length, appointmentsSync }, 409);
     }
 
     const rows: Record<string, unknown>[] = [];
@@ -280,6 +449,7 @@ Deno.serve(async (request: Request) => {
     });
     if (kpiSaveError) throw kpiSaveError;
 
+
     const rowDates = rows.map((row) => String(row.date || "")).filter(Boolean).sort();
     const audit = {
       requestedFrom: from, requestedTo: to, collaborators: collaboratorRows.length,
@@ -292,6 +462,7 @@ Deno.serve(async (request: Request) => {
       ok: true, from, to, timezone: collaboratorResponse?.timezone || "Europe/Zurich",
       collaborators: collaboratorRows.length, linkedCollaborators: linkedEmails.size,
       sourceRows, storedRows: rows.length, unlinkedRows, lastDate: rowDates[rowDates.length - 1] || null,
+      appointmentsSync,
     });
   } catch (error) {
     const status = Number((error as { status?: number })?.status) || 502;
