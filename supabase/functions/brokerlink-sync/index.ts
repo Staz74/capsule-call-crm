@@ -339,6 +339,9 @@ Deno.serve(async (request: Request) => {
         covered_from: previousSync?.covered_from && previousSync.covered_from < from ? previousSync.covered_from : from,
         covered_to: previousSync?.covered_to && previousSync.covered_to > to ? previousSync.covered_to : to,
         last_success_at: new Date().toISOString(),
+        last_attempt_at: new Date().toISOString(),
+        last_failure_at: null,
+        last_failure_code: null,
         appointment_count: records.length,
         mapped_callers: appointmentStats.mappedCallers,
         unmapped_callers: appointmentStats.missingCaller + appointmentStats.unmappedCaller,
@@ -361,7 +364,13 @@ Deno.serve(async (request: Request) => {
         status: Number((appointmentError as { status?: number })?.status) || 502,
         message: message.slice(0, 240),
       });
-      appointmentsSync = { ok: false, error: message.slice(0, 240) };
+      const failureCode = Number((appointmentError as { status?: number })?.status) || 502;
+      try {
+        await storageClient.from("crm_brokerlink_appointment_sync")
+          .update({ last_attempt_at: new Date().toISOString(), last_failure_at: new Date().toISOString(), last_failure_code: failureCode })
+          .eq("scope", "LPP");
+      } catch {}
+      appointmentsSync = { ok: false, error: message.slice(0, 240), status: failureCode };
     }
 
     const ambiguousEmails = [...crmOwnersByEmail.entries()].filter(([, owners]) => owners.size > 1).map(([email]) => email);
