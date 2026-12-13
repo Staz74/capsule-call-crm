@@ -7,8 +7,8 @@
   const state = () => window.crmGetLocalState?.() || {};
   const persist = (key, value) => localStorage.setItem("capsule_" + key, JSON.stringify(value));
   const role = () => window.crmCurrentRole?.() || "";
-  const manager = () => ["admin","chef_plateau","rh"].includes(role());
-  const mayComplete = () => ["admin","chef_plateau"].includes(role());
+  const manager = () => ["admin","chef_plateau","rh","responsable_formation"].includes(role());
+  const mayComplete = () => ["admin","chef_plateau","responsable_formation"].includes(role());
   const today = () => { const d = new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); };
   const dateLabel = (value) => { if (!value) return "Date à définir"; const d = new Date(String(value).slice(0,10)+"T12:00:00"); return Number.isNaN(d.getTime()) ? String(value) : new Intl.DateTimeFormat("fr-FR",{weekday:"short",day:"numeric",month:"short",year:"numeric"}).format(d); };
   const timeLabel = (value) => value ? String(value).slice(0,5) : "";
@@ -324,13 +324,16 @@
       openDialog(item.title||"Réunion",body);return;
     }
     const names=(item.employeeIds||[]).map(personById).filter(Boolean).map(personName),focus=focusMarkup(item.focusByEmployee,"Problématiques ciblées par participant");
-    const resultDate=done?(item.completedOn||item.completedAt):(notDone?(item.notCompletedOn||item.notCompletedAt):"");
+    const resultDate=done?(item.actualDate||item.completedOn||item.completedAt):(notDone?(item.notCompletedOn||item.notCompletedAt):"");
     const resultLabel=done?"Formation faite":notDone?"Formation non faite":"À confirmer";
     const resultClass=done?"done":notDone?"not-done":"pending";
-    const resultInfo=resolved?'<div class="cc-observation"><small>'+esc(resultLabel)+' le '+esc(dateLabel(resultDate))+(item.resultRecordedBy?' · '+esc(item.resultRecordedBy):"")+'</small>'+esc(item.completionNotes||(done?"Formation confirmée.":"Aucun motif indiqué."))+'</div>':"";
-    const resultForm=mayComplete()?'<form class="cc-training-form" data-training-result="'+esc(item.id)+'"><label class="cc-wide">'+(resolved?"Compte rendu / motif":"Compte rendu / motif (facultatif)")+'<textarea name="notes" maxlength="1200" placeholder="Résumé de la séance ou raison si elle n’a pas eu lieu">'+esc(item.completionNotes||"")+'</textarea></label><div class="cc-training-result-actions cc-wide"><button class="btn primary" type="submit" name="outcome" value="completed">'+(done?"Confirmer comme faite":"Marquer comme faite")+'</button><button class="btn danger" type="submit" name="outcome" value="not_done">'+(notDone?"Confirmer comme non faite":"Marquer comme non faite")+'</button></div></form>':"";
+    const resultInfo=resolved?'<div class="cc-observation"><small>'+esc(resultLabel)+' le '+esc(dateLabel(resultDate))+(item.resultRecordedBy?' · '+esc(item.resultRecordedBy):"")+'</small>'+esc(item.completionNotes||(done?"Formation confirmée.":"Aucun motif indiqué."))+(item.coveredContent?'<p><b>Éléments traités :</b> '+esc(item.coveredContent)+'</p>':"")+(item.completionObservations?'<p><b>Observations :</b> '+esc(item.completionObservations)+'</p>':"")+(item.absentEmployeeIds?.length?'<p><b>Absents :</b> '+esc(item.absentEmployeeIds.map(id=>personName(personById(id))||id).join(", "))+'</p>':"")+(item.followupDate?'<p><b>Vérification prévue :</b> '+esc(dateLabel(item.followupDate))+'</p>':"")+'</div>':"";
+    const present=new Set(Array.isArray(item.presentEmployeeIds)?item.presentEmployeeIds.map(String):(item.employeeIds||[]).map(String));
+    const attendance=(item.employeeIds||[]).map(id=>'<label class="cc-person-chip"><input type="checkbox" name="presentEmployeeIds" value="'+esc(String(id))+'" '+(present.has(String(id))?'checked':'')+'> '+esc(personName(personById(id)))+'</label>').join("");
+    const resultForm=mayComplete()?'<form class="cc-training-form" data-training-result="'+esc(item.id)+'"><label>Date réelle<input type="date" name="actualDate" value="'+esc(item.actualDate||today())+'"></label><label class="cc-wide">Participants présents <div class="cc-agenda-person-list">'+attendance+'</div><small>Décoche les absents. S’il n’y a eu aucun participant, marque la séance comme non faite.</small></label><label class="cc-wide">Éléments traités<textarea name="coveredContent" maxlength="1200">'+esc(item.coveredContent||item.librarySnapshot?.objectives?.join(" · ")||"")+'</textarea></label><label class="cc-wide">Observations utiles<textarea name="observations" maxlength="1200">'+esc(item.completionObservations||"")+'</textarea></label><label class="cc-wide">Compte rendu / motif<textarea name="notes" maxlength="1200" placeholder="Résumé de la séance ou raison si elle n’a pas eu lieu">'+esc(item.completionNotes||"")+'</textarea></label><label>Vérification ultérieure facultative<input type="date" name="followupDate" value="'+esc(item.followupDate||"")+'"></label><div class="cc-training-result-actions cc-wide"><button class="btn primary" type="submit" name="outcome" value="completed">'+(done?"Confirmer comme faite":"Marquer comme faite")+'</button><button class="btn danger" type="submit" name="outcome" value="not_done">'+(notDone?"Confirmer comme non faite":"Marquer comme non faite")+'</button></div></form>':"";
     const editActions=manager()&&!resolved?'<div class="cc-agenda-actions"><button class="btn" type="button" data-training-edit="'+esc(item.id)+'">Modifier</button><button class="btn danger" type="button" data-training-delete="'+esc(item.id)+'">Supprimer</button></div>':"";
-    const body='<p><b>Date :</b> '+esc(dateLabel(item.date))+(item.time?' · '+esc(timeLabel(item.time)):"")+'</p><p><b>Participants :</b> '+esc(names.join(", ")||(item.employeeNames||[]).join(", ")||"Non précisés")+'</p>'+(item.duration?'<p><b>Durée :</b> '+esc(item.duration)+' minutes</p>':"")+(item.location?'<p><b>Lieu :</b> '+esc(item.location)+'</p>':"")+focus+(item.details?'<div class="cc-session-objective"><b>Objectif / préparation</b><p>'+esc(item.details)+'</p></div>':"")+'<div class="cc-training-result-current"><b>Statut : <span class="cc-result-pill '+resultClass+'">'+esc(resultLabel)+'</span></b></div>'+resultInfo+resultForm+editActions;
+    const snapshot=item.librarySnapshot||{};const libraryDetails=snapshot.title?'<div class="cc-session-objective"><b>Support de bibliothèque : '+esc(snapshot.title)+'</b>'+(snapshot.description?'<p>'+esc(snapshot.description)+'</p>':"")+(snapshot.objectives?.length?'<p><b>Objectifs :</b> '+esc(snapshot.objectives.join(" · "))+'</p>':"")+'</div>':"";
+    const body='<p><b>Date :</b> '+esc(dateLabel(item.date))+(item.time?' · '+esc(timeLabel(item.time)):"")+'</p><p><b>Participants :</b> '+esc(names.join(", ")||(item.employeeNames||[]).join(", ")||"Non précisés")+'</p>'+(item.duration?'<p><b>Durée :</b> '+esc(item.duration)+' minutes</p>':"")+(item.location?'<p><b>Lieu :</b> '+esc(item.location)+'</p>':"")+focus+libraryDetails+(item.details?'<div class="cc-session-objective"><b>Objectif / préparation</b><p>'+esc(item.details)+'</p></div>':"")+'<div class="cc-training-result-current"><b>Statut : <span class="cc-result-pill '+resultClass+'">'+esc(resultLabel)+'</span></b></div>'+resultInfo+resultForm+editActions;
     openDialog(item.title||"Formation",body);
   }
   function trainingEditForm(item) {
@@ -390,7 +393,7 @@
       const employee=personById(employeeId);if(!employee)return;
       const existing=rows.find((x)=>String(x.eventId)===String(item.id)&&String(x.employeeId)===employeeId);
       const focus=(item.focusByEmployee||[]).find((x)=>String(x.employeeId)===employeeId)||null;
-      const record={id:existing?.id||("training-"+String(item.id)+"-"+employeeId),eventId:String(item.id),employeeId,employee:personName(employee),date:item.completedOn||today(),topic:item.title||"Formation",title:item.title||"Formation",details:item.details||"",focusByEmployee:focus,notes:notes||"",status:"completed",trainer:item.trainer||currentUserName(),createdAt:item.completedAt||new Date().toISOString()};
+      const present=(item.presentEmployeeIds||[]).map(String).includes(employeeId),record={id:existing?.id||("training-"+String(item.id)+"-"+employeeId),eventId:String(item.id),employeeId,employee:personName(employee),date:item.actualDate||item.completedOn||today(),topic:item.title||"Formation",title:item.title||"Formation",details:item.details||"",libraryId:item.libraryId||null,librarySnapshot:item.librarySnapshot||null,focusByEmployee:focus,notes:notes||"",coveredContent:item.coveredContent||"",observations:item.completionObservations||"",status:item.status==="not_done"?"not_done":present?"completed":"absent",present,trainer:item.trainer||currentUserName(),createdAt:item.completedAt||new Date().toISOString()};
       if(existing)Object.assign(existing,record);else rows.push(record);
     });
     persist("trainingHistory",rows);
@@ -401,7 +404,7 @@
     const records=(state().trainingHistory||[]).filter((x)=>String(x.employeeId)===String(employee.id)||x.employee===personName(employee)).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
     let section=$("ccProfileTrainingHistory");
     if(!section){section=document.createElement("section");section.id="ccProfileTrainingHistory";section.className="panel cc-history-panel";const summary=$("qualitySummaryResult");(summary||content).insertAdjacentElement("afterend",section);}
-    section.innerHTML='<div class="panel-head"><div><div class="panel-title">Historique des formations</div><div class="panel-desc">Les formations terminées sont conservées ici avec les coachings de ce collaborateur.</div></div><span class="pill">'+records.length+' séance(s)</span></div>'+(records.length?'<div class="cc-history-list" style="padding:0 16px 16px">'+records.map((x)=>{const focus=(x.focusByEmployee?.problems||[]).map((p)=>typeof p==="string"?p:p.title).filter(Boolean);return '<article class="cc-history-item"><b>'+esc(x.title||x.topic||"Formation")+'</b><div class="cc-agenda-meta">'+esc(dateLabel(x.date))+' · '+esc(x.trainer||"Équipe")+'</div>'+(focus.length?'<p><b>Points travaillés :</b> '+esc(focus.join(", "))+'</p>':"")+(x.details?'<p>'+esc(x.details)+'</p>':"")+(x.notes?'<p><b>Compte rendu :</b> '+esc(x.notes)+'</p>':"")+'</article>';}).join("")+'</div>':'<div class="profile-note" style="margin:0 16px 16px">Aucune formation réalisée pour ce collaborateur.</div>');
+    section.innerHTML='<div class="panel-head"><div><div class="panel-title">Historique des formations</div><div class="panel-desc">Présences, absences et résultats des séances conservés avec les coachings du collaborateur.</div></div><span class="pill">'+records.length+' séance(s)</span></div>'+(records.length?'<div class="cc-history-list" style="padding:0 16px 16px">'+records.map((x)=>{const focus=(x.focusByEmployee?.problems||[]).map((p)=>typeof p==="string"?p:p.title).filter(Boolean),status=x.status==="completed"?"Présent":x.status==="absent"?"Absent":x.status==="not_done"?"Séance non réalisée":"Planifiée";return '<article class="cc-history-item"><b>'+esc(x.title||x.topic||"Formation")+' · '+esc(status)+'</b><div class="cc-agenda-meta">'+esc(dateLabel(x.date))+' · '+esc(x.trainer||"Équipe")+'</div>'+(focus.length?'<p><b>Points travaillés :</b> '+esc(focus.join(", "))+'</p>':"")+(x.coveredContent?'<p><b>Éléments traités :</b> '+esc(x.coveredContent)+'</p>':"")+(x.details?'<p>'+esc(x.details)+'</p>':"")+(x.observations?'<p><b>Observations :</b> '+esc(x.observations)+'</p>':"")+(x.notes?'<p><b>Compte rendu :</b> '+esc(x.notes)+'</p>':"")+'</article>';}).join("")+'</div>':'<div class="profile-note" style="margin:0 16px 16px">Aucune séance enregistrée pour ce collaborateur.</div>');
     section.hidden=tab!=="quality";
   }
   function wrapProfileRenderer() {
@@ -465,28 +468,29 @@
   async function saveTrainingResult(form, outcome) {
     const item=eventById(form.dataset.trainingResult);if(!item||!mayComplete())return;
     if(!["completed","not_done"].includes(outcome))return;
-    const notes=String(new FormData(form).get("notes")||"").trim(),now=new Date().toISOString(),user=currentUserName();
+    const values=new FormData(form),notes=String(values.get("notes")||"").trim(),now=new Date().toISOString(),user=currentUserName();
     const agenda=state().trainingAgenda||[],idx=agenda.findIndex((x)=>String(x.id)===String(item.id));if(idx<0)return;
     if(outcome==="completed"){
-      item.status="completed";item.completedOn=today();item.completedAt=now;item.notCompletedOn="";item.notCompletedAt="";item.trainer=user;item.resultRecordedBy=user;item.completionNotes=notes;
+      const presentEmployeeIds=values.getAll("presentEmployeeIds").map(String);
+      if(!presentEmployeeIds.length){window.crmToast?.("Aucun participant n’est indiqué comme présent. Marque la séance comme non faite si personne n’a participé.");return;}
+      const actualDate=String(values.get("actualDate")||today()).slice(0,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(actualDate)){window.crmToast?.("Renseigne une date réelle valide.");return;}
+      item.status="completed";item.completedOn=actualDate;item.actualDate=actualDate;item.completedAt=now;item.notCompletedOn="";item.notCompletedAt="";item.trainer=user;item.resultRecordedBy=user;item.completionNotes=notes;
+      item.presentEmployeeIds=presentEmployeeIds;item.absentEmployeeIds=(item.employeeIds||[]).map(String).filter(id=>!presentEmployeeIds.includes(id));item.coveredContent=String(values.get("coveredContent")||"").trim();item.completionObservations=String(values.get("observations")||"").trim();item.followupDate=String(values.get("followupDate")||"").slice(0,10);
       delete item.nonCompletionReason;
-      const resolvedCount=archiveTrainingObservations(item);
       saveTrainingHistory(item,notes);
       agenda[idx]=item;persist("trainingAgenda",agenda);
       let synced=true;
-      try { await Promise.all(["trainingAgenda","trainingHistory","trainingObservationArchive"].map((key)=>window.crmFlushState?.(key))); } catch(error) { synced=false;console.error("Synchronisation du résultat de formation:",error); }
+      try { await Promise.all(["trainingAgenda","trainingHistory"].map((key)=>window.crmFlushState?.(key)));if(window.ccCompleteTrainingPreparationTask)await window.ccCompleteTrainingPreparationTask(item.id);if(item.followupDate)await window.ccCreateTrainingEffectivenessFollowup?.(item,item.followupDate); } catch(error) { synced=false;console.error("Synchronisation du résultat de formation:",error); }
       closeDialog();renderAgenda();renderThemes();window.crmRefreshTrainingHistoryProfile?.();
-      window.crmToast?.(synced?(resolvedCount?"Formation marquée comme faite. Les observations ciblées sont archivées et l’historique est mis à jour.":"Formation marquée comme faite. L’historique des participants est à jour."):"Résultat enregistré, mais la synchronisation Supabase a échoué. Réessaie dans quelques instants.");
+      window.crmToast?.(synced?"Formation marquée comme faite. Présences, compte rendu et historique sont enregistrés ; les problématiques restent ouvertes jusqu’à une écoute de vérification.":"Résultat enregistré, mais la synchronisation Supabase ou de la tâche a échoué. Réessaie dans quelques instants.");
       return;
     }
     item.status="not_done";item.notCompletedOn=today();item.notCompletedAt=now;item.completedOn="";item.completedAt="";item.trainer=user;item.resultRecordedBy=user;item.completionNotes=notes;
-    const archive=observationArchive().filter((entry)=>!(entry.reason==="formation"&&String(entry.trainingId)===String(item.id)));
-    if(archive.length!==observationArchive().length)persist("trainingObservationArchive",archive);
-    const history=(state().trainingHistory||[]).filter((entry)=>String(entry.eventId)!==String(item.id));
-    persist("trainingHistory",history);
+    item.presentEmployeeIds=[];item.absentEmployeeIds=(item.employeeIds||[]).map(String);item.actualDate="";item.coveredContent="";item.completionObservations="";item.followupDate="";saveTrainingHistory(item,notes);
+    const history=state().trainingHistory||[];persist("trainingHistory",history);
     agenda[idx]=item;persist("trainingAgenda",agenda);
     let synced=true;
-    try { await Promise.all(["trainingAgenda","trainingHistory","trainingObservationArchive"].map((key)=>window.crmFlushState?.(key))); } catch(error) { synced=false;console.error("Synchronisation du résultat de formation:",error); }
+    try { await Promise.all(["trainingAgenda","trainingHistory"].map((key)=>window.crmFlushState?.(key))); } catch(error) { synced=false;console.error("Synchronisation du résultat de formation:",error); }
     closeDialog();renderAgenda();renderThemes();window.crmRefreshTrainingHistoryProfile?.();
     window.crmToast?.(synced?"Formation marquée comme non faite.":"Résultat enregistré, mais la synchronisation Supabase a échoué. Réessaie dans quelques instants.");
   }
@@ -528,5 +532,4 @@
   }
   init();
 })();
-
 

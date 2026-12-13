@@ -236,7 +236,7 @@
     activeTaskId=String(id);
     try{await loadAssignees(task.task_type)}catch{}
     const isChecklistTask=task.origin==="Brokerlink"&&["brokerlink_appointment_group","brokerlink_suspect_group"].includes(task.related_entity_type);
-    const [eventsResult,reviewedIds]=await Promise.all([supabase().from("crm_manager_task_events").select("id,actor_id,event_type,body,payload,created_at").eq("task_id",task.id).order("created_at",{ascending:false}).limit(100),isChecklistTask?readChecklistIds(task.id):Promise.resolve(new Set())]);
+    const [eventsResult,reviewedIds,questResult]=await Promise.all([supabase().from("crm_manager_task_events").select("id,actor_id,event_type,body,payload,created_at").eq("task_id",task.id).order("created_at",{ascending:false}).limit(100),isChecklistTask?readChecklistIds(task.id):Promise.resolve(new Set()),task.quest_id?supabase().from("crm_quests").select("id,title,quest_type,status").eq("id",task.quest_id).maybeSingle():Promise.resolve({data:null,error:null})]);
     if(eventsResult.error)throw eventsResult.error;
     const events=eventsResult.data||[],assigneeOptions=assignees.map(person=>`<option value="${esc(person.profile_id)}" ${String(person.profile_id)===String(task.assigned_to_profile_id)?"selected":""}>${esc(person.display_name)} · ${esc(person.role)}</option>`).join("");
     const participantNames=(task.participant_ids||[]).map(id=>assignees.find(person=>String(person.profile_id)===String(id))?.display_name||"Participant").join(", ");
@@ -272,7 +272,7 @@
     const linkedState=window.crmGetLocalState?.()||{};
     if(task.related_entity_type==="quality_listen"){
       const record=(linkedState.qualityHistory||[]).find(item=>String(item.id)===String(task.related_entity_id));
-      linkedRecordMarkup=record?`<section class="cc-manager-brokerlink"><h3>Compte rendu d’écoute lié</h3><p><b>${esc(record.employee||"Collaborateur")}</b> · ${esc(record.date||"")} · ${esc(record.category||"Observation")}</p><p>${esc(record.notes||"Aucune observation renseignée.")}</p><p>Évaluateur : ${esc(record.evaluator||"Non indiqué")} · Score : ${esc(record.score??"—")}</p></section>`:'<section class="cc-manager-brokerlink"><h3>Compte rendu d’écoute lié</h3><p>Référence conservée : '+esc(task.related_entity_id)+'. Le contenu n’est pas disponible dans les données partagées de cette session.</p></section>';
+      linkedRecordMarkup=record?`<section class="cc-manager-brokerlink"><h3>Compte rendu d’écoute lié</h3><p><b>${esc(record.employee||"Collaborateur")}</b> · ${esc(record.date||"")} · ${record.listenType==="appointment_validation"?"Validation RDV":"Écoute de progression"} · ${esc(record.category||"Observation")}</p>${record.notes?`<p><b>Observations :</b> ${esc(record.notes)}</p>`:""}${record.positives?`<p><b>Points positifs :</b> ${esc(record.positives)}</p>`:""}${record.corrections?`<p><b>Corrections apportées :</b> ${esc(record.corrections)}</p>`:""}${record.followup?`<p><b>Actions de suivi :</b> ${esc(record.followup)}</p>`:""}<p>Évaluateur : ${esc(record.evaluator||"Non indiqué")} · Score : ${esc(record.score??"—")}</p></section>`:'<section class="cc-manager-brokerlink"><h3>Compte rendu d’écoute lié</h3><p>Référence conservée : '+esc(task.related_entity_id)+'. Le contenu n’est pas disponible dans les données partagées de cette session.</p></section>';
     }else if(task.related_entity_type==="coaching"){
       const record=(linkedState.coachingHistory||[]).find(item=>String(item.id)===String(task.related_entity_id));
       linkedRecordMarkup=record?`<section class="cc-manager-brokerlink"><h3>Vérification d’efficacité liée au coaching</h3><p><b>${esc(record.employee||"Collaborateur")}</b> · ${esc(record.date||"")} · ${esc(record.category||"Coaching")}</p><p>Objectif : ${esc(record.objective||"")}</p><p>${esc(record.content||"")}</p><p>Résultat initial : ${esc(record.result||"Non renseigné")}</p></section>`:'<section class="cc-manager-brokerlink"><h3>Coaching lié</h3><p>Référence conservée : '+esc(task.related_entity_id)+'. Le coaching terminé ne vaut pas confirmation de résolution.</p></section>';
@@ -287,7 +287,7 @@
     const editableFields=sourceManaged?`<p class="cc-manager-muted">Cette tâche suit les données Brokerlink et ne peut pas être modifiée manuellement. Les commentaires servent au suivi interne.</p>`:`<label class="cc-manager-edit-label">Titre<input id="ccManagerTitle" maxlength="200" value="${esc(task.title)}"></label><label class="cc-manager-edit-label">Description<textarea id="ccManagerDescription" rows="3">${esc(task.description||"")}</textarea></label><div class="cc-manager-form-row"><label>Responsable<select id="ccManagerAssignee">${assigneeOptions}</select></label><label>Échéance<input id="ccManagerDue" type="date" value="${esc(task.due_at||"")}"></label></div><label class="cc-manager-edit-label">Priorité<select id="ccManagerPriority">${Object.entries(priorities).map(([value,label])=>`<option value="${value}" ${value===task.priority?"selected":""}>${esc(label)}</option>`).join("")}</select></label>${recurrenceControl}<label class="cc-manager-edit-label">Résultat / compte rendu<textarea id="ccManagerOutcome" rows="2" maxlength="3000">${esc(task.outcome||"")}</textarea></label><label class="cc-manager-file-pick">Pièce jointe <input id="ccManagerFile" type="file" accept="audio/*,.pdf,.docx,.txt,image/*"><small>Les fichiers restent privés et ne sont accessibles qu’aux personnes autorisées sur cette tâche.</small></label>`;
     const body=`<div class="cc-manager-detail-meta"><span>${esc(taskLabel(task))}</span><span>${esc(priorities[task.priority]||"Normale")}</span><span>${esc(taskStatuses[task.status]||task.status)}</span>${isLate(task)?'<b class="late">En retard</b>':""}</div>
       ${editableFields}${participantNames?`<p class="cc-manager-muted">Participants : ${esc(participantNames)}</p>`:""}${task.cancelled_reason?`<p class="cc-manager-muted">Motif d’annulation : ${esc(task.cancelled_reason)}</p>`:""}${recurrence}
-      ${brokerlinkMarkup}${linkedRecordMarkup}${fileRows?`<div class="cc-manager-files">${fileRows}</div>`:""}
+      ${brokerlinkMarkup}${linkedRecordMarkup}${task.quest_id?`<section class="cc-manager-brokerlink"><h3>Quête associée</h3><p>${esc(questResult?.data?.title||"La référence de la quête est conservée")}${questResult?.data?.status?` · ${esc(questResult.data.status)}`:""}</p></section>`:""}${fileRows?`<div class="cc-manager-files">${fileRows}</div>`:""}
       <h3>Commentaires et historique</h3><div class="cc-manager-events">${history||'<div class="cc-manager-muted">Aucun commentaire ni changement enregistré.</div>'}</div><form id="ccManagerCommentForm"><textarea name="comment" rows="2" placeholder="Ajouter un commentaire…"></textarea><button class="btn" type="submit">Commenter</button></form>`;
     const checklistIds=reviewedIds;
     const checklistComplete=isChecklistTask&&(task.metadata?.appointmentIds||[]).length>0&&(task.metadata.appointmentIds||[]).every(appointmentId=>checklistIds.has(String(appointmentId)));
@@ -317,13 +317,14 @@
     const {data:people,error:peopleError}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});
     if(peopleError)throw peopleError;
     const myriam=(people||[]).find(item=>item.role==="responsable_formation");
-    if(!myriam)throw new Error("Le compte rendu est enregistré, mais aucun compte actif Formation et qualité n’est encore associé à Myriam.");
     const sourceKey=`quality-listen:${record.id}`;
     const {data:existing,error:existingError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();
     if(existingError)throw existingError;
     let taskId=existing?.id;
     if(!taskId){
-      const payload={task_type:"operations",title:`Analyser l’écoute · ${record.employee||"Collaborateur"}`,description:"Analyse du compte rendu transmis par Anna. Le compte rendu reste la source de référence; utilise les commentaires de cette tâche pour les suites à donner.",creator_id:profile().id,assigned_to_profile_id:myriam.profile_id,assigned_to_role:myriam.role,participant_ids:[],due_at:record.date||today(),priority:"normal",status:"todo",origin:"Qualité",related_entity_type:"quality_listen",related_entity_id:String(record.id),source_key:sourceKey,metadata:{}};
+      const {data:questLink,error:questLinkError}=await supabase().from("crm_quest_links").select("quest_id").eq("link_type","quality_observation").eq("source_id",String(record.id)).maybeSingle();
+      if(questLinkError)throw questLinkError;
+      const payload={task_type:"operations",title:`Analyser l’écoute · ${record.employee||"Collaborateur"}`,description:"Analyse du compte rendu transmis par Anna. Le compte rendu reste la source de référence; utilise les commentaires de cette tâche pour les suites à donner.",creator_id:profile().id,assigned_to_profile_id:myriam?.profile_id||null,assigned_to_role:"responsable_formation",participant_ids:[],due_at:record.date||today(),priority:"normal",status:"todo",origin:"Qualité",related_entity_type:"quality_listen",related_entity_id:String(record.id),quest_id:questLink?.quest_id||null,source_key:sourceKey,metadata:{listen_type:record.listenType||"progression"}};
       const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();
       if(createError)throw createError;
       taskId=created.id;await addEvent(taskId,"created","Compte rendu d’écoute transmis à Myriam.");
@@ -355,6 +356,26 @@
     await addEvent(created.id,"created","Vérification ultérieure planifiée à partir du coaching lié.");await fetchTasks();return created.id;
   }
   window.ccTransmitQualityListen=transmitQualityListen;
+  async function createTrainingPreparationTask(session){
+    if(!session?.id||!supabase())throw new Error("La séance n’a pas de référence exploitable.");
+    const sourceKey=`training-session:${session.id}`;
+    const {data:existing,error:readError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(readError)throw readError;if(existing?.id)return existing.id;
+    const current=profile(),payload={task_type:"operations",title:`Préparer la formation · ${session.title||"Séance"}`,description:`Séance du ${session.date||"date à préciser"}. Consulte les participants et le support dans l’agenda des formations.`,creator_id:current.id,assigned_to_profile_id:current.id,assigned_to_role:role(),participant_ids:[],due_at:session.date||null,priority:"normal",status:"todo",origin:"Formation",related_entity_type:"training",related_entity_id:String(session.id),quest_id:session.questId||null,source_key:sourceKey,metadata:{library_id:session.libraryId||null,problem_key:session.problemKey||null}};
+    const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();if(error){if(error.code==="23505"){const {data:retry}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(retry?.id)return retry.id}throw error}await addEvent(data.id,"created","Préparation liée à une séance unique de l’agenda.");await fetchTasks();return data.id;
+  }
+  async function completeTrainingPreparationTask(sessionId){
+    if(!supabase())return;const sourceKey=`training-session:${sessionId}`;const {data:task,error}=await supabase().from("crm_manager_tasks").select("*").eq("source_key",sourceKey).maybeSingle();if(error)throw error;if(!task||task.status==="done")return;
+    await updateTask(task,{status:"done"},"completed","Formation réalisée et présence consignée dans l’agenda.");
+  }
+  async function createTrainingEffectivenessFollowup(session,dueDate){
+    if(!session?.id||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(dueDate||"")))throw new Error("Choisis une date valide pour vérifier l’efficacité.");
+    const sourceKey=`training-effectiveness:${session.id}`,current=profile();const {data:existing,error:readError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(readError)throw readError;if(existing?.id)return existing.id;
+    const payload={task_type:"operations",title:`Vérifier l’efficacité · ${session.title||"Formation"}`,description:"Écouter les participants après la séance et confirmer les corrections uniquement si elles sont appliquées.",creator_id:current.id,assigned_to_profile_id:current.id,assigned_to_role:role(),participant_ids:[],due_at:dueDate,priority:"normal",status:"todo",origin:"Formation",related_entity_type:"training",related_entity_id:String(session.id),quest_id:session.questId||null,source_key:sourceKey,metadata:{case_ids:session.caseIds||[],problem_key:session.problemKey||null}};
+    const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();if(error){if(error.code==="23505"){const {data:retry}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(retry?.id)return retry.id}throw error}await addEvent(data.id,"created","Vérification d’efficacité planifiée après la formation.");await fetchTasks();return data.id;
+  }
+  window.ccCreateTrainingPreparationTask=createTrainingPreparationTask;
+  window.ccCompleteTrainingPreparationTask=completeTrainingPreparationTask;
+  window.ccCreateTrainingEffectivenessFollowup=createTrainingEffectivenessFollowup;
   window.ccCreateCoachingFollowup=createCoachingFollowup;
   function targetRoleLabel(task){return task.assigned_to_role==="responsable_formation"?"Contrôle des rendez-vous non signés":"Analyse des feedbacks"}
   async function syncSuspectDebriefTasks(){
@@ -495,4 +516,3 @@
   ensureToolbar();
   if(window.crmCloudIsReady?.())void refresh();
 })();
-

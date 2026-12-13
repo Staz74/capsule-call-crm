@@ -114,6 +114,7 @@
   }
   function taxonomyKey(group,label){return `quality:${String(group).trim()}:${String(label).trim()}`}
   function isNoQuestTaxonomy(label){return ["autre","pas besoin de formation"].includes(String(label||"").trim().toLocaleLowerCase("fr"))}
+  function observedAt(record){return record?.observedAt||record?.createdAt||new Date(`${record?.date||new Date().toISOString().slice(0,10)}T12:00:00Z`).toISOString()}
   function applyFilters(){
     const host=$("#ccQuestJournal"),filter=Object.fromEntries([...host.querySelectorAll("[data-q-filter]")].map(el=>[el.dataset.qFilter,el.value])),late=host.querySelector("[data-q-overdue]")?.checked;
     const me=String(profile().id||"");host.querySelectorAll("[data-q-side]").forEach(el=>{const q=quests.find(x=>x.id===el.dataset.qSide);let show=(!filter.status||filter.status==="all"||q.status===filter.status)&&(!filter.origin||q.origin===filter.origin)&&(!filter.category||q.category===filter.category);if(filter.owner==="mine")show=show&&(q.creator_id===me||(q.owner_profile_ids||[]).includes(me)||(q.participant_profile_ids||[]).includes(me));if(late)show=show&&q.due_at&&new Date(q.due_at)<new Date();el.hidden=!show});
@@ -195,7 +196,7 @@
     return new Promise(resolve=>{
       const root=modal("Rattacher la problématique",`<div class="qj-block"><h4>${esc(group)} · ${esc(label)}</h4><div class="qj-muted">Aucun rattachement n’existe encore. Choisis la quête principale une fois ; le choix sera mémorisé pour les prochaines écoutes.</div></div><form class="qj-form" id="qjFirstMap"><label>Quête principale<select name="parent">${mains.map(q=>`<option value="${q.id}">${esc(q.title)}</option>`).join("")}</select></label></form>`,`<button class="btn" data-q-dismiss>Plus tard</button><button class="btn primary" type="submit" form="qjFirstMap">Enregistrer et créer la quête</button>`);
       root.querySelector("[data-q-dismiss]").onclick=()=>{root.remove();resolve(null)};
-      root.querySelector("form").onsubmit=async e=>{e.preventDefault();const parent=new FormData(e.target).get("parent");try{const {data,error}=await db().rpc("crm_quest_upsert_listen_observation",{p_observation_id:String(record.id),p_taxonomy_key:key,p_taxonomy_group:group,p_taxonomy_label:label,p_employee_id:String(record.employeeId||""),p_employee_name:String(record.employee||""),p_observed_at:new Date(`${record.date||new Date().toISOString().slice(0,10)}T12:00:00Z`).toISOString(),p_parent_quest_id:parent});if(error)throw error;root.remove();await load();resolve(data)}catch(err){showError(err);resolve(null)}};
+      root.querySelector("form").onsubmit=async e=>{e.preventDefault();const parent=new FormData(e.target).get("parent");try{const {data,error}=await db().rpc("crm_quest_upsert_listen_observation",{p_observation_id:String(record.id),p_taxonomy_key:key,p_taxonomy_group:group,p_taxonomy_label:label,p_employee_id:String(record.employeeId||""),p_employee_name:String(record.employee||""),p_observed_at:observedAt(record),p_parent_quest_id:parent});if(error)throw error;root.remove();await load();resolve(data)}catch(err){showError(err);resolve(null)}};
     });
   }
   async function ccQuestJournalObservationSaved(record){
@@ -204,14 +205,22 @@
     const [group]=found,label=record.category;
     if(isNoQuestTaxonomy(label))return;
     const key=taxonomyKey(group,label),mapping=mappings.find(x=>x.taxonomy_key===key);
-    try{if(mapping){const {error}=await db().rpc("crm_quest_upsert_listen_observation",{p_observation_id:String(record.id),p_taxonomy_key:key,p_taxonomy_group:group,p_taxonomy_label:label,p_employee_id:String(record.employeeId||""),p_employee_name:String(record.employee||""),p_observed_at:new Date(`${record.date||new Date().toISOString().slice(0,10)}T12:00:00Z`).toISOString(),p_parent_quest_id:mapping.parent_quest_id});if(error)throw error;await load()}
+    try{if(mapping){const {error}=await db().rpc("crm_quest_upsert_listen_observation",{p_observation_id:String(record.id),p_taxonomy_key:key,p_taxonomy_group:group,p_taxonomy_label:label,p_employee_id:String(record.employeeId||""),p_employee_name:String(record.employee||""),p_observed_at:observedAt(record),p_parent_quest_id:mapping.parent_quest_id});if(error)throw error;await load()}
       else await chooseParentForObservation(record,group,label,key);
+      await registerQualityCase(record,group,label,key);
     }catch(err){showError(err)}
+  }
+  async function registerQualityCase(record,group,label,key){
+    if(!record||isNoQuestTaxonomy(label))return;
+    const {data:link,error:linkError}=await db().from("crm_quest_links").select("quest_id").eq("link_type","quality_observation").eq("source_id",String(record.id)).maybeSingle();
+    if(linkError)throw linkError;if(!link?.quest_id)return;
+    const {error}=await db().rpc("crm_quality_open_problem_case",{p_taxonomy_key:key,p_taxonomy_group:group,p_taxonomy_label:label,p_employee_id:String(record.employeeId||""),p_employee_name:String(record.employee||""),p_observation_id:String(record.id),p_observed_at:observedAt(record),p_quest_id:link.quest_id});
+    if(error)throw error;
   }
   window.ccQuestJournalObservationSaved=ccQuestJournalObservationSaved;
   window.ccQuestJournalTrainingCreated=async item=>{
     const records=Array.isArray(item?.focusObservations)?item.focusObservations:[],groups=window.ccQualityObservationGroups||[],seen=new Set();
-    for(const record of records){const found=groups.find(([,labels])=>labels.includes(record.category));if(!found||isNoQuestTaxonomy(record.category))continue;const key=taxonomyKey(found[0],record.category);if(seen.has(key))continue;seen.add(key);const mapping=mappings.find(x=>x.taxonomy_key===key),quest=quests.find(x=>x.quest_type==="side"&&x.origin==="listen"&&x.status==="active"&&x.taxonomy_key===key);if(mapping&&quest){const {error}=await db().from("crm_quest_links").insert({quest_id:quest.id,link_type:"training",source_id:String(item.id),created_by:profile().id});if(error&&error.code!=="23505")showError(error);else await db().from("crm_quest_events").insert({quest_id:quest.id,actor_id:profile().id,event_type:"training_linked",body:"Formation issue de cette problématique associée.",payload:{training_id:String(item.id)}})}}
+    for(const record of records){const found=groups.find(([,labels])=>labels.includes(record.category));if(!found||isNoQuestTaxonomy(record.category))continue;const key=taxonomyKey(found[0],record.category);if(seen.has(key))continue;seen.add(key);const mapping=mappings.find(x=>x.taxonomy_key===key),quest=quests.find(x=>x.quest_type==="side"&&x.origin==="listen"&&x.status==="active"&&x.taxonomy_key===key);if(mapping&&quest){const {data:existingLink,error:linkReadError}=await db().from("crm_quest_links").select("id").eq("quest_id",quest.id).eq("link_type","training").eq("source_id",String(item.id)).maybeSingle();if(linkReadError)throw linkReadError;if(!existingLink){const {error}=await db().from("crm_quest_links").insert({quest_id:quest.id,link_type:"training",source_id:String(item.id),created_by:profile().id});if(error&&error.code!=="23505")throw error}const {data:existingEvent,error:eventReadError}=await db().from("crm_quest_events").select("id").eq("quest_id",quest.id).eq("event_type","training_linked").eq("payload->>training_id",String(item.id)).limit(1).maybeSingle();if(eventReadError)throw eventReadError;if(!existingEvent){const {error}=await db().from("crm_quest_events").insert({quest_id:quest.id,actor_id:profile().id,event_type:"training_linked",body:"Formation issue de cette problématique associée.",payload:{training_id:String(item.id)}});if(error)throw error}}}
     if(seen.size)await load().catch(showError);
   };
   window.ccRenderQuestJournal=()=>void load().catch(err=>{showError(err);const host=$("#ccQuestJournal");if(host)host.innerHTML=`<div class="qj-empty">Le journal n’a pas pu se charger. <button class="btn" data-q-retry>Réessayer</button><div>${esc(err?.message||"")}</div></div>`;host?.querySelector("[data-q-retry]")?.addEventListener("click",()=>window.ccRenderQuestJournal())});
@@ -221,4 +230,3 @@
   function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{if(document.querySelector("#screen-quests.active"))void load().catch(showError)},450)};
   window.addEventListener("cc:crm-cloud-ready",setupRealtime);setupRealtime();
 })();
-
