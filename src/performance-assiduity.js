@@ -268,9 +268,11 @@
       status.textContent="Données indisponibles pour la période sélectionnée : Brokerlink n’a pas confirmé une synchronisation complète de "+esc(from)+" à "+esc(to)+".";
       content.innerHTML="";return;
     }
-    const age=Date.now()-new Date(sync.last_success_at).getTime(),stale=!Number.isFinite(age)||age>26*60*60*1000;
+    const age=Date.now()-new Date(sync.last_success_at).getTime();
+    const failedAttempt=Boolean(sync.last_failure_at&&new Date(sync.last_failure_at).getTime()>new Date(sync.last_success_at).getTime());
+    const stale=failedAttempt||!Number.isFinite(age)||age>26*60*60*1000;
     status.className="cc-appointments-status"+(stale?" warning":"");
-    status.textContent="Période "+esc(from)+" → "+esc(to)+" · dernière synchronisation "+esc(new Date(sync.last_success_at).toLocaleString("fr-FR",{timeZone:"Europe/Zurich"}))+(stale?" · données à actualiser":"")+". « RDV signés » désigne le statut du rendez-vous, pas un nombre d’ouvertures.";
+    status.textContent="Période "+esc(from)+" → "+esc(to)+" · dernière synchronisation réussie "+esc(new Date(sync.last_success_at).toLocaleString("fr-FR",{timeZone:"Europe/Zurich"}))+(failedAttempt?" · dernière tentative échouée (HTTP "+Number(sync.last_failure_code||0)+")":stale?" · données à actualiser":"")+". « RDV signés » désigne le statut du rendez-vous, pas un nombre d’ouvertures.";
     const state=window.crmGetLocalState?.()||{},reviews=Array.isArray(state.appointmentReviewHistory)?state.appointmentReviewHistory:[];
     const inRangeReview=r=>{const d=reviewIsoDate(r?.date||r?.appointmentDate);return d>=from&&d<=to};
     const rejected=reviews.filter(r=>r?.status==="invalid"&&inRangeReview(r));
