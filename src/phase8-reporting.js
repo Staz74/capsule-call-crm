@@ -60,37 +60,76 @@
   function countByDate(rows, key, start, end) { return (rows||[]).filter(r=>String(r.date||"").slice(0,10)>=start&&String(r.date||"").slice(0,10)<=end).reduce((n,r)=>n+(Number(r[key])||0),0); }
   function weekStart(date) { const d=new Date(date+"T12:00:00Z"),day=d.getUTCDay()||7;d.setUTCDate(d.getUTCDate()-day+1);return d.toISOString().slice(0,10); }
   async function officialTargets(start,end,area){
-    const {data,error}=await db().from("crm_objective_history").select("objective_key,metric_key,title,target_value,unit,period_start,period_end,area").eq("objective_kind","official").eq("area",area).lte("period_start",end).or(`period_end.is.null,period_end.gte.${start}`).limit(200);
-    if(error)return [];
+    const cacheKey=area+"|"+start+"|"+end,cached=objectiveCache.get(cacheKey);if(cached&&Date.now()-cached.fetchedAt<300000)return cached.value;
+    const {data,error}=await db().from("crm_objective_history").select("objective_key,metric_key,title,target_value,unit,period_start,period_end,area").eq("objective_kind","official").eq("area",area).or(`period_start.is.null,period_start.lte.${end}`).or(`period_end.is.null,period_end.gte.${start}`).limit(200);
+    if(error){objectiveCache.set(cacheKey,{fetchedAt:Date.now(),value:[]});return [];}
     const latest=new Map();for(const row of data||[]){const previous=latest.get(row.metric_key);if(!previous||String(row.period_start||"")>String(previous.period_start||""))latest.set(row.metric_key,row);}
-    return [...latest.values()].map(({objective_key,metric_key,title,target_value,unit,period_start,period_end})=>({objective_key,metric_key,title,target_value,unit,period_start,period_end}));
+    const value=[...latest.values()].map(({objective_key,metric_key,title,target_value,unit,period_start,period_end})=>({objective_key,metric_key,title,target_value,unit,period_start,period_end}));objectiveCache.set(cacheKey,{fetchedAt:Date.now(),value});return value;
   }
-  async function kpiSnapshot() {
-    const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()), start=weekStart(today), end=today;
-    const previousEnd=new Date(start+"T12:00:00Z");previousEnd.setUTCDate(previousEnd.getUTCDate()-1);
-    const previousStart=new Date(previousEnd);previousStart.setUTCDate(previousStart.getUTCDate()-6);
-    const prevStart=previousStart.toISOString().slice(0,10),prevEnd=previousEnd.toISOString().slice(0,10);
-    if(role()==="rh"){
-      const {data,error}=await db().from("crm_recruitment_daily_metrics").select("cohort_date,source_platform,job_title,metric_key,value").gte("cohort_date",prevStart).lte("cohort_date",end).limit(5000);
-      if(error)return {available:false,reason:"Les KPI recrutement ne sont pas accessibles ou disponibles.",as_of:new Date().toISOString()};
-      const aggregate={};for(const row of data||[]){const key=String(row.metric_key||"autre");aggregate[key]=(aggregate[key]||0)+(Number(row.value)||0);}
-      const metrics=Object.entries(aggregate).map(([metric_key,value])=>({metric_key,value}));return {available:metrics.length>0,period:{start,end},previous_period:{start:prevStart,end:prevEnd},source:"crm_recruitment_daily_metrics",metrics,objectives:await officialTargets(start,end,"recruitment"),as_of:new Date().toISOString(),provisional:true};
+  const appointmentPeriodCache=new Map(), objectiveCache=new Map();
+  function activeCallersForPeriod(context,start,end){
+    const all=[...(context?.employees||[]),...(context?.archivedEmployees||[])];
+    return all.filter(e=>!/conseiller/i.test(String(e.role||""))&&(!e.date||String(e.date).slice(0,10)<=end)&&(!e.archivedAt||String(e.archivedAt).slice(0,10)>=start));
+  }
+  async function appointmentPeriod(start,end){
+    const key=start+"|"+end,cached=appointmentPeriodCache.get(key);if(cached&&Date.now()-cached.fetchedAt<60000)return cached.value;
+    const {data,error}=await db().rpc("crm_brokerlink_appointment_kpis",{p_from:start,p_to:end});
+    const result=Array.isArray(data)?data:[],value=error?{error:error.message,rows:[],sync:null}:{error:"",rows:result.filter(x=>x.row_type!=="sync"),sync:result.find(x=>x.row_type==="sync")||null};
+    appointmentPeriodCache.set(key,{fetchedAt:Date.now(),value});return value;
+  }
+  function appointmentTotals(data,employees,start,end){
+    if(!data||data.error||!data.sync)return {complete:false,reason:data?.error||"Synchronisation des rendez-vous absente."};
+    const s=data.sync,failed=!!(s.last_failure_at&&new Date(s.last_failure_at)>new Date(s.last_success_at));
+    const stale=!s.last_success_at||!Number.isFinite(new Date(s.last_success_at).getTime())||Date.now()-new Date(s.last_success_at).getTime()>26*60*60*1000;
+    const unmapped=Number(s.unmapped_callers||0)>0;
+    const quality=window.crmGetLocalState?.()?.appointmentReviewHistory||[],isDate=r=>{const d=String(r?.date||r?.appointmentDate||"").match(/\d{4}-\d{2}-\d{2}/)?.[0]||"";return d>=start&&d<=end;};
+    let honored=0,signed=0,no_show=0,reports=0,cancelled=0,unknown=0,unmatchedQuality=0;
+    for(const e of employees){
+      const email=String(e.brokerlinkEmail||e.brokerlink_email||"").trim().toLowerCase();if(!email)return {complete:false,reason:"Au moins un collaborateur actif n’est pas relié à Brokerlink."};
+      const r=data.rows.find(x=>x.row_type==="caller"&&String(x.employee_id)===String(e.id))||{};
+      honored+=Number(r.honored||0);signed+=Number(r.signed||0);no_show+=Number(r.no_show||0);reports+=Number(r.reports||0);cancelled+=Number(r.cancelled||0);unknown+=Number(r.unknown_status||0);
+      const refused=quality.filter(x=>String(x?.employeeId??x?.collaboratorId??"")===String(e.id)&&isDate(x)&&["invalid","refused","rejected"].includes(String(x.status||"").toLowerCase())).length;
+      unmatchedQuality+=Math.max(0,refused-Number(r.feedback_summary?.qualityRefusalsExcluded||0));
     }
-    let coverage=null;const {data:cover}=await db().from("crm_brokerlink_appointment_sync").select("covered_from,covered_to,last_success_at").eq("scope","LPP").maybeSingle();coverage=cover||null;
-    const rows=Array.isArray(window.crmKpiRowsCache)?window.crmKpiRowsCache:[];
-    const sum=(a,b,k)=>countByDate(rows,k,a,b);
-    const complete=(a,b)=>!!coverage?.covered_from&&!!coverage?.covered_to&&coverage.covered_from<=a&&coverage.covered_to>=b;
-    const values={appels_passes:sum(start,end,"appels_passes"),appels_repondus:sum(start,end,"appels_repondus"),rdv_pris:sum(start,end,"rdv_pris"),signatures_confirmees:sum(start,end,"signatures_confirmees"),ouvertures_lpp:sum(start,end,"ouvertures_lpp")};
-    const previous={appels_passes:sum(prevStart,prevEnd,"appels_passes"),appels_repondus:sum(prevStart,prevEnd,"appels_repondus"),rdv_pris:sum(prevStart,prevEnd,"rdv_pris"),signatures_confirmees:sum(prevStart,prevEnd,"signatures_confirmees"),ouvertures_lpp:sum(prevStart,prevEnd,"ouvertures_lpp")};
-    const weekEnd=new Date(start+"T12:00:00Z");weekEnd.setUTCDate(weekEnd.getUTCDate()+6);
-    return {available:!!rows.length,source:"crmKpiRowsCache + crm_brokerlink_appointment_sync",period:{start,end},previous_period:{start:prevStart,end:prevEnd},values:rows.length&&complete(start,end)?values:null,previous_values:rows.length&&complete(prevStart,prevEnd)?previous:null,coverage,complete:!!rows.length&&complete(start,end),previous_complete:!!rows.length&&complete(prevStart,prevEnd),objectives:await officialTargets(start,end,"teleprospecting"),provisional:today<weekEnd.toISOString().slice(0,10)||!complete(start,end),unavailable:["rendez-vous honorés","taux de présence","transversaux honorés","écoutes et formations","absences et retards","débutants","causes et qualité"],as_of:new Date().toISOString()};
+    const complete=!!s.covered_from&&!!s.covered_to&&s.covered_from<=start&&s.covered_to>=end&&!failed&&!stale&&!unmapped&&!cancelled&&!unknown&&!unmatchedQuality;
+    const presenceDenominator=honored+no_show;
+    return {complete,reason:complete?"":"Couverture ou statut de rendez-vous incomplet; les totaux sont masqués.",honored,signed,no_show,reports,presence_denominator:presenceDenominator,presence_rate:presenceDenominator?100*honored/presenceDenominator:null,signature_rate:honored?100*signed/honored:null,sync:s};
+  }
+  function dailyTotals(start,end,context){
+    const rows=(Array.isArray(window.crmKpiRowsCache)?window.crmKpiRowsCache:context?.kpiRows||[]).filter(r=>r?.source==="brokerlink-api"&&String(r.date||"")>=start&&String(r.date||"")<=end);
+    const all=activeCallersForPeriod(context,start,end),byEmail=new Map(all.map(e=>[String(e.brokerlinkEmail||e.brokerlink_email||"").trim().toLowerCase(),e]).filter(([email])=>email));
+    const syncAt=window.crmKpiSyncUpdatedAt?new Date(window.crmKpiSyncUpdatedAt):null,stale=!syncAt||!Number.isFinite(syncAt.getTime())||(Date.now()-syncAt.getTime())>30*60*1000;
+    const seen=new Set(),values={},keys={appels_passes:"appels_passes",appels_repondus:"appels_repondus",rdv_pris:"rdv_pris",signatures_confirmees:"signatures_confirmees",ouvertures_lpp:"ouvertures_lpp"};let invalid=false,unmapped=false;
+    for(const r of rows){const email=String(r.brokerlink_email||r.email||"").trim().toLowerCase(),day=String(r.date||""),id=email+"|"+day;if(!email||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!byEmail.has(email))unmapped=true;if(seen.has(id))invalid=true;seen.add(id);for(const key of Object.values(keys)){if(r[key]!=null&&r[key]!==""&&(!Number.isFinite(Number(r[key]))||Number(r[key])<0))invalid=true;}}
+    const weekdays=[];for(let d=new Date(start+"T12:00:00Z");d<=new Date(end+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+1)){if(d.getUTCDay()!==0&&d.getUTCDay()!==6)weekdays.push(d.toISOString().slice(0,10));}
+    const missing=all.some(e=>{const email=String(e.brokerlinkEmail||e.brokerlink_email||"").trim().toLowerCase();return !email||weekdays.some(day=>!rows.some(r=>String(r.brokerlink_email||r.email||"").trim().toLowerCase()===email&&String(r.date||"")===day));});
+    for(const [key,field] of Object.entries(keys)){const hasRows=rows.length>0&&rows.every(r=>r[field]!=null&&r[field]!=="");values[key]=hasRows?rows.reduce((sum,r)=>sum+Number(r[field]),0):null;}
+    const complete=rows.length>0&&!window.crmKpiSyncError&&!stale&&!invalid&&!unmapped&&!missing;
+    return {complete,values:complete?values:null,reason:complete?"":"Synchronisation, rattachement ou couverture des journées incomplet(e).",last_success_at:syncAt?.toISOString()||null,row_count:rows.length};
+  }
+  async function kpiSnapshot(){
+    const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()),start=weekStart(today),end=today;
+    const previousEnd=new Date(start+"T12:00:00Z");previousEnd.setUTCDate(previousEnd.getUTCDate()-1);const previousStart=new Date(previousEnd);previousStart.setUTCDate(previousStart.getUTCDate()-6);const prevStart=previousStart.toISOString().slice(0,10),prevEnd=previousEnd.toISOString().slice(0,10);
+    if(role()==="rh"){
+      const {data,error}=await db().from("crm_recruitment_daily_metrics").select("cohort_date,campaign_id,source_platform,job_title,metric_key,value").gte("cohort_date",prevStart).lte("cohort_date",end).limit(5000);
+      if(error)return {available:false,reason:"Les KPI recrutement ne sont pas accessibles ou disponibles.",as_of:new Date().toISOString()};
+      const pack=(a,b)=>{const out={};for(const r of data||[]){if(r.cohort_date<a||r.cohort_date>b)continue;const key=[r.metric_key||"autre",r.source_platform||"",r.campaign_id||"",r.job_title||""].join(" · ");out[key]=(out[key]||0)+(Number(r.value)||0);}return Object.entries(out).map(([key,value])=>({label:key,value}));};
+      return {available:(data||[]).length>0,period:{start,end},previous_period:{start:prevStart,end:prevEnd},metrics:pack(start,end),previous_metrics:pack(prevStart,prevEnd),objectives:await officialTargets(start,end,"recruitment"),provisional:true,source:"crm_recruitment_daily_metrics · valeurs saisies",as_of:new Date().toISOString()};
+    }
+    const context=window.crmPerformanceContext?.()||{},employees=activeCallersForPeriod(context,start,end),[ap,prevAp]=await Promise.all([appointmentPeriod(start,end),appointmentPeriod(prevStart,prevEnd)]),daily=dailyTotals(start,end,context),previousDaily=dailyTotals(prevStart,prevEnd,context),appointments=appointmentTotals(ap,employees,start,end),previousAppointments=appointmentTotals(prevAp,employees,prevStart,prevEnd);
+    return {available:daily.complete||appointments.complete,period:{start,end},previous_period:{start:prevStart,end:prevEnd},values:daily.values,previous_values:previousDaily.values,appointments:appointments.complete?appointments:null,previous_appointments:previousAppointments.complete?previousAppointments:null,daily_status:daily,appointment_status:appointments,previous_daily_status:previousDaily,objectives:await officialTargets(start,end,"teleprospecting"),provisional:end!==today||!daily.complete||!appointments.complete,source:"Brokerlink · stats quotidiennes et rendez-vous individuels",as_of:new Date().toISOString()};
   }
   function kpiMarkup(snapshot) {
-    if(role()==="rh") return snapshot.available?'<div class="cc-p8-note">Indicateurs recrutement enregistrés · '+esc(snapshot.metrics.map(x=>x.metric_key+" : "+x.value).join(" · "))+' · période '+esc(snapshot.period.start)+' → '+esc(snapshot.period.end)+'. Aucun chiffre n’est inventé.</div><div class="cc-p8-note">'+(snapshot.objectives?.length?'Objectifs officiels accessibles : '+esc(snapshot.objectives.map(x=>x.title+' : '+(x.target_value??'non défini')+' '+(x.unit||'')).join(' · ')):'Aucun objectif officiel de recrutement accessible ou configuré pour cette période.')+'</div>':'<div class="cc-p8-empty">Aucun indicateur recrutement disponible sur cette période. Aucun chiffre n’est inventé.</div>';
-    if(!snapshot.values)return '<div class="cc-p8-empty">KPI non disponibles comme total complet · la couverture de la période n’est pas confirmée. Aucun total partiel n’est présenté comme complet.</div>';
-    const names={appels_passes:"Appels passés",appels_repondus:"Appels répondus",rdv_pris:"RDV posés",signatures_confirmees:"Signatures confirmées",ouvertures_lpp:"Ouvertures LPP"};
-    const previous=snapshot.previous_values;
-    return '<div class="cc-p8-note">'+(snapshot.provisional?"Semaine en cours · valeurs à date":"Période complète")+' · '+esc(snapshot.period.start)+' → '+esc(snapshot.period.end)+' · Dernière synchro '+esc(snapshot.coverage?.last_success_at||"inconnue")+'</div><div class="cc-p8-note">'+(snapshot.objectives?.length?'Objectifs officiels configurés : '+esc(snapshot.objectives.map(x=>x.title+' : '+(x.target_value??'non défini')+' '+(x.unit||'')).join(' · ')):'Aucun objectif téléprospection officiel accessible ou configuré pour cette période.')+'</div><div class="cc-p8-kpis">'+Object.keys(names).map(k=>'<div class="cc-p8-kpi"><small>'+esc(names[k])+'</small><b>'+esc(snapshot.values[k])+'</b>'+(previous?'<small>Semaine précédente : '+esc(previous[k])+'</small>':'<small>Comparaison précédente indisponible</small>')+'</div>').join("")+'</div><small>Les RDV honorés, la présence client et plusieurs indicateurs opérationnels ne sont pas affichés faute de source confirmée.</small>';
+    if(role()==="rh") return snapshot.available?'<div class="cc-p8-note">KPI recrutement saisis · '+esc(snapshot.period.start)+' → '+esc(snapshot.period.end)+'. Les données sont affichées comme enregistrées; la couverture de saisie n’est pas certifiée, donc aucun total complet ni évolution n’est affirmé.</div><div class="cc-p8-kpis">'+snapshot.metrics.map(x=>'<div class="cc-p8-kpi"><small>'+esc(x.label)+'</small><b>'+esc(x.value)+'</b></div>').join("")+'</div><div class="cc-p8-note">'+(snapshot.objectives?.length?'Objectifs officiels accessibles : '+esc(snapshot.objectives.map(x=>x.title+' : '+(x.target_value??'non défini')+' '+(x.unit||'')).join(' · ')):'Aucun objectif officiel de recrutement accessible ou configuré pour cette période.')+'</div>':'<div class="cc-p8-empty">Aucun indicateur recrutement disponible sur cette période. Aucun chiffre n’est inventé.</div>';
+    const names={appels_passes:"Appels passés",appels_repondus:"Appels répondus",rdv_pris:"RDV posés",signatures_confirmees:"Signatures confirmées",ouvertures_lpp:"Ouvertures LPP"},daily=snapshot.values,prev=snapshot.previous_values,appt=snapshot.appointments,prevAppt=snapshot.previous_appointments;
+    const change=(current,previous)=>previous==null?"Comparaison indisponible":`Semaine précédente : ${previous} · évolution ${current-previous>0?"+":""}${current-previous}`;
+    const targetFor=key=>snapshot.objectives?.find(x=>x.metric_key===key);
+    const dailyCards=daily?Object.keys(names).filter(k=>daily[k]!=null).map(k=>{const target=targetFor(k);return '<div class="cc-p8-kpi"><small>'+esc(names[k])+'</small><b>'+esc(daily[k])+'</b><small>'+esc(change(daily[k],prev?.[k]))+'</small>'+(target?'<small>Objectif applicable : '+esc(target.target_value??"non défini")+' '+esc(target.unit||"")+'</small>':'')+'</div>';}).join(""):"";
+    const apptCards=appt?'<div class="cc-p8-kpi"><small>RDV honorés</small><b>'+esc(appt.honored)+'</b><small>'+esc(change(appt.honored,prevAppt?.honored))+'</small></div><div class="cc-p8-kpi"><small>Taux de présence</small><b>'+esc(appt.presence_rate==null?'—':appt.presence_rate.toLocaleString("fr-FR",{maximumFractionDigits:1})+" %")+'</b>'+(prevAppt?'<small>Semaine précédente : '+esc(prevAppt.presence_rate==null?'—':prevAppt.presence_rate.toLocaleString("fr-FR",{maximumFractionDigits:1})+" %")+'</small>':'<small>Comparaison indisponible</small>')+'</div><div class="cc-p8-kpi"><small>RDV reportés</small><b>'+esc(appt.reports)+'</b><small>Exclus du calcul de présence</small></div><div class="cc-p8-kpi"><small>RDV au statut « signé »</small><b>'+esc(appt.signed)+'</b><small>'+esc(change(appt.signed,prevAppt?.signed))+'</small></div><div class="cc-p8-kpi"><small>Taux signé / honoré</small><b>'+esc(appt.signature_rate==null?'—':appt.signature_rate.toLocaleString("fr-FR",{maximumFractionDigits:1})+" %")+'</b>'+(prevAppt?'<small>Semaine précédente : '+esc(prevAppt.signature_rate==null?'—':prevAppt.signature_rate.toLocaleString("fr-FR",{maximumFractionDigits:1})+" %")+'</small>':'<small>Comparaison indisponible</small>')+'</div>':"";
+    const targetNote=snapshot.objectives?.length?'Objectifs officiels configurés : '+esc(snapshot.objectives.map(x=>x.title+' : '+(x.target_value??'non défini')+' '+(x.unit||'')).join(' · ')):'Aucun objectif téléprospection officiel accessible ou configuré pour cette période.';
+    const qualityNote='<small>« RDV au statut signé » décrit le statut du rendez-vous et ne vaut pas un nombre d’ouvertures. Les taux et totaux rendez-vous sont masqués dès que la couverture ou les statuts ne sont pas fiables.</small>';
+    if(!dailyCards&&!apptCards)return '<div class="cc-p8-empty">'+esc(snapshot.daily_status?.reason||snapshot.appointment_status?.reason||"KPI non disponibles")+' Aucun total partiel n’est présenté comme complet.</div><div class="cc-p8-note">'+targetNote+'</div>';
+    return '<div class="cc-p8-note">Période '+esc(snapshot.period.start)+' → '+esc(snapshot.period.end)+' · synchronisation des statistiques : '+esc(snapshot.daily_status?.last_success_at||"indisponible")+' · synchronisation des rendez-vous : '+esc(snapshot.appointment_status?.sync?.last_success_at||"indisponible")+'</div><div class="cc-p8-note">'+targetNote+'</div>'+(dailyCards?'<h4>Production quotidienne</h4><div class="cc-p8-kpis">'+dailyCards+'</div>':'<div class="cc-p8-empty">Statistiques quotidiennes masquées : '+esc(snapshot.daily_status?.reason||"couverture incomplète")+'</div>')+(apptCards?'<h4>Rendez-vous Brokerlink</h4><div class="cc-p8-kpis">'+apptCards+'</div>':'<div class="cc-p8-empty">Totaux de rendez-vous masqués : '+esc(snapshot.appointment_status?.reason||"couverture incomplète")+'</div>')+qualityNote;
   }
   async function loadProfiles() {
     attendees.clear();
@@ -130,6 +169,7 @@
     await ensureNextOccurrence();
     const refreshed=await db().from("crm_phase8_meetings").select("*").order("scheduled_at",{ascending:false}).limit(100);
     if(refreshed.error)throw refreshed.error;meetings=refreshed.data||meetings;
+    for(const meeting of meetings)syncAgendaMirror(meeting);
   }
   function profileLabel(p) { return p?.name||p?.display_name||p?.author_role||"Responsable"; }
   function ownerOptions() { return [...attendees.values()].map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.role)}</option>`).join(""); }
@@ -212,7 +252,7 @@
   function init() {
     const screen=$("#screen-reports");if(!screen||!relevant())return;
     window.ccOpenPhase8Meeting=(id)=>{selectedId=String(id||"");document.querySelector('#nav [data-page="reports"]')?.click();void render();};
-    document.addEventListener("click",event=>{const item=event.target.closest('[data-agenda-detail^="meeting:"]');if(!item)return;const id=item.getAttribute("data-agenda-detail").slice(8);if(!id)return;event.preventDefault();event.stopImmediatePropagation();window.ccOpenPhase8Meeting(id);},true);
+    document.addEventListener("click",event=>{const item=event.target.closest("[data-agenda-detail]");if(!item)return;const agendaId=item.getAttribute("data-agenda-detail"),meeting=meetings.find(m=>String(m.id)===agendaId||String(m.agenda_event_id)===agendaId||`phase8:${m.series_key}:${m.occurrence_no}`===agendaId);if(!meeting)return;event.preventDefault();event.stopImmediatePropagation();window.ccOpenPhase8Meeting(meeting.id);},true);
     if(["rh","responsable_formation"].includes(role())){$(".report-actions-grid",screen)?.setAttribute("hidden","");$("#reportsHistory")?.closest(".panel")?.setAttribute("hidden","");}
     screen.addEventListener("submit",e=>{handleSubmit(e).catch(err=>{console.error(err);window.crmToast?.(err.message||"Échec de l’enregistrement.");});});
     screen.addEventListener("click",e=>{click(e).catch(err=>{console.error(err);window.crmToast?.(err.message||"Échec de l’action.");});});
