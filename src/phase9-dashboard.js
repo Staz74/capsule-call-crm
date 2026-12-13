@@ -63,10 +63,10 @@
   const d=window.crmPerformanceContext?.()||{},r=range(),m={start:startMonth(today()),end:lastDate()||addDay(today(),-1)},src=window.ccPhase8DashboardSources;
   let daily={complete:false,reason:"Statistiques indisponibles.",values:null},monthDaily={complete:false,reason:"Statistiques indisponibles.",values:null},ap={complete:false,reason:"Rendez-vous indisponibles."};
   try{
-   if(src?.dailyTotals){daily=src.dailyTotals(r.start,r.end,d);monthDaily=src.dailyTotals(m.start,m.end,d);}
-   if(src?.appointmentPeriod&&src?.appointmentTotals){const callers=src.activeCallersForPeriod?.(d,r.start,r.end)||d.employees||[];ap=src.appointmentTotals(await src.appointmentPeriod(r.start,r.end),callers,r.start,r.end);}
+   if(!isRh()&&src?.dailyTotals){daily=src.dailyTotals(r.start,r.end,d);monthDaily=src.dailyTotals(m.start,m.end,d);}
+   if(!isRh()&&src?.appointmentPeriod&&src?.appointmentTotals){const callers=src.activeCallersForPeriod?.(d,r.start,r.end)||d.employees||[];ap=src.appointmentTotals(await src.appointmentPeriod(r.start,r.end),callers,r.start,r.end);}
   }catch(e){console.warn("Phase 9 KPI:",e);}
-  let target=monthTarget();
+  let target=isDir()?monthTarget():null;
   if(target==null)try{const o=await src?.officialTargets?.(m.start,endMonth(today()),"company");const row=(o||[]).find(x=>x.metric_key==="openings");target=row?.target_value==null?null:Number(row.target_value);if(target!=null)sessionStorage.setItem("cc-p9-target-"+today().slice(0,7),String(target));}catch{}
   const employees=d.employees||[];
   snapshot={range:r,daily,monthDaily,appointments:ap,target,employees,active:employees.filter(e=>!e.archivedAt&&!/archiv|parti|inactif|pause/i.test(String(e.status||""))).length};
