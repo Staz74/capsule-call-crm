@@ -35,6 +35,9 @@ create table if not exists public.crm_brokerlink_appointment_sync (
   covered_from date not null,
   covered_to date not null,
   last_success_at timestamptz not null,
+  last_attempt_at timestamptz not null default now(),
+  last_failure_at timestamptz,
+  last_failure_code integer,
   appointment_count integer not null check (appointment_count >= 0),
   mapped_callers integer not null check (mapped_callers >= 0),
   unmapped_callers integer not null check (unmapped_callers >= 0),
@@ -103,6 +106,8 @@ returns table (
   covered_from date,
   covered_to date,
   last_success_at timestamptz,
+  last_failure_at timestamptz,
+  last_failure_code integer,
   unmapped_callers integer,
   unmapped_counselors integer,
   honored bigint,
@@ -199,6 +204,7 @@ as $function$
   )
   select
     'sync', null, s.covered_from, s.covered_to, s.last_success_at,
+    s.last_failure_at, s.last_failure_code,
     s.unmapped_callers, s.unmapped_counselors,
     0::bigint,0::bigint,0::bigint,0::bigint,0::bigint,0::bigint,0::bigint,0::bigint,0::bigint,'{}'::jsonb
   from sync_row s
