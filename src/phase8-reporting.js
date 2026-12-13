@@ -22,6 +22,7 @@
   const attendees = new Map();
   let meetings = [], preparations = [], commitments = [], tasks = [], quests = [], selectedId = "", busy = false;
   const initializedPreparations = new Set();
+  let realtimeChannel=null,realtimeRenderTimer=0;
 
   function mountStyle() {
     if ($("#ccPhase8Style")) return;
@@ -46,16 +47,25 @@
     if (!host) { host = document.createElement("section"); host.id = "ccPhase8Meetings"; host.className = "cc-p8"; const before = $(".report-actions-grid",screen); screen.insertBefore(host,before || screen.firstChild); }
     return host;
   }
+  function queueRealtimeRender(){clearTimeout(realtimeRenderTimer);realtimeRenderTimer=setTimeout(()=>void render(),350);}
+  function subscribeRealtime(){
+    const client=db();if(!client?.channel||realtimeChannel)return;
+    realtimeChannel=client.channel("phase8-meeting-reporting")
+      .on("postgres_changes",{event:"*",schema:"public",table:"crm_phase8_meetings"},queueRealtimeRender)
+      .on("postgres_changes",{event:"*",schema:"public",table:"crm_phase8_preparations"},queueRealtimeRender)
+      .on("postgres_changes",{event:"*",schema:"public",table:"crm_phase8_commitments"},queueRealtimeRender)
+      .subscribe();
+  }
   function syncAgendaMirror(m) {
     const key = "capsule_meetings"; let rows=[];
     try { rows=JSON.parse(localStorage.getItem(key)||"[]"); if(!Array.isArray(rows))rows=[]; } catch { rows=[]; }
     const id=String(m.agenda_event_id||`phase8:${m.id}`), ix=rows.findIndex(x=>String(x.id)===id || String(x.weeklyMeetingId)===String(m.id));
-    if(m.status==="cancelled"){localStorage.setItem(key,JSON.stringify(rows.filter(x=>String(x.id)!==id&&String(x.weeklyMeetingId)!==String(m.id))));return;}
+    if(m.status==="cancelled"){const next=rows.filter(x=>String(x.id)!==id&&String(x.weeklyMeetingId)!==String(m.id));if(next.length!==rows.length){localStorage.setItem(key,JSON.stringify(next));void window.crmFlushState?.("meetings");}return;}
     const date=new Intl.DateTimeFormat("sv-SE",{timeZone:m.time_zone||"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(m.scheduled_at));
     const time=new Intl.DateTimeFormat("en-GB",{timeZone:m.time_zone||"Europe/Zurich",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(m.scheduled_at));
     const row={id,title:"Réunion hebdomadaire · Reporting",kind:"Réunion hebdomadaire",meetingType:"weekly_reporting",weeklyMeetingId:m.id,date,time,employee:"Anna · Myriam · Sahra · Direction",summary:"Préparations et compte rendu dans Rapports & réunions.",status:m.status==="completed"?"completed":"planned",owner:"Direction"};
-    if(ix>=0)rows[ix]={...rows[ix],...row};else rows.push(row);
-    localStorage.setItem(key,JSON.stringify(rows));
+    if(ix>=0){const next={...rows[ix],...row};if(JSON.stringify(rows[ix])===JSON.stringify(next))return;rows[ix]=next;}else rows.push(row);
+    localStorage.setItem(key,JSON.stringify(rows));void window.crmFlushState?.("meetings");
   }
   function countByDate(rows, key, start, end) { return (rows||[]).filter(r=>String(r.date||"").slice(0,10)>=start&&String(r.date||"").slice(0,10)<=end).reduce((n,r)=>n+(Number(r[key])||0),0); }
   function weekStart(date) { const d=new Date(date+"T12:00:00Z"),day=d.getUTCDay()||7;d.setUTCDate(d.getUTCDate()-day+1);return d.toISOString().slice(0,10); }
@@ -263,9 +273,9 @@
     if(["rh","responsable_formation"].includes(role())){$(".report-actions-grid",screen)?.setAttribute("hidden","");$("#reportsHistory")?.closest(".panel")?.setAttribute("hidden","");}
     screen.addEventListener("submit",e=>{handleSubmit(e).catch(err=>{console.error(err);window.crmToast?.(err.message||"Échec de l’enregistrement.");});});
     screen.addEventListener("click",e=>{click(e).catch(err=>{console.error(err);window.crmToast?.(err.message||"Échec de l’action.");});});
-    window.addEventListener("cc:crm-cloud-ready",()=>void render());
+    window.addEventListener("cc:crm-cloud-ready",()=>{subscribeRealtime();void render();});
     window.addEventListener("cc:kpi-updated",()=>{if(selectedId)void kpiSnapshot().then(s=>{kpiLive=s;});});
-    if(window.crmCloudIsReady?.())void render();
+    if(window.crmCloudIsReady?.()){subscribeRealtime();void render();}
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
 })();
