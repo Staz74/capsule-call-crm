@@ -509,6 +509,7 @@
     window.clearTimeout(taskRefreshTimer);
     taskRefreshTimer=window.setTimeout(()=>{lastCardSignature="";void fetchTasks()},300);
   }
+  window.ccPhase3DashboardTasks = () => tasks.map(t => ({ id:t.id, title:t.title, status:t.status, due_at:t.due_at, assigned_to_role:t.assigned_to_role, assigned_to_profile_id:t.assigned_to_profile_id, task_type:t.task_type, priority:t.priority, origin:t.origin, completed_at:t.completed_at, quest_id:t.quest_id }));
   window.ccRefreshPhase3Tasks=refresh;
   window.ccOpenTaskCreateForQuest=questId=>void openCreateTask(String(questId||""));
   window.addEventListener("cc:crm-cloud-ready",()=>{isolateRecruitmentRole();window.setTimeout(()=>{if(canUse())void refresh()},500)});
