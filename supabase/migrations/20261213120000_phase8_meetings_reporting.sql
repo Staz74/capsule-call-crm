@@ -1,3 +1,29 @@
+-- Keep the shared module configuration aligned with the reports access required by Phase 8.
+-- Preserve every existing role permission; grant only the reports module to RH and Formation/Qualité.
+update public.crm_state
+set payload = jsonb_set(
+  coalesce(payload, '{}'::jsonb),
+  '{moduleAccess}',
+  coalesce(payload->'moduleAccess', '{}'::jsonb) || jsonb_build_object(
+    'rh', case
+      when jsonb_typeof(payload #> '{moduleAccess,rh}')='array' then
+        case when (payload #> '{moduleAccess,rh}') ? 'reports'
+          then payload #> '{moduleAccess,rh}'
+          else (payload #> '{moduleAccess,rh}') || '["reports"]'::jsonb end
+      else '["candidates","recruitment","contracts","formationAgenda","tasks","quests","reports"]'::jsonb
+    end,
+    'responsable_formation', case
+      when jsonb_typeof(payload #> '{moduleAccess,responsable_formation}')='array' then
+        case when (payload #> '{moduleAccess,responsable_formation}') ? 'reports'
+          then payload #> '{moduleAccess,responsable_formation}'
+          else (payload #> '{moduleAccess,responsable_formation}') || '["reports"]'::jsonb end
+      else '["dashboard","employees","profile","onboarding","performance","quality","tasks","formationAgenda","quests","reports"]'::jsonb
+    end
+  ),
+  true
+)
+where state_key='appPermissions';
+
 create table if not exists public.crm_phase8_meetings (
   id uuid primary key default gen_random_uuid(),
   series_key uuid not null,
