@@ -174,6 +174,7 @@
  window.addEventListener("cc:kpi-updated",()=>schedule(true));
  window.addEventListener("cc:phase3-tasks-updated",()=>schedule(true));
  window.addEventListener("cc:recruitment-data-updated",()=>schedule(true));
+ window.addEventListener("cc:phase9-sources-updated",()=>schedule(true));
  window.addEventListener("focus",()=>{if(document.visibilityState!=="hidden"&&$("#screen-dashboard.active"))schedule(false);});
  if(window.crmCloudIsReady?.())setTimeout(()=>{navReady=false;draw();void refresh();},0);
 })();
