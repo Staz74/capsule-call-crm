@@ -107,6 +107,12 @@
     ccPhase8LoadPromise=new Promise((resolve,reject)=>{const script=document.createElement("script");script.src="./src/phase8-reporting.js?v=20261213";script.onload=resolve;script.onerror=()=>reject(new Error("Phase 8 reporting failed to load"));document.head.append(script);});
     return ccPhase8LoadPromise;
   }
-  window.addEventListener("cc:crm-cloud-ready",()=>void ensureCcPhase8Reporting().catch(console.error));
-  if(window.crmCloudIsReady?.())void ensureCcPhase8Reporting().catch(console.error);
+  let ccPhase9DashboardPromise;
+  function ensureCcPhase9Dashboard(){
+    if(ccPhase9DashboardPromise)return ccPhase9DashboardPromise;
+    ccPhase9DashboardPromise=ensureCcPhase8Reporting().then(()=>new Promise((resolve,reject)=>{if(window.ccPhase9DashboardLoaded)return resolve();const script=document.createElement("script");script.src="./src/phase9-dashboard.js?v=20261213-phase9";script.onload=resolve;script.onerror=()=>reject(new Error("Phase 9 dashboard failed to load"));document.head.append(script);}));
+    return ccPhase9DashboardPromise;
+  }
+  window.addEventListener("cc:crm-cloud-ready",()=>void ensureCcPhase9Dashboard().catch(console.error));
+  if(window.crmCloudIsReady?.())void ensureCcPhase9Dashboard().catch(console.error);
 })();
