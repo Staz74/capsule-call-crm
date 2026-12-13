@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
-import { autonomousRanks as ranks, counselorTiers, rankFor, counselorTierFor, dailyProductionAdjustment, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "./payroll-calculations.ts";
+import { autonomousRanks as ranks, counselorTiers, rankFor, counselorTierFor, dailyProductionAdjustment, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../_shared/payroll-calculations.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",

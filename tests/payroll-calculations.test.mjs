@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autonomousRanks, counselorTiers, rankFor, counselorTierFor, dailyProductionAdjustment, salaryBeforeCoefficient, salaryAfterCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../supabase/functions/payroll-overview/payroll-calculations.ts";
+import { autonomousRanks, counselorTiers, rankFor, counselorTierFor, dailyProductionAdjustment, salaryBeforeCoefficient, salaryAfterCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../supabase/functions/_shared/payroll-calculations.ts";
 
 test("autonomous rank thresholds and coefficients", () => {
   const cases = [[0,"IRON",.25],[4,"IRON",.25],[5,"GOLD",.5],[9,"GOLD",.5],[10,"DIAMOND",.75],[14,"DIAMOND",.75],[15,"MASTER",.9],[19,"MASTER",.9],[20,"CHALLENGER",1]];
