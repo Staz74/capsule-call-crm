@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
+import { autonomousRanks as ranks, counselorTiers, rankFor, counselorTierFor, dailyProductionAdjustment, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "./payroll-calculations.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -48,14 +49,6 @@ const callAliases = ["appels_passes", "appels", "calls_made", "calls", "call_cou
 const appointmentAliases = ["rdv_pris", "rendez_vous", "appointments", "appointment_count", "nombre_rdv", "nb_rdv", "total_rdv"];
 const openingAliases = ["ouverture_validee", "ouvertures_validees", "ouverture_confirmee", "ouvertures_confirmees", "signature_confirmee", "signatures_confirmees", "signatures_validees", "ouvertures_lpp", "signatures_lca", "confirmed_signatures", "validated_signatures", "signed_accounts", "signatures", "openings", "validated_openings"];
 const loginAliases = ["premiere_connexion", "first_login", "heure_premiere_connexion", "h_1ere_co", "first_connection", "première connexion"];
-const ranks = [
-  { name: "IRON", min: 0, coefficient: 0.25 },
-  { name: "GOLD", min: 5, coefficient: 0.50 },
-  { name: "DIAMOND", min: 10, coefficient: 0.75 },
-  { name: "MASTER", min: 15, coefficient: 0.90 },
-  { name: "CHALLENGER", min: 20, coefficient: 1 }
-];
-const rankFor = (openings: number) => ranks.slice().reverse().find(rank => openings >= rank.min) || ranks[0];
 const legacyFixedRate = 4973.69;
 function legacyFixedForNovember(employee: Record<string, any>, _historyEntries: any[], month: string) {
   const empty = { days: 0, euros: 0, rate: legacyFixedRate, amount: 0 };
@@ -132,7 +125,7 @@ function summarizeFormerEmployee(employee: Record<string, any>, rows: any[], mon
   };
 }
 
-function summarizeEmployee(employee: Record<string, any>, rows: any[], attendance: Record<string, any>, salaryRules: Record<string, any>, onboardingHistory: Record<string, any>, salaryAdjustments: any[], qualityHistory: any[], appointmentReviewHistory: any[], month: string, todayDate: string, departureDateOverride?: string | null, prorateBase = false) {
+function summarizeEmployee(employee: Record<string, any>, rows: any[], attendance: Record<string, any>, salaryRules: Record<string, any>, onboardingHistory: Record<string, any>, salaryAdjustments: any[], qualityHistory: any[], appointmentReviewHistory: any[], month: string, todayDate: string, appointmentFacts: any[] = [], ledgerAdjustments: any[] = [], departureDateOverride?: string | null, prorateBase = false) {
   const monthStart = month + "-01";
   const monthLastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
   const forcedLastDay = dateOf(departureDateOverride);
@@ -141,16 +134,16 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
   const configured = {
     base: month === "2026-11" ? 1500000 : money(salaryRules.base, 2000000),
     rdvTarget: money(salaryRules.rdvTarget, 3),
-    rdv0: money(salaryRules.rdv0),
-    rdv1: money(salaryRules.rdv1),
-    rdv2: money(salaryRules.rdv2),
+    rdv0: money(salaryRules.rdv0, 60000),
+    rdv1: money(salaryRules.rdv1, 40000),
+    rdv2: money(salaryRules.rdv2, 20000),
     lateGreen: money(salaryRules.lateGreen),
     lateOrange: money(salaryRules.lateOrange),
     lateRed: money(salaryRules.lateRed),
     absenceHalf: money(salaryRules.absenceHalf),
     absenceFull: money(salaryRules.absenceFull),
     rdvBonusPerExtra: money(salaryRules.rdvBonusPerExtra, 10000),
-    invalidAppointment: money(salaryRules.invalidAppointment, 30000)
+    invalidAppointment: 20000
   };
   const names = new Set([employee.name, employee.brokerlinkAccountName, employee.brokerlinkId].filter(Boolean).map(normalize));
   const emails = new Set([employee.brokerlinkEmail, employee.brokerlink_email, employee.email_brokerlink].filter(Boolean).map((value: unknown) => String(value).trim().toLowerCase()));
@@ -220,13 +213,21 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
   }
 
   const absenceDays = new Set(absences.map((item: any) => dateOf(item.date)));
-  const rdvAmount = (count: number) => count >= configured.rdvTarget ? 0 : count === 2 ? configured.rdv2 : count === 1 ? configured.rdv1 : configured.rdv0;
+  const statsDates = new Set(matchedRows.map((row: any) => dateOf(field(row, dateAliases))).filter(Boolean));
+  const expectedStatsStart = [monthStart, malusStart, dateOf(employee.actualStart || employee.date)].filter(Boolean).sort().at(-1) || monthStart;
+  const statsThrough = todayDate <= lastDay ? new Date(Date.parse(todayDate + "T00:00:00Z") - 86400000).toISOString().slice(0,10) : lastDay;
+  const missingDailyStatsDates: string[] = [];
+  for (let cursor = expectedStatsStart; cursor <= statsThrough; cursor = new Date(Date.parse(cursor + "T00:00:00Z") + 86400000).toISOString().slice(0,10)) {
+    if (isWorkday(cursor) && !absenceDays.has(cursor) && !statsDates.has(cursor)) missingDailyStatsDates.push(cursor);
+  }
+  const rdvAmount = (count: number) => dailyProductionAdjustment(count, configured);
   let productionMalus = 0, lateMalus = 0, absenceMalus = 0, invalidAppointmentMalus = 0, totalBonuses = 0;
   const maluses: any[] = [], bonuses: any[] = [];
   for (const [date, count] of [...workdayAppointments.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (date < malusStart || date >= todayDate || absenceDays.has(date)) continue;
-    if (count < configured.rdvTarget) {
-      const amount = rdvAmount(count);
+    const adjustment = rdvAmount(count);
+    if (adjustment < 0) {
+      const amount = Math.abs(adjustment);
       productionMalus += amount;
       maluses.push({ date, detail: count + " rendez-vous sur " + configured.rdvTarget, amount });
     }
@@ -265,33 +266,34 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     const sameEmployee = linkedId != null ? String(linkedId) === String(employee.id) : normalize(item?.employee || item?.collaborator || item?.name) === normalize(employee.name);
     return sameEmployee && String(item?.status || "").toLowerCase() === "invalid" && date >= malusStart && date <= lastDay;
   });
-  const seenInvalidReviews = new Set<string>();
-  for (const [index, item] of employeeReviews.entries()) {
-    const key = String(item?.id ?? item?.uuid ?? item?.createdAt ?? (dateOf(item?.date) + "-" + index));
-    if (seenInvalidReviews.has(key)) continue;
-    seenInvalidReviews.add(key);
-    const date = dateOf(item?.date || item?.completedAt || item?.createdAt);
+  const invalidReviewEvents = dedupeAppointmentReviews([
+    ...employeeReviews.map((item: any) => ({ ...item, __source: "Écoute" })),
+    ...appointmentReviewEntries.map((item: any) => ({ ...item, __source: "Contrôle qualité" }))
+  ]);
+  const invalidAppointmentDetails: any[] = [];
+  for (const item of invalidReviewEvents) {
+    const appointmentId = String(item?.brokerlinkAppointmentId ?? item?.appointmentId ?? item?.appointment_id ?? "");
+    const date = dateOf(item?.date || item?.completedAt || item?.createdAt || item?.created_at);
     invalidAppointmentMalus += configured.invalidAppointment;
-    maluses.push({ date, detail: "Rendez-vous non valable · après écoute", amount: configured.invalidAppointment });
-  }
-  for (const [index, item] of appointmentReviewEntries.entries()) {
-    const key = String(item?.id ?? item?.uuid ?? (dateOf(item?.date) + "-appointment-" + index));
-    if (seenInvalidReviews.has(key)) continue;
-    seenInvalidReviews.add(key);
-    const date = dateOf(item?.date || item?.completedAt || item?.createdAt);
-    invalidAppointmentMalus += configured.invalidAppointment;
-    maluses.push({ date, detail: "Rendez-vous non valable · après contrôle", amount: configured.invalidAppointment });
+    invalidAppointmentDetails.push({ appointmentId: appointmentId || null, date, amount: configured.invalidAppointment, source: String(item.__source), author: item?.reviewedBy || item?.reviewed_by || item?.createdBy || item?.created_by || null, reason: String(item?.reason || item?.note || "") });
+    maluses.push({ date, appointmentId: appointmentId || null, detail: "Rendez-vous non valable · après " + String(item.__source).toLowerCase(), amount: configured.invalidAppointment });
   }
   for (const [date, count] of [...workdayAppointments.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    if (date < malusStart || date > lastDay || absenceDays.has(date) || count <= configured.rdvTarget) continue;
-    const extraAppointments = count - configured.rdvTarget;
-    const amount = extraAppointments * configured.rdvBonusPerExtra;
+    if (date < malusStart || date > lastDay || absenceDays.has(date)) continue;
+    const amount = rdvAmount(count);
     if (amount <= 0) continue;
     totalBonuses += amount;
     bonuses.push({ date, amount });
   }
 
-  const totalDeductions = productionMalus + lateMalus + absenceMalus + invalidAppointmentMalus;
+  const appointmentStatuses = (Array.isArray(appointmentFacts) ? appointmentFacts : []).filter((item: any) => String(item.caller_employee_id ?? "") === String(employee.id) && String(item.appointment_date ?? "") >= monthStart && String(item.appointment_date ?? "") <= lastDay);
+  const honoredAppointmentStatuses = new Set(["effectue_signe","effectue_non_signe","non_argumente","effectue_delai"]);
+  const honoredAppointments = appointmentStatuses.filter((item: any) => honoredAppointmentStatuses.has(String(item.status_value ?? "").toLowerCase()));
+  const noShowAppointments = appointmentStatuses.filter((item: any) => String(item.status_value ?? "").toLowerCase() === "lapin");
+  const unknownAppointmentStatuses = appointmentStatuses.filter((item: any) => !honoredAppointmentStatuses.has(String(item.status_value ?? "").toLowerCase()) && !["lapin","deplace","pending","annule"].includes(String(item.status_value ?? "").toLowerCase()));
+  const presenceBonus = honoredAppointments.length * 10000;
+  const noShowMalus = noShowAppointments.length * 10000;
+  const totalDeductions = productionMalus + lateMalus + absenceMalus + invalidAppointmentMalus + noShowMalus;
   const salaryPeriodStart = month === "2026-11" ? "2026-11-10" : monthStart;
   const calendarDays = (start: string, end: string) => {
     if (!start || !end || end < start) return 0;
@@ -304,7 +306,10 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
   const salaryBaseProrated = prorateBase
     ? salaryBasePeriodDays ? Math.round(configured.base * salaryBaseProrataDays / salaryBasePeriodDays) : 0
     : configured.base;
-  const salaryBeforeRank = Math.max(0, salaryBaseProrated - totalDeductions + totalBonuses);
+  const salaryAdjustmentsLedger = (Array.isArray(ledgerAdjustments) ? ledgerAdjustments : []).filter((item: any) => String(item.employee_id) === String(employee.id));
+  const manualAdjustmentTotal = salaryAdjustmentsLedger.reduce((sum: number, item: any) => sum + Number(item.amount || 0), 0);
+  const totalPayrollBonuses = totalBonuses + presenceBonus;
+  const salaryBeforeRank = salaryBeforeCoefficient(salaryBaseProrated, totalPayrollBonuses, totalDeductions);
   const currentRank = hasSignatureData ? rankFor(signatures) : null;
   const currentRankIndex = currentRank ? ranks.findIndex(rank => rank.name === currentRank.name) : -1;
   const nextRank = currentRankIndex >= 0 ? ranks[currentRankIndex + 1] || null : null;
@@ -314,9 +319,9 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
   const legacyCommissionDetails = salaryAdjustmentsForEmployee(salaryAdjustments, employee.id, month);
   const legacyCommission = legacyCommissionDetails.reduce((sum: number, item: any) => sum + item.amount, 0);
   const calculatedSalary = currentRank
-    ? Math.round(salaryBeforeRank * currentRank.coefficient) + legacyFixed.amount + legacyCommission
+    ? Math.round(salaryBeforeRank * currentRank.coefficient) + legacyFixed.amount + legacyCommission + manualAdjustmentTotal
     : employee.archivedAt && salaryBaseProrated === 0 ? legacyFixed.amount + legacyCommission : null;
-  const nextRankSalary = nextRank ? Math.round(salaryBeforeRank * nextRank.coefficient) + legacyFixed.amount + legacyCommission : null;
+  const nextRankSalary = nextRank ? Math.round(salaryBeforeRank * nextRank.coefficient) + legacyFixed.amount + legacyCommission + manualAdjustmentTotal : null;
   const productionEntry = onboardingEntries.find((entry: any) => normalize(Array.isArray(entry) ? entry[1] : entry?.title || entry?.label).includes("entree en production"));
   const beginnerSince = dateOf(employee.beginnerSince || employee.productionStartedAt || employee.statusChangedAt || (Array.isArray(productionEntry) ? productionEntry[0] : productionEntry?.date || productionEntry?.createdAt));
   return {
@@ -327,10 +332,21 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     callsMade: hasCallData ? callsMade : null,
     appointments: hasAppointmentData ? appointments : null,
     signatures: hasSignatureData ? signatures : null,
-    bonus: totalBonuses,
+    bonus: totalPayrollBonuses,
     malus: totalDeductions,
+    manualAdjustments: manualAdjustmentTotal,
+    manualAdjustmentDetails: salaryAdjustmentsLedger.map((item: any) => ({ amount: Number(item.amount), currency: item.currency, reason: item.reason, sourcePeriod: item.source_period, sourceEventId: item.source_event_id, createdAt: item.created_at })),
+    appointmentEvents: { honored: honoredAppointments.map((item: any) => ({ appointmentId: item.brokerlink_appointment_id, date: item.appointment_date, amount: 10000 })), noShow: noShowAppointments.map((item: any) => ({ appointmentId: item.brokerlink_appointment_id, date: item.appointment_date, amount: 10000 })), qualityRefusals: invalidAppointmentDetails },
+    bonusBreakdown: { production: totalBonuses, honoredAppointments: presenceBonus },
+    malusBreakdown: { production: productionMalus, lateness: lateMalus, absence: absenceMalus, noShow: noShowMalus, quality: invalidAppointmentMalus },
+    bonusEvents: [...bonuses.map((item: any) => ({ ...item, type: "production" })), ...honoredAppointments.map((item: any) => ({ appointmentId: item.brokerlink_appointment_id, date: item.appointment_date, amount: 10000, type: "honored" }))],
+    malusEvents: maluses,
+    honoredAppointmentCount: honoredAppointments.length,
+    noShowAppointmentCount: noShowAppointments.length,
     baseSalary: configured.base,
     salaryBaseProrated,
+    salaryBaseBeforeCoefficient: salaryBeforeRank,
+    formula: "(base + primes - malus) × coefficient",
     salaryProrataDays: prorateBase ? salaryBaseProrataDays : null,
     salaryProrataPeriodDays: prorateBase ? salaryBasePeriodDays : null,
     isFormer: Boolean(employee.archivedAt),
@@ -348,8 +364,11 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     nextRankCoefficient: nextRank?.coefficient ?? null,
     nextRankSalary,
     hasKpiData: hasAppointmentData || hasSignatureData,
-    bonusDetails: bonuses.length,
-    malusDetails: maluses.length,
+    bonusDetails: bonuses.length + honoredAppointments.length,
+    malusDetails: maluses.length + noShowAppointments.length,
+    appointmentStatusUnknownCount: unknownAppointmentStatuses.length,
+    completeness: payrollCompleteness({ hasAppointments: hasAppointmentData, hasOpenings: hasSignatureData, unknownStatuses: unknownAppointmentStatuses.length, missingDailyDays: missingDailyStatsDates.length, syncCoverageComplete: true }),
+    missingDailyStatsDates,
     productionDays: appointmentsByDate.size
   };
 }
@@ -375,8 +394,8 @@ Deno.serve(async (request: Request) => {
     const { data: profile, error: profileError } = await admin.from("crm_profiles")
       .select("id,role,is_active").eq("id", user.id).maybeSingle();
     if (profileError) throw profileError;
-    if (!profile?.is_active || profile.role !== "admin" || user.app_metadata?.role !== "admin") {
-      return json({ error: "Accès réservé à l’administrateur." }, 403);
+    if (!profile?.is_active || !["admin","imperator"].includes(profile.role) || user.app_metadata?.role !== profile.role) {
+      return json({ error: "Accès réservé à la direction." }, 403);
     }
 
     const body = await request.json().catch(() => ({}));
@@ -427,6 +446,97 @@ Deno.serve(async (request: Request) => {
       return true;
     });
     const rows = Array.isArray(state.kpiRows) ? state.kpiRows : [];
+    const payMonthStart = month + "-01";
+    const { data: periodRecord, error: periodError } = await admin.from("crm_payroll_periods").select("period_status,snapshot,source_fingerprint,revision,verified_at,closed_at").eq("pay_month", payMonthStart).maybeSingle();
+    if (periodError) throw periodError;
+    if (periodRecord?.period_status === "closed" && periodRecord.snapshot && typeof periodRecord.snapshot === "object") {
+      if (body.action === "append_adjustment" || body.action === "append_event") {
+        return json({ error: "La période est clôturée. Enregistre la correction sur une période ultérieure en indiquant la période d’origine." }, 409);
+      }
+      return json({ ...periodRecord.snapshot, period: { status: "closed", verifiedAt: periodRecord.verified_at, closedAt: periodRecord.closed_at, revision: periodRecord.revision }, fromSnapshot: true });
+    }
+    if (body.action === "append_adjustment") {
+      const employeeId = String(body.employeeId ?? "").trim();
+      const amount = Number(body.amount);
+      const currency = String(body.currency ?? "MGA").toUpperCase();
+      const reason = String(body.reason ?? "").trim();
+      const idempotencyKey = String(body.idempotencyKey ?? "").trim();
+      const sourcePeriod = typeof body.sourcePeriod === "string" && /^\\d{4}-(0[1-9]|1[0-2])$/.test(body.sourcePeriod) ? body.sourcePeriod + "-01" : null;
+      if (!employeeId || !Number.isFinite(amount) || amount === 0 || !/^[A-Z]{3}$/.test(currency) || reason.length < 3 || reason.length > 1000 || idempotencyKey.length < 8 || idempotencyKey.length > 160) {
+        return json({ error: "Ajustement incomplet : collaborateur, montant signé, devise, motif et clé anti-doublon sont requis." }, 400);
+      }
+      if (sourcePeriod && payMonthStart <= sourcePeriod) return json({ error: "Après clôture, la correction doit être inscrite dans un mois ultérieur." }, 409);
+      const { data: existing, error: existingError } = await admin.from("crm_payroll_periods").select("period_status").eq("pay_month", payMonthStart).maybeSingle();
+      if (existingError) throw existingError;
+      if (existing?.period_status === "closed") return json({ error: "La période est clôturée. Inscris la correction au mois suivant avec sa période d’origine." }, 409);
+      const employee = [...allEmployees, ...archivedEmployees].find((item: any) => String(item?.id) === employeeId);
+      const employeeTermQuery = await admin.from("crm_payroll_contract_terms").select("person_name,currency").eq("employee_id", employeeId).limit(1).maybeSingle();
+      if (employeeTermQuery.error) throw employeeTermQuery.error;
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(employeeId);
+      const profileTermQuery = !employee && isUuid
+        ? await admin.from("crm_payroll_contract_terms").select("person_name,currency").eq("profile_id", employeeId).limit(1).maybeSingle()
+        : { data: null, error: null };
+      if (profileTermQuery.error) throw profileTermQuery.error;
+      const term = employeeTermQuery.data || profileTermQuery.data;
+      const personName = String(employee?.name || term?.person_name || "").trim();
+      if (!personName) return json({ error: "Collaborateur introuvable dans les fiches ou les contrats." }, 404);
+      const expectedCurrency = employee ? "MGA" : String(term?.currency || "");
+      if (currency !== expectedCurrency) return json({ error: "La devise de l’ajustement ne correspond pas à la rémunération de cette personne." }, 400);
+      const { data: inserted, error: insertError } = await admin.from("crm_payroll_adjustments").insert({
+        employee_id: employeeId, person_name: personName, pay_month: payMonthStart, amount, currency, reason,
+        source_period: sourcePeriod, source_event_id: String(body.sourceEventId ?? "").trim() || null,
+        idempotency_key: idempotencyKey, created_by: user.id
+      }).select("id").single();
+      if (insertError?.code === "23505") return json({ ok: true, duplicate: true });
+      if (insertError) throw insertError;
+      return json({ ok: true, adjustmentId: inserted.id });
+    }
+    if (body.action === "append_event") {
+      const employeeId = String(body.employeeId ?? "").trim();
+      const eventType = String(body.eventType ?? "").trim();
+      const eventDate = dateOf(body.eventDate);
+      const activity = String(body.activity ?? "").trim().slice(0, 120);
+      const eventStatus = String(body.eventStatus ?? "").trim();
+      const sourceReference = String(body.sourceReference ?? "").trim();
+      const justification = String(body.justification ?? "").trim();
+      if (!employeeId || !["transversal_appointment","counselor_opening"].includes(eventType) || !eventDate || eventDate < payMonthStart
+        || eventDate > new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5,7)), 0)).toISOString().slice(0,10)
+        || !activity || !sourceReference || sourceReference.length > 160 || justification.length < 3 || justification.length > 1000) {
+        return json({ error: "Événement incomplet : collaborateur, période, activité, référence et justification sont requis." }, 400);
+      }
+      const allowedStatuses = eventType === "transversal_appointment" ? ["honored","pending","cancelled"] : ["confirmed","pending","cancelled"];
+      if (!allowedStatuses.includes(eventStatus)) return json({ error: "Statut d’événement non autorisé." }, 400);
+      const employee = [...allEmployees, ...archivedEmployees].find((item: any) => String(item?.id) === employeeId);
+      if (!employee || !normalize(employee.role).includes("conseiller")) return json({ error: "Collaborateur conseiller introuvable." }, 404);
+      const insert = await admin.from("crm_payroll_manual_events").insert({
+        employee_id: employeeId, person_name: String(employee.name || ""), event_type: eventType,
+        event_date: eventDate, activity, event_status: eventStatus, source_reference: sourceReference,
+        justification, created_by: user.id
+      }).select("id").single();
+      if (insert.error?.code === "23505") return json({ ok: true, duplicate: true });
+      if (insert.error) throw insert.error;
+      return json({ ok: true, eventId: insert.data.id });
+    }
+    const monthEndDate = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    const [
+      appointmentResult, appointmentSyncResult, ledgerResult, contractTermsResult, manualEventsResult, qualityRuleVersionsResult
+    ] = await Promise.all([
+      admin.from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,counselor_employee_id,booked_date,appointment_date,status_value,status_label").gte("appointment_date", payMonthStart).lte("appointment_date", monthEndDate),
+      admin.from("crm_brokerlink_appointment_sync").select("covered_from,covered_to,last_success_at,unmapped_callers,unmapped_counselors").eq("scope", "LPP").maybeSingle(),
+      admin.from("crm_payroll_adjustments").select("employee_id,person_name,pay_month,amount,currency,reason,source_period,source_event_id,created_at").eq("pay_month", payMonthStart),
+      admin.from("crm_payroll_contract_terms").select("profile_id,employee_id,person_name,category,currency,monthly_amount,effective_from,effective_to,details").lte("effective_from", monthEndDate).or("effective_to.is.null,effective_to.gte." + payMonthStart),
+      admin.from("crm_payroll_manual_events").select("employee_id,person_name,event_type,event_date,activity,event_status,source_reference,justification,created_by,created_at").gte("event_date", payMonthStart).lte("event_date", monthEndDate),
+      admin.from("crm_payroll_rule_versions").select("version,effective_from,effective_to,rules").eq("rule_key", "quality_rejected_appointment").lte("effective_from", monthEndDate).or("effective_to.is.null,effective_to.gte." + payMonthStart)
+    ]);
+    for (const result of [appointmentResult, appointmentSyncResult, ledgerResult, contractTermsResult, manualEventsResult, qualityRuleVersionsResult]) if (result.error) throw result.error;
+    const appointmentFacts = appointmentResult.data || [];
+    const appointmentSync = appointmentSyncResult.data || null;
+    const ledgerAdjustments = ledgerResult.data || [];
+    const contractTerms = contractTermsResult.data || [];
+    const manualPayrollEvents = manualEventsResult.data || [];
+    const qualityRuleVersions = qualityRuleVersionsResult.data || [];
+    const qualityPenalty = qualityPenaltyForMonth(month, qualityRuleVersions);
+    const qualityPenaltyAmount = qualityPenalty.amount;
     const formerEntries = formerEligible.map((employee: any) => summarizeFormerEmployee(employee, rows, month, salaryAdjustments))
       .sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
     const attendanceKeys = [...new Set([...eligible, ...formerPayrollEligible].map((employee: any) => "local:cc_attendance_" + employee.id))];
@@ -437,7 +547,7 @@ Deno.serve(async (request: Request) => {
       attendanceRows = data || [];
     }
     const attendanceByKey = new Map(attendanceRows.map(row => [row.state_key, row.payload]));
-    const salaryRules = state.controlRules?.salary && typeof state.controlRules.salary === "object" ? state.controlRules.salary : {};
+    const salaryRules = { ...(state.controlRules?.salary && typeof state.controlRules.salary === "object" ? state.controlRules.salary : {}), invalidAppointment: qualityPenaltyAmount };
     const qualityHistory = Array.isArray(state.qualityHistory) ? state.qualityHistory : [];
     const appointmentReviewHistory = Array.isArray(state.appointmentReviewHistory) ? state.appointmentReviewHistory : [];
     const onboardingHistory = state.onboardingHistory && typeof state.onboardingHistory === "object" ? state.onboardingHistory : {};
@@ -452,7 +562,7 @@ Deno.serve(async (request: Request) => {
     const entries = eligible.map((employee: any) => {
       const key = "local:cc_attendance_" + employee.id;
       const attendance = attendanceByKey.get(key);
-      return summarizeEmployee(employee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(employee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate);
+      return summarizeEmployee(employee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(employee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate, appointmentFacts, ledgerAdjustments);
     }).sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
     const formerPayrollEntries = formerPayrollEligible.map((employee: any) => {
       const category = statusCategory(employee);
@@ -460,17 +570,93 @@ Deno.serve(async (request: Request) => {
       const key = "local:cc_attendance_" + employee.id;
       const attendance = attendanceByKey.get(key);
       return {
-        ...summarizeEmployee(archivedEmployee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(archivedEmployee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate, dateOf(employee.archivedAt), true),
+        ...summarizeEmployee(archivedEmployee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(archivedEmployee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate, appointmentFacts, ledgerAdjustments, dateOf(employee.archivedAt), true),
         isFormer: true,
         departureDate: dateOf(employee.archivedAt)
       };
     }).sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
     const managementPayroll = month === "2026-11" ? [
-      { id: "manager-anna-2026-11", name: "Rakotoarison Antsa Zo Anna", role: "Cheffe de plateau", category: "Encadrement", salary: 1900000, baseSalary: 1300000, bonus: 600000, malus: 0, note: "Forfait 1 300 000 Ar + prime palier 68 ouvertures." },
+      { id: "manager-anna-2026-11", name: "Rakotoarison Antsa Zo Anna", role: "Cheffe de plateau", category: "Encadrement", salary: 2100000, baseSalary: 1500000, bonus: 600000, malus: 0, currency: "MGA", note: "Forfait 1 500 000 Ar + prime palier 68 ouvertures." },
       { id: "caller-rivo-2026-11", name: "Rivohery Manantsoa Razafindrajery", role: "Caller 3P", category: "Caller 3P", salary: 1326667, baseSalary: 1026667, bonus: 300000, malus: 0, note: "Forfait de 1 100 000 Ar proratisé du 3 au 30 novembre (28/30) + 300 000 Ar de primes." },
       { id: "rh-sahra-2026-11", name: "ANDRIANJAKAHARIVELO Rado Ialinoro Sahra", role: "Responsable RH", category: "Ressources humaines", salary: 1428571, baseSalary: 2000000, bonus: 0, malus: 571429, note: "2 000 000 Ar moins 6 jours d’absence, prorata sur 21 jours ouvrés." }
     ] : [];
-    return json({ month, entries, formerPayrollEntries, formerEntries, managementPayroll, updatedAt: new Date().toISOString() });
+    const myriamTerm = contractTerms.find((term: any) => String(term.profile_id ?? "") === "0f470d76-a3dc-42fe-af49-5b8315974b5a" && String(term.effective_from) <= monthEndDate && (!term.effective_to || String(term.effective_to) >= payMonthStart));
+    if (myriamTerm) managementPayroll.push({
+      id: "management:0f470d76-a3dc-42fe-af49-5b8315974b5a", employeeId: "0f470d76-a3dc-42fe-af49-5b8315974b5a",
+      name: String(myriamTerm.person_name || "Myriam"), role: "Formation et qualité", category: String(myriamTerm.category || "Encadrement"),
+      salary: Number(myriamTerm.monthly_amount), baseSalary: Number(myriamTerm.monthly_amount), bonus: 0, malus: 0,
+      currency: String(myriamTerm.currency || "TND"), note: String(myriamTerm.details?.note || "Rémunération contractuelle mensuelle")
+    });
+    const counselorEmployees = allEmployees.filter((employee: any) => normalize(employee?.role).includes("conseiller") && !employee?.archivedAt);
+    const counselorEntries = counselorEmployees.map((employee: any) => {
+      // No reliable counselor attribution/signature date exists in Brokerlink's current stored fields.
+      // Never infer counselor signatures from a teleprospector name or appointment date.
+      let signatures = 0, hasSignatures = false;
+      const manualTransversal = manualPayrollEvents.filter((event: any) => String(event.employee_id) === String(employee.id) && event.event_type === "transversal_appointment" && event.event_status === "honored");
+      const manualOpenings = manualPayrollEvents.filter((event: any) => String(event.employee_id) === String(employee.id) && event.event_type === "counselor_opening" && event.event_status === "confirmed");
+      // Manual openings are a fallback only; never add them on top of a complete automatic total.
+      const openingCount = manualOpenings.length || null;
+      const tier = openingCount === null ? null : counselorTierFor(openingCount);
+      const counselorManualEvents = manualPayrollEvents.filter((event: any) => String(event.employee_id) === String(employee.id));
+      return {
+        employeeId: employee.id, name: String(employee.name || ""), category: "Conseiller ouverture de compte",
+        manualEvents: counselorManualEvents.map((event: any) => ({ type: event.event_type, date: event.event_date, activity: event.activity, status: event.event_status, reference: event.source_reference, reason: event.justification, authorId: event.created_by, createdAt: event.created_at })),
+        signatures: openingCount, rankName: tier?.name || null, salary: null, currency: "MGA",
+        transversalHonored: manualTransversal.length, transversalBonus: manualTransversal.length * 30000,
+        status: "incomplete", missing: [!hasSignatures && !manualOpenings.length ? "Ouvertures attribuées au conseiller indisponibles" : null, "Date d’effet du barème conseiller non confirmée"].filter(Boolean),
+        note: "Les rendez-vous transversaux validés manuellement sont traçables; aucun montant de grille ne sera affiché comme définitif avant confirmation de la date d’effet."
+      };
+    });
+    const unmappedCallerAppointments = appointmentFacts.filter((item: any) => !String(item.caller_employee_id ?? "").trim()).length;
+    const requiredCoverageThrough = month >= currentMonth() ? todayDate : monthEndDate;
+    const syncCoverageComplete = Boolean(appointmentSync?.covered_from && appointmentSync?.covered_to
+      && String(appointmentSync.covered_from) <= payMonthStart && String(appointmentSync.covered_to) >= requiredCoverageThrough);
+    const coverageWarnings = syncCoverageComplete ? [] : ["La synchronisation Brokerlink ne couvre pas le mois complet."];
+    for (const row of [...entries, ...formerPayrollEntries]) {
+      if (!syncCoverageComplete) {
+        row.completeness = row.completeness || { status: "incomplete", missing: [] };
+        row.completeness.status = "incomplete";
+        row.completeness.missing = [...new Set([...(row.completeness.missing || []), ...coverageWarnings])];
+      }
+    }
+    const dataSnapshot = { month, entries, formerPayrollEntries, formerEntries, managementPayroll, counselorEntries, appointmentSync, unmappedCallerAppointments, syncCoverageComplete, coverageWarnings, appliedRuleVersions: { qualityRejectedAppointment: qualityPenalty }, updatedAt: new Date().toISOString() };
+    // Volatile display timestamps must not invalidate a payroll verification.
+    const fingerprintInput = JSON.stringify({
+      ...dataSnapshot, updatedAt: undefined,
+      appointmentSync: appointmentSync ? { ...appointmentSync, last_success_at: undefined, last_attempt_at: undefined } : null
+    });
+    const fingerprintBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fingerprintInput));
+    const sourceFingerprint = Array.from(new Uint8Array(fingerprintBytes)).map((byte) => byte.toString(16).padStart(2,"0")).join("");
+    const periodStatus = periodRecord?.period_status === "verified" ? "verified" : (month >= currentMonth() ? "provisional" : "open");
+    if (body.action === "close") {
+      if (!periodRecord || periodRecord.period_status !== "verified") return json({ error: "La période doit d’abord être vérifiée et enregistrée." }, 409);
+      if (periodRecord.source_fingerprint !== sourceFingerprint) return json({ error: "Les données ont changé depuis la vérification. Vérifie à nouveau la période." }, 409);
+      const { data: closed, error: closeError } = await admin.from("crm_payroll_periods").update({ period_status: "closed", closed_at: new Date().toISOString(), closed_by: user.id, revision: Number(periodRecord.revision || 0) + 1, updated_at: new Date().toISOString() }).eq("pay_month", payMonthStart).eq("period_status", "verified").select("period_status,closed_at,revision").maybeSingle();
+      if (closeError) throw closeError;
+      if (!closed) return json({ error: "La période a été modifiée par une autre session. Recharge et vérifie les données." }, 409);
+      return json({ ...periodRecord.snapshot, period: { status: "closed", closedAt: closed.closed_at, revision: closed.revision } });
+    }
+    if (body.action === "verify") {
+      if (month >= currentMonth()) return json({ error: "Une période ne peut être vérifiée qu’après la fin du mois." }, 409);
+      const incompleteRows = [
+        ...entries.filter((row: any) => row.completeness?.status === "incomplete").map((row: any) => ({ employeeId: row.employeeId, name: row.name, missing: row.completeness.missing })),
+        ...counselorEntries.map((row: any) => ({ employeeId: row.employeeId, name: row.name, missing: row.missing }))
+      ];
+      if (unmappedCallerAppointments > 0) incompleteRows.push({ name: "Brokerlink", missing: [unmappedCallerAppointments + " rendez-vous du mois sans téléprospecteur attribué"] });
+      if (!syncCoverageComplete) incompleteRows.push({ name: "Brokerlink", missing: coverageWarnings });
+      if (incompleteRows.length) {
+        return json({ error: "La période contient des données manquantes ou des attributions non reliées. Elle reste incomplète.", incompleteRows, unmappedCallerAppointments, syncCoverageComplete }, 409);
+      }
+      const { error: verifyError } = await admin.from("crm_payroll_periods").upsert({
+        pay_month: payMonthStart, period_status: "verified", snapshot: dataSnapshot, source_fingerprint: sourceFingerprint,
+        verified_at: new Date().toISOString(), verified_by: user.id, closed_at: null, closed_by: null,
+        revision: Number(periodRecord?.revision || 0) + 1, updated_at: new Date().toISOString()
+      }, { onConflict: "pay_month" });
+      if (verifyError) throw verifyError;
+      return json({ ...dataSnapshot, period: { status: "verified", verifiedAt: new Date().toISOString(), revision: Number(periodRecord?.revision || 0) + 1 } });
+    }
+    const verificationStale = periodRecord?.period_status === "verified" && periodRecord.source_fingerprint !== sourceFingerprint;
+    return json({ ...dataSnapshot, period: { status: verificationStale ? "open" : periodStatus, verificationStale, verifiedAt: periodRecord?.verified_at || null, revision: Number(periodRecord?.revision || 0) } });
   } catch (error) {
     console.error("payroll-overview:", error);
     return json({ error: "Impossible de charger le tableau de gestion des salaires." }, 500);

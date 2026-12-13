@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
+import { autonomousRanks as ranks, rankFor, dailyProductionAdjustment, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../payroll-overview/payroll-calculations.ts";
 
 const cors = { "Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods":"POST, OPTIONS", "Content-Type":"application/json" };
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});
@@ -13,14 +14,6 @@ const field=(row:Record<string,unknown>,names:string[])=>{const set=new Set(name
 const currentMonth=()=>{const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Paris",year:"numeric",month:"2-digit"}).formatToParts(new Date());return parts.find(p=>p.type==="year")!.value+"-"+parts.find(p=>p.type==="month")!.value;};
 const today=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Paris",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const dateLabel=(date:string)=>new Date(date+"T12:00:00Z").toLocaleDateString("fr-FR",{timeZone:"UTC",weekday:"short",day:"numeric",month:"short"});
-const ranks=[
- {name:"IRON",min:0,coefficient:0.25},
- {name:"GOLD",min:5,coefficient:0.50},
- {name:"DIAMOND",min:10,coefficient:0.75},
- {name:"MASTER",min:15,coefficient:0.90},
- {name:"CHALLENGER",min:20,coefficient:1}
-];
-const rankFor=(openings:number)=>ranks.slice().reverse().find(r=>openings>=r.min)||ranks[0];
 const money=(value:unknown,fallback=0)=>{const n=Number(value);return Number.isFinite(n)?Math.max(0,n):fallback;};
 const legacyFixedRate = 4973.69;
 function legacyFixedForNovember(employee: Record<string, any>, _historyEntries: any[], month: string) {
@@ -67,22 +60,42 @@ Deno.serve(async(req:Request)=>{
   if(!profile||!profile.is_active||profile.role!=="caller"||user.app_metadata?.role!=="caller"||!profile.employee_id)return json({error:"Accès réservé au compte collaborateur actif."},403);
   const body=await req.json().catch(()=>({}));
   const month=typeof body.month==="string"&&/^\d{4}-(0[1-9]|1[0-2])$/.test(body.month)?body.month:currentMonth();
-  const todayDate=today(),monthStart=month+"-01",monthEnd=month+"-31",malusStart=month==="2026-11"?"2026-11-10":monthStart,attendanceKey="local:cc_attendance_"+profile.employee_id;
+  const todayDate=today(),monthStart=month+"-01",monthEnd=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10),malusStart=month==="2026-11"?"2026-11-10":monthStart,attendanceKey="local:cc_attendance_"+profile.employee_id;
+  const {data:closedPeriod,error:closedPeriodError}=await admin.from("crm_payroll_periods").select("period_status,snapshot,verified_at,closed_at,revision").eq("pay_month",monthStart).maybeSingle();
+  if(closedPeriodError)throw closedPeriodError;
+  if(closedPeriod?.period_status==="closed"&&closedPeriod.snapshot&&typeof closedPeriod.snapshot==="object"){
+    const snapshot=closedPeriod.snapshot as Record<string,any>;
+    const ownRow=[...(Array.isArray(snapshot.entries)?snapshot.entries:[]),...(Array.isArray(snapshot.formerPayrollEntries)?snapshot.formerPayrollEntries:[])].find((item:any)=>String(item.employeeId)===String(profile.employee_id));
+    if(!ownRow)return json({error:"Aucune rémunération clôturée n’est rattachée à cette fiche."},404);
+    return json({month,username:profile.username,displayName:profile.display_name,employeeName:ownRow.name,baseSalary:ownRow.baseSalary,salaryAfterMaluses:ownRow.salaryBaseBeforeCoefficient,currentRankEstimate:ownRow.salary,nextRankEstimate:ownRow.nextRankSalary,rank:ownRow.rankName?{name:ownRow.rankName,coefficient:ownRow.rankCoefficient}:null,totalBonuses:ownRow.bonus,totalDeductions:ownRow.malus,bonusBreakdown:ownRow.bonusBreakdown,malusBreakdown:ownRow.malusBreakdown,maluses:ownRow.malusEvents||[],bonuses:ownRow.bonusEvents||[],salaryStatus:"closed",salaryIsFinal:true,period:{status:"closed",verifiedAt:closedPeriod.verified_at,closedAt:closedPeriod.closed_at,revision:closedPeriod.revision},completeness:ownRow.completeness});
+  }
   const {data:rows,error:stateError}=await admin.from("crm_state").select("state_key,payload").in("state_key",["employees","kpiRows","controlRules","qualityHistory","appointmentReviewHistory","onboardingHistory","salaryAdjustments",attendanceKey]);
   if(stateError)throw stateError;
   const state=Object.fromEntries((rows||[]).map((row:any)=>[row.state_key,row.payload]));
+  const appointmentQuery=await admin.from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,appointment_date,status_value,status_label").eq("caller_employee_id",String(profile.employee_id)).gte("appointment_date",monthStart).lte("appointment_date",monthEnd);
+  if(appointmentQuery.error)throw appointmentQuery.error;
+  const appointmentFacts=appointmentQuery.data||[];
+  const syncQuery=await admin.from("crm_brokerlink_appointment_sync").select("covered_from,covered_to,last_success_at").eq("scope","LPP").maybeSingle();
+  if(syncQuery.error)throw syncQuery.error;
+  const appointmentSync=syncQuery.data||null;
+  const requiredCoverageThrough=month>=currentMonth()?todayDate:monthEnd;
+  const syncCoverageComplete=Boolean(appointmentSync?.covered_from&&appointmentSync?.covered_to&&String(appointmentSync.covered_from)<=monthStart&&String(appointmentSync.covered_to)>=requiredCoverageThrough);
   const employee=(Array.isArray(state.employees)?state.employees:[]).find((item:any)=>String(item?.id)===String(profile.employee_id));
   if(!employee)return json({error:"La fiche collaborateur liée à ce compte est introuvable."},404);
   const rules=state.controlRules?.salary&&typeof state.controlRules.salary==="object"?state.controlRules.salary:{};
+  const qualityRulesQuery=await admin.from("crm_payroll_rule_versions").select("version,effective_from,effective_to,rules").eq("rule_key","quality_rejected_appointment").lte("effective_from",monthEnd).or("effective_to.is.null,effective_to.gte."+monthStart);
+  if(qualityRulesQuery.error)throw qualityRulesQuery.error;
+  const qualityPenalty=qualityPenaltyForMonth(month,qualityRulesQuery.data||[]);
+  const qualityPenaltyAmount=qualityPenalty.amount;
   const legacyHistory=Array.isArray(state.onboardingHistory?.[String(employee.id)])?state.onboardingHistory[String(employee.id)]:[];
   const legacyFixed=legacyFixedForNovember(employee,legacyHistory,month);
   const legacyCommissionDetails=salaryAdjustmentsForEmployee(state.salaryAdjustments,employee.id,month);
   const legacyCommission=legacyCommissionDetails.reduce((sum:number,item:any)=>sum+item.amount,0);
   const fullMonthBaseSalary=money(rules.base,2000000),isNovember2026Prorata=month==="2026-11",baseSalary=isNovember2026Prorata?1500000:fullMonthBaseSalary,target=money(rules.rdvTarget,3);
   const configured={
-    base:baseSalary,rdvTarget:target,rdv0:money(rules.rdv0),rdv1:money(rules.rdv1),rdv2:money(rules.rdv2),
+    base:baseSalary,rdvTarget:target,rdv0:money(rules.rdv0,60000),rdv1:money(rules.rdv1,40000),rdv2:money(rules.rdv2,20000),
     lateGreen:money(rules.lateGreen),lateOrange:money(rules.lateOrange),lateRed:money(rules.lateRed),
-    absenceHalf:money(rules.absenceHalf),absenceFull:money(rules.absenceFull),rdvBonusPerExtra:money(rules.rdvBonusPerExtra,10000),invalidAppointment:money(rules.invalidAppointment,30000)
+    absenceHalf:money(rules.absenceHalf),absenceFull:money(rules.absenceFull),rdvBonusPerExtra:money(rules.rdvBonusPerExtra,10000),invalidAppointment:qualityPenaltyAmount
   };
   const settings={...configured};
   let demoDefaultsApplied=false;
@@ -152,13 +165,21 @@ Deno.serve(async(req:Request)=>{
     if(openings!==null){hasOpeningData=true;openingsTotal+=openings;if(d)opensByDay.set(d,(opensByDay.get(d)||0)+openings);}
   }
   const absenceDays=new Set(absences.map((item:any)=>dateOf(item.date)));
-  const rdvAmount=(count:number)=>count>=target?0:count===2?configured.rdv2:count===1?configured.rdv1:configured.rdv0;
+  const statsDates=new Set(monthRows.map((row:any)=>dateOf(field(row,["date","jour","date_activite","created_at"]))).filter(Boolean));
+  const expectedStatsStart=[monthStart,malusStart,dateOf(employee.actualStart||employee.date)].filter(Boolean).sort().at(-1)||monthStart;
+  const statsThrough=todayDate<=monthEnd?new Date(Date.parse(todayDate+"T00:00:00Z")-86400000).toISOString().slice(0,10):monthEnd;
+  const missingDailyStatsDates:string[]=[];
+  for(let cursor=expectedStatsStart;cursor<=statsThrough;cursor=new Date(Date.parse(cursor+"T00:00:00Z")+86400000).toISOString().slice(0,10)){
+    if(isWorkday(cursor)&&!absenceDays.has(cursor)&&!statsDates.has(cursor))missingDailyStatsDates.push(cursor);
+  }
+  const rdvAmount=(count:number)=>dailyProductionAdjustment(count,configured);
   const maluses:any[]=[];
   let productionMalus=0,missingRdv=0;
   for(const [date,count] of [...perDay.entries()].sort(([a],[b])=>a.localeCompare(b))){
     if(!isWorkday(date)||date<malusStart||date>=todayDate||absenceDays.has(date))continue;
-    if(count<target){
-      const amount=rdvAmount(count);productionMalus+=amount;missingRdv+=Math.max(0,target-count);
+    const adjustment=rdvAmount(count);
+    if(adjustment<0){
+      const amount=Math.abs(adjustment);productionMalus+=amount;missingRdv+=Math.max(0,target-count);
       maluses.push({date,label:dateLabel(date),kind:"rdv",detail:count+" rendez-vous sur "+target,amount});
     }
   }
@@ -194,38 +215,41 @@ Deno.serve(async(req:Request)=>{
     const sameEmployee=linkedId!=null?String(linkedId)===String(employee.id):normalize(item?.employee||item?.collaborator||item?.name)===normalize(employee.name);
     return sameEmployee&&String(item?.status||"").toLowerCase()==="invalid"&&date>=malusStart&&date<=monthEnd;
   });
-  const seenInvalidReviews=new Set<string>();
+  const invalidReviewEvents=dedupeAppointmentReviews([
+    ...employeeReviews.map((item:any)=>({...item,__source:"Écoute"})),
+    ...appointmentReviewEntries.map((item:any)=>({...item,__source:"Contrôle qualité"}))
+  ]);
   let invalidAppointmentMalus=0;
-  for(const [index,item] of employeeReviews.entries()){
-    const key=String(item?.id??item?.uuid??item?.createdAt??(dateOf(item?.date)+"-"+index));
-    if(seenInvalidReviews.has(key))continue;
-    seenInvalidReviews.add(key);
-    const date=dateOf(item?.date||item?.completedAt||item?.createdAt);
+  for(const item of invalidReviewEvents){
+    const appointmentId=String(item?.brokerlinkAppointmentId??item?.appointmentId??item?.appointment_id??"");
+    const date=dateOf(item?.date||item?.completedAt||item?.createdAt||item?.created_at);
     const amount=configured.invalidAppointment;
     invalidAppointmentMalus+=amount;
-    maluses.push({date,label:date?dateLabel(date):"Date de contrôle",kind:"invalidAppointment",detail:"Rendez-vous non valable · après écoute",amount});
-  }
-  for(const [index,item] of appointmentReviewEntries.entries()){
-    const key=String(item?.id??item?.uuid??(dateOf(item?.date)+"-appointment-"+index));
-    if(seenInvalidReviews.has(key))continue;
-    seenInvalidReviews.add(key);
-    const date=dateOf(item?.date||item?.completedAt||item?.createdAt);
-    const amount=configured.invalidAppointment;
-    invalidAppointmentMalus+=amount;
-    maluses.push({date,label:date?dateLabel(date):"Date de contrôle",kind:"invalidAppointment",detail:"Rendez-vous non valable · après contrôle",amount});
+    maluses.push({date,label:date?dateLabel(date):"Date de contrôle",kind:"invalidAppointment",detail:"Rendez-vous non valable · après "+String(item.__source).toLowerCase(),appointmentId:appointmentId||null,amount});
   }
   maluses.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
-  const totalDeductions=productionMalus+lateMalus+absenceMalus+invalidAppointmentMalus;
+  const honoredStatuses=new Set(["effectue_signe","effectue_non_signe","non_argumente","effectue_delai"]);
+  const neutralStatuses=new Set(["deplace","pending","annule"]);
+  const honoredAppointments=appointmentFacts.filter((item:any)=>honoredStatuses.has(String(item.status_value||"").toLowerCase()));
+  const noShowAppointments=appointmentFacts.filter((item:any)=>String(item.status_value||"").toLowerCase()==="lapin");
+  const unknownAppointmentStatuses=appointmentFacts.filter((item:any)=>!honoredStatuses.has(String(item.status_value||"").toLowerCase())&&!["lapin",...neutralStatuses].includes(String(item.status_value||"").toLowerCase()));
+  const presenceBonus=honoredAppointments.length*10000;
+  const noShowMalus=noShowAppointments.length*10000;
+  const totalDeductions=productionMalus+lateMalus+absenceMalus+invalidAppointmentMalus+noShowMalus;
   const bonuses:any[]=[];
-  let totalBonuses=0;
+  let productionBonuses=0;
   for(const [date,count] of [...perDay.entries()].sort(([a],[b])=>a.localeCompare(b))){
-    if(!isWorkday(date)||date<malusStart||date>monthEnd||absenceDays.has(date)||count<=target)continue;
-    const extraAppointments=count-target,amount=extraAppointments*configured.rdvBonusPerExtra;
+    if(!isWorkday(date)||date<malusStart||date>monthEnd||absenceDays.has(date))continue;
+    const amount=rdvAmount(count);
     if(amount<=0)continue;
-    totalBonuses+=amount;
+    productionBonuses+=amount;
     bonuses.push({date,label:dateLabel(date),kind:"rdvBonus",detail:count+" rendez-vous réalisés · "+extraAppointments+" au-delà de l’objectif",extraAppointments,amount});
   }
-  const salaryAfterMaluses=Math.max(0,baseSalary-totalDeductions+totalBonuses);
+  totalBonuses=productionBonuses+presenceBonus;
+  for(const item of honoredAppointments)bonuses.push({date:item.appointment_date,label:dateLabel(item.appointment_date),kind:"presence",detail:"Rendez-vous honoré · "+String(item.brokerlink_appointment_id),amount:10000,appointmentId:item.brokerlink_appointment_id});
+  for(const item of noShowAppointments)maluses.push({date:item.appointment_date,label:dateLabel(item.appointment_date),kind:"noShow",detail:"Lapin · "+String(item.brokerlink_appointment_id),amount:10000,appointmentId:item.brokerlink_appointment_id});
+  maluses.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  const salaryAfterMaluses=salaryBeforeCoefficient(baseSalary,totalBonuses,totalDeductions);
   const openingRank=hasOpeningData?rankFor(openingsTotal):null;
   const nextRank=openingRank?ranks[ranks.indexOf(openingRank)+1]||null:null;
   const remaining=openingRank&&nextRank?Math.max(0,nextRank.min-openingsTotal):null;
@@ -239,9 +263,12 @@ Deno.serve(async(req:Request)=>{
   const absenceMalusConfigured=[settings.absenceHalf,settings.absenceFull].some(v=>v>0);
   const invalidAppointmentMalusConfigured=settings.invalidAppointment>0;
   const rdvBonusConfigured=settings.rdvBonusPerExtra>0;
+  const completeness=payrollCompleteness({hasAppointments:hasAppointmentData,hasOpenings:hasOpeningData,unknownStatuses:unknownAppointmentStatuses.length,missingDailyDays:missingDailyStatsDates.length,syncCoverageComplete});
+  const completenessMissing=completeness.missing;
+  const salaryStatus=month>=currentMonth()?"provisional":completeness.status==="incomplete"?"incomplete":"open";
   return json({
-    month,username:profile.username,displayName:profile.display_name,employeeName:employee.name,
-    baseSalary,fullMonthBaseSalary,isNovember2026Prorata,salaryAfterMaluses,totalDeductions,totalBonuses,productionMalus,lateMalus,absenceMalus,invalidAppointmentMalus,
+    month,username:profile.username,displayName:profile.display_name,employeeName:employee.name,salaryStatus,salaryIsFinal:false,completeness:{status:completeness.status,missing:completenessMissing},appliedRuleVersions:{qualityRejectedAppointment:qualityPenalty},appointmentSync:{coveredFrom:appointmentSync?.covered_from||null,coveredTo:appointmentSync?.covered_to||null,lastSuccessAt:appointmentSync?.last_success_at||null},
+    baseSalary,fullMonthBaseSalary,isNovember2026Prorata,salaryAfterMaluses,totalDeductions,totalBonuses,productionBonuses,presenceBonus,noShowMalus,productionMalus,lateMalus,absenceMalus,invalidAppointmentMalus,bonusBreakdown:{production:productionBonuses,honoredAppointments:presenceBonus},malusBreakdown:{production:productionMalus,lateness:lateMalus,absence:absenceMalus,noShow:noShowMalus,quality:invalidAppointmentMalus},
     legacyFixedDays:legacyFixed.days,legacyFixedEuro:legacyFixed.euros,legacyFixedRate:legacyFixed.rate,legacyFixedProrata:legacyFixed.amount,
     legacyCommission,legacyCommissionDetails,
     currentRankEstimate:openingRank?Math.round(salaryAfterMaluses*openingRank.coefficient)+legacyFixed.amount+legacyCommission:null,
@@ -250,7 +277,7 @@ Deno.serve(async(req:Request)=>{
     nextRank:nextRank?{name:nextRank.name,min:nextRank.min,coefficient:nextRank.coefficient}:null,
     openingsRemaining:remaining,appointmentsToday:todayRdv,appointmentTarget:target,appointmentsTotal:hasAppointmentData?appointmentTotal:null,
     openingsToday:hasOpeningData?todayOpenings:null,lateCount:lates.length,absenceCount:absences.length,attendancePercent,tenureWeeks,
-    missingRdv:hasAppointmentData?missingRdv:null,productionDays:perDay.size,maluses,bonuses,
+    missingRdv:hasAppointmentData?missingRdv:null,productionDays:perDay.size,honoredAppointmentCount:honoredAppointments.length,noShowAppointmentCount:noShowAppointments.length,unknownAppointmentStatusCount:unknownAppointmentStatuses.length,maluses,bonuses,
     configuration:configured,settings,demoDefaultsApplied,
     hasKpiData:hasAppointmentData,hasOpeningData,hasAttendanceData:Object.prototype.hasOwnProperty.call(state,attendanceKey),
     rdvMalusConfigured,lateMalusConfigured,absenceMalusConfigured,invalidAppointmentMalusConfigured,rdvBonusConfigured,demoMode,updatedAt:new Date().toISOString()
