@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
-import { autonomousRanks as ranks, counselorTiers, rankFor, counselorTierFor, dailyProductionAdjustment, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../_shared/payroll-calculations.ts";
+import { autonomousRanks as ranks, rankFor, counselorTierFor, counselorGridRuleForMonth, counselorGridStartForMonth, COUNSELOR_GRID_EFFECTIVE_FROM, dailyProductionAdjustment, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../_shared/payroll-calculations.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -501,6 +501,7 @@ Deno.serve(async (request: Request) => {
       const justification = String(body.justification ?? "").trim();
       if (!employeeId || !["transversal_appointment","counselor_opening"].includes(eventType) || !eventDate || eventDate < payMonthStart
         || eventDate > new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5,7)), 0)).toISOString().slice(0,10)
+        || eventDate < COUNSELOR_GRID_EFFECTIVE_FROM
         || !activity || !sourceReference || sourceReference.length > 160 || justification.length < 3 || justification.length > 1000) {
         return json({ error: "Événement incomplet : collaborateur, période, activité, référence et justification sont requis." }, 400);
       }
@@ -519,22 +520,26 @@ Deno.serve(async (request: Request) => {
     }
     const monthEndDate = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
     const [
-      appointmentResult, appointmentSyncResult, ledgerResult, contractTermsResult, manualEventsResult, qualityRuleVersionsResult
+      appointmentResult, appointmentSyncResult, ledgerResult, contractTermsResult, manualEventsResult, payrollRuleVersionsResult
     ] = await Promise.all([
       admin.from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,counselor_employee_id,booked_date,appointment_date,status_value,status_label").gte("appointment_date", payMonthStart).lte("appointment_date", monthEndDate),
       admin.from("crm_brokerlink_appointment_sync").select("covered_from,covered_to,last_success_at,unmapped_callers,unmapped_counselors").eq("scope", "LPP").maybeSingle(),
       admin.from("crm_payroll_adjustments").select("employee_id,person_name,pay_month,amount,currency,reason,source_period,source_event_id,created_at").eq("pay_month", payMonthStart),
       admin.from("crm_payroll_contract_terms").select("profile_id,employee_id,person_name,category,currency,monthly_amount,effective_from,effective_to,details").lte("effective_from", monthEndDate).or("effective_to.is.null,effective_to.gte." + payMonthStart),
       admin.from("crm_payroll_manual_events").select("employee_id,person_name,event_type,event_date,activity,event_status,source_reference,justification,created_by,created_at").gte("event_date", payMonthStart).lte("event_date", monthEndDate),
-      admin.from("crm_payroll_rule_versions").select("version,effective_from,effective_to,rules").eq("rule_key", "quality_rejected_appointment").lte("effective_from", monthEndDate).or("effective_to.is.null,effective_to.gte." + payMonthStart)
+      admin.from("crm_payroll_rule_versions").select("rule_key,version,effective_from,effective_to,rules").in("rule_key", ["quality_rejected_appointment","counselor_openings_salary_grid"]).lte("effective_from", monthEndDate).or("effective_to.is.null,effective_to.gte." + payMonthStart)
     ]);
-    for (const result of [appointmentResult, appointmentSyncResult, ledgerResult, contractTermsResult, manualEventsResult, qualityRuleVersionsResult]) if (result.error) throw result.error;
+    for (const result of [appointmentResult, appointmentSyncResult, ledgerResult, contractTermsResult, manualEventsResult, payrollRuleVersionsResult]) if (result.error) throw result.error;
     const appointmentFacts = appointmentResult.data || [];
     const appointmentSync = appointmentSyncResult.data || null;
     const ledgerAdjustments = ledgerResult.data || [];
     const contractTerms = contractTermsResult.data || [];
     const manualPayrollEvents = manualEventsResult.data || [];
-    const qualityRuleVersions = qualityRuleVersionsResult.data || [];
+    const payrollRuleVersions = payrollRuleVersionsResult.data || [];
+    const qualityRuleVersions = payrollRuleVersions.filter((rule: any) => rule.rule_key === "quality_rejected_appointment");
+    const counselorGridRuleVersions = payrollRuleVersions.filter((rule: any) => rule.rule_key === "counselor_openings_salary_grid");
+    const counselorGridRule = counselorGridRuleForMonth(month, counselorGridRuleVersions);
+    const counselorGridStart = counselorGridRule ? counselorGridStartForMonth(month, counselorGridRule.effectiveFrom) : null;
     const qualityPenalty = qualityPenaltyForMonth(month, qualityRuleVersions);
     const qualityPenaltyAmount = qualityPenalty.amount;
     const formerEntries = formerEligible.map((employee: any) => summarizeFormerEmployee(employee, rows, month, salaryAdjustments))
@@ -587,24 +592,30 @@ Deno.serve(async (request: Request) => {
       salary: Number(myriamTerm.monthly_amount), baseSalary: Number(myriamTerm.monthly_amount), bonus: 0, malus: 0,
       currency: String(myriamTerm.currency || "TND"), note: String(myriamTerm.details?.note || "Rémunération contractuelle mensuelle")
     });
-    const counselorEmployees = allEmployees.filter((employee: any) => normalize(employee?.role).includes("conseiller") && !employee?.archivedAt);
+    const counselorEmployees = [...new Map([...allEmployees, ...archivedEmployees]
+      .filter((employee: any) => normalize(employee?.role).includes("conseiller")
+        && (!employee?.archivedAt || dateOf(employee.archivedAt) >= payMonthStart))
+      .map((employee: any) => [String(employee.id), employee])).values()];
     const counselorEntries = counselorEmployees.map((employee: any) => {
-      // No reliable counselor attribution/signature date exists in Brokerlink's current stored fields.
-      // Never infer counselor signatures from a teleprospector name or appointment date.
-      let signatures = 0, hasSignatures = false;
-      const manualTransversal = manualPayrollEvents.filter((event: any) => String(event.employee_id) === String(employee.id) && event.event_type === "transversal_appointment" && event.event_status === "honored");
-      const manualOpenings = manualPayrollEvents.filter((event: any) => String(event.employee_id) === String(employee.id) && event.event_type === "counselor_opening" && event.event_status === "confirmed");
-      // Manual openings are a fallback only; never add them on top of a complete automatic total.
+      // No reliable automatic signature attribution exists; use only manually verified event records.
+      const manualTransversal = manualPayrollEvents.filter((event: any) => String(event.employee_id) === String(employee.id)
+        && event.event_type === "transversal_appointment" && event.event_status === "honored"
+        && counselorGridStart && String(event.event_date) >= counselorGridStart);
+      const manualOpenings = manualPayrollEvents.filter((event: any) => String(event.employee_id) === String(employee.id)
+        && event.event_type === "counselor_opening" && event.event_status === "confirmed"
+        && counselorGridStart && String(event.event_date) >= counselorGridStart);
       const openingCount = manualOpenings.length || null;
-      const tier = openingCount === null ? null : counselorTierFor(openingCount);
+      const tier = openingCount === null || !counselorGridRule ? null : counselorTierFor(openingCount, counselorGridRule.tiers);
+      const salary = tier ? tier.salary + manualTransversal.length * 30000 : null;
       const counselorManualEvents = manualPayrollEvents.filter((event: any) => String(event.employee_id) === String(employee.id));
       return {
         employeeId: employee.id, name: String(employee.name || ""), category: "Conseiller ouverture de compte",
         manualEvents: counselorManualEvents.map((event: any) => ({ type: event.event_type, date: event.event_date, activity: event.activity, status: event.event_status, reference: event.source_reference, reason: event.justification, authorId: event.created_by, createdAt: event.created_at })),
-        signatures: openingCount, rankName: tier?.name || null, salary: null, currency: "MGA",
+        signatures: openingCount, rankName: tier?.name || null, salary, currency: "MGA",
         transversalHonored: manualTransversal.length, transversalBonus: manualTransversal.length * 30000,
-        status: "incomplete", missing: [!hasSignatures && !manualOpenings.length ? "Ouvertures attribuées au conseiller indisponibles" : null, "Date d’effet du barème conseiller non confirmée"].filter(Boolean),
-        note: "Les rendez-vous transversaux validés manuellement sont traçables; aucun montant de grille ne sera affiché comme définitif avant confirmation de la date d’effet."
+        status: salary === null ? "incomplete" : "complete",
+        missing: salary === null ? [!counselorGridRule ? "La grille conseiller n’était pas applicable pour cette période" : "Ouvertures attribuées au conseiller indisponibles"] : [],
+        note: counselorGridRule ? "Grille applicable depuis le " + counselorGridRule.effectiveFrom + "; seules les ouvertures vérifiées avec référence sont comptées." : "Aucune grille conseiller applicable sur cette période."
       };
     });
     const unmappedCallerAppointments = appointmentFacts.filter((item: any) => !String(item.caller_employee_id ?? "").trim()).length;

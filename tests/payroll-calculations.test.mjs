@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autonomousRanks, counselorTiers, rankFor, counselorTierFor, dailyProductionAdjustment, salaryBeforeCoefficient, salaryAfterCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../supabase/functions/_shared/payroll-calculations.ts";
+import { autonomousRanks, counselorTiers, rankFor, counselorGridRuleForMonth, counselorGridStartForMonth, counselorTierFor, dailyProductionAdjustment, salaryBeforeCoefficient, salaryAfterCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../supabase/functions/_shared/payroll-calculations.ts";
 
 test("autonomous rank thresholds and coefficients", () => {
   const cases = [[0,"IRON",.25],[4,"IRON",.25],[5,"GOLD",.5],[9,"GOLD",.5],[10,"DIAMOND",.75],[14,"DIAMOND",.75],[15,"MASTER",.9],[19,"MASTER",.9],[20,"CHALLENGER",1]];
@@ -52,4 +52,15 @@ test("quality penalty stays at the old amount through December and changes in Ja
   assert.equal(qualityPenaltyForMonth("2026-11",versions).amount,30000);
   assert.equal(qualityPenaltyForMonth("2026-12",versions).amount,30000);
   assert.equal(qualityPenaltyForMonth("2027-01",versions).amount,20000);
+});
+
+
+test("counselor grid takes effect on November 10, 2026", () => {
+  const versions=[{version:1,effective_from:"2026-11-10",effective_to:null,rules:{tiers:counselorTiers}}];
+  assert.equal(counselorGridRuleForMonth("2026-10",versions),null);
+  const november=counselorGridRuleForMonth("2026-11",versions);
+  assert.equal(november.effectiveFrom,"2026-11-10");
+  assert.equal(counselorGridStartForMonth("2026-11",november.effectiveFrom),"2026-11-10");
+  assert.equal(counselorGridStartForMonth("2026-12",november.effectiveFrom),"2026-12-01");
+  assert.equal(counselorTierFor(40,november.tiers).salary+10*30000,3300000);
 });
