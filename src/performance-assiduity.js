@@ -275,17 +275,19 @@
     status.textContent="Période "+esc(from)+" → "+esc(to)+" · dernière synchronisation réussie "+esc(new Date(sync.last_success_at).toLocaleString("fr-FR",{timeZone:"Europe/Zurich"}))+(failedAttempt?" · dernière tentative échouée (HTTP "+Number(sync.last_failure_code||0)+")":stale?" · données à actualiser":"")+". « RDV signés » désigne le statut du rendez-vous, pas un nombre d’ouvertures.";
     const state=window.crmGetLocalState?.()||{},reviews=Array.isArray(state.appointmentReviewHistory)?state.appointmentReviewHistory:[];
     const inRangeReview=r=>{const d=reviewIsoDate(r?.date||r?.appointmentDate);return d>=from&&d<=to};
-    const rejected=reviews.filter(r=>r?.status==="invalid"&&inRangeReview(r));
+    const rejected=reviews.filter(r=>["invalid","refused","rejected"].includes(String(r?.status||"").toLowerCase())&&inRangeReview(r));
     const rows=data.rows||[];
     const linked=person=>Boolean(String(person.brokerlinkEmail||person.brokerlink_email||"").trim());
     const aggregate=(person,association)=>{
       const row=rows.find(r=>r.row_type===association&&String(r.employee_id||"")===String(person.id));
       const zero={honored:0,signed:0,no_show:0,reports:0,pending:0,cancelled:0,unknown_status:0,non_argumented:0,reflection:0,feedback_summary:{nonArgumentation:{},nonSignature:{}}};
       const r=row||zero,quality=association==="caller"?rejected.filter(x=>String(x?.employeeId??x?.collaboratorId??"")===String(person.id)):[];
+      const qualityRefusalsExcluded=Number(r.feedback_summary?.qualityRefusalsExcluded||0);
+      const unmatchedQualityRefusals=Math.max(0,quality.length-qualityRefusalsExcluded);
       return {...r,available:linked(person),denominator:Number(r.honored||0)+Number(r.no_show||0)+Number(r.reports||0),
         qualityValid:association==="caller"?reviews.filter(x=>String(x?.employeeId??x?.collaboratorId??"")===String(person.id)&&inRangeReview(x)&&x.status==="valid").length:0,
-        qualityRejected:quality.length,
-        unsafe:stale||Number(r.unknown_status||0)>0||Number(r.cancelled||0)>0||quality.length>0};
+        qualityRejected:quality.length,qualityRefusalsExcluded,unmatchedQualityRefusals,
+        unsafe:stale||Number(r.unknown_status||0)>0||Number(r.cancelled||0)>0||unmatchedQualityRefusals>0};
     };
     const active=employees.filter(e=>selected.has(String(e.id)));
     const all=[...(context.employees||[]),...(context.archivedEmployees||[])];
@@ -299,12 +301,17 @@
       },{honored:0,signed:0,no_show:0,reports:0,cancelled:0,unknown_status:0,non_argumented:0,reflection:0,qualityValid:0,qualityRejected:0,denominator:0,unavailable:false,unsafe:false});
       const rate=(summary,n,d)=>!summary.available||summary.unsafe||!d?"Données indisponibles":appointmentRate(n,d);
       const body=dataRows.length?dataRows.map(({person,summary})=>'<tr><td><button type="button" class="assiduity-person-link" data-open-performance-profile="'+esc(person.id)+'">'+esc(person.name)+'</button></td><td>'+(summary.available?Number(summary.honored||0):"—")+'</td><td>'+(summary.available?Number(summary.signed||0):"—")+'</td><td>'+(summary.available?Number(summary.no_show||0):"—")+'</td><td>'+(summary.available?Number(summary.reports||0):"—")+'</td><td>'+rate(summary,Number(summary.honored||0),summary.denominator)+'</td><td>'+rate(summary,Number(summary.signed||0),Number(summary.honored||0))+'</td><td>'+(association==="counselor"?"—":(summary.available?summary.qualityValid+" / "+summary.qualityRejected:"—"))+'</td></tr>').join(""):'<tr><td colspan="8"><div class="cc-empty-note">'+(association==="counselor"?"Aucun conseiller interne relié à une fiche collaborateur. Les rendez-vous sans correspondance restent non attribués.":"Aucun collaborateur dans la sélection.")+'</div></td></tr>';
-      return '<h4>'+esc(title)+'</h4><div class="table-wrap"><table><thead><tr><th>Collaborateur</th><th>Honorés</th><th>Signés · RDV</th><th>Lapins</th><th>Reports</th><th>Présence</th><th>Transformation</th><th>Contrôle qualité · valables / refusés</th></tr></thead><tbody>'+body+'</tbody>'+(dataRows.length?'<tfoot><tr><td>Total attribué</td><td>'+(total.unavailable?"—":total.honored)+'</td><td>'+(total.unavailable?"—":total.signed)+'</td><td>'+(total.unavailable?"—":total.no_show)+'</td><td>'+(total.unavailable?"—":total.reports)+'</td><td>'+(total.unsafe||total.unavailable||!total.denominator?"Données indisponibles":appointmentRate(total.honored,total.denominator))+'</td><td>'+(total.unsafe||total.unavailable||!total.honored?"Données indisponibles":appointmentRate(total.signed,total.honored))+'</td><td>'+(association==="counselor"?"—":total.qualityValid+" / "+total.qualityRejected)+'</td></tr></tfoot>':'')+'</table></div>';
+      const periodUnmapped=Number(association==="caller"?sync.unmapped_callers:sync.unmapped_counselors)||0;
+      const totalIncomplete=total.unavailable||periodUnmapped>0||stale||total.unsafe;
+      const totalLabel=totalIncomplete?"Total incomplet · masqué":"Total attribué";
+      return '<h4>'+esc(title)+'</h4><div class="table-wrap"><table><thead><tr><th>Collaborateur</th><th>Honorés</th><th>Signés · RDV</th><th>Lapins</th><th>Reports</th><th>Présence</th><th>Transformation</th><th>Contrôle qualité · valables / refusés</th></tr></thead><tbody>'+body+'</tbody>'+(dataRows.length?'<tfoot><tr><td>'+totalLabel+'</td><td>'+(totalIncomplete?"—":total.honored)+'</td><td>'+(totalIncomplete?"—":total.signed)+'</td><td>'+(totalIncomplete?"—":total.no_show)+'</td><td>'+(totalIncomplete?"—":total.reports)+'</td><td>'+(total.unsafe||total.unavailable||!total.denominator?"Données indisponibles":appointmentRate(total.honored,total.denominator))+'</td><td>'+(total.unsafe||total.unavailable||!total.honored?"Données indisponibles":appointmentRate(total.signed,total.honored))+'</td><td>'+(association==="counselor"?"—":total.qualityValid+" / "+total.qualityRejected)+'</td></tr></tfoot>':'')+'</table></div>';
     };
     content.innerHTML=renderTable("Téléprospecteurs",callers,"caller")+renderTable("Conseillers internes",counselors,"counselor");
-    if(Number(sync.unmapped_callers||0)>0)content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Dernier lot synchronisé : '+Number(sync.unmapped_callers)+' rendez-vous LPP sans téléprospecteur CRM relié ; ils sont exclus des totaux individuels.</p>');
-    if(Number(sync.unmapped_counselors||0)>0)content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Dernier lot synchronisé : '+Number(sync.unmapped_counselors)+' rendez-vous avec un conseiller non relié ; ils ne sont pas classés comme partenaires externes.</p>');
-    if(rows.some(r=>Number(r.cancelled||0)>0))content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Des rendez-vous annulés existent. Leur traitement dans les taux n’est pas défini; les taux sont masqués pour éviter un calcul ambigu.</p>');
+    if(Number(sync.unmapped_callers||0)>0)content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Sur la période sélectionnée : '+Number(sync.unmapped_callers)+' rendez-vous LPP sans téléprospecteur CRM relié. Les totaux correspondants sont masqués pour ne pas les présenter comme complets.</p>');
+    if(Number(sync.unmapped_counselors||0)>0)content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Sur la période sélectionnée : '+Number(sync.unmapped_counselors)+' rendez-vous sans conseiller CRM relié. Ils restent non attribués et les totaux correspondants sont masqués.</p>');
+    const exactQualityExclusions=rows.filter(r=>r.row_type==="caller"&&selected.has(String(r.employee_id||""))).reduce((sum,r)=>sum+Number(r.feedback_summary?.qualityRefusalsExcluded||0),0);
+    if(exactQualityExclusions>0)content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">'+exactQualityExclusions+' rendez-vous refusés en contrôle qualité ont été exclus, avec liaison exacte par identifiant Brokerlink.</p>');
+    if(rows.some(r=>Number(r.cancelled||0)>0))content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Des rendez-vous annulés sans refus qualité relié par identifiant Brokerlink sont présents. Les taux concernés restent indisponibles.</p>');
     if(rejected.length)content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Des refus qualité existent. Les taux concernés sont masqués tant que leur rapprochement individuel avec les rendez-vous Brokerlink n’est pas fiable.</p>');
     const reasons={nonArgumentation:{},nonSignature:{}};
     for(const row of rows.filter(r=>r.row_type==="caller"&&selected.has(String(r.employee_id||"")))){
@@ -315,6 +322,150 @@
     const frequent=Object.entries(reasons).flatMap(([group,values])=>Object.entries(values).map(([reason,count])=>({group,reason,count}))).sort((x,y)=>y.count-x.count).slice(0,8);
     if(frequent.length)content.insertAdjacentHTML("beforeend",'<h4>Débriefings structurés reçus</h4><div class="cc-appointments-reasons">'+frequent.map(item=>'<span>'+esc(item.group==="nonArgumentation"?"Non-argumentation":"Non-signature")+' · '+esc(labels[item.reason]||item.reason)+' : '+item.count+'</span>').join("")+'</div>');
   }
+
+  let objectiveCache={fetchedAt:0,rows:[],error:""},objectiveLoadPromise=null;
+  let objectiveEditing=null,objectiveCurrentContext=null,objectiveCurrentEmployees=[];
+  function objectiveCapabilities(){
+    const role=String(window.crmCurrentRole?.()||"");
+    return {role,canRead:["admin","imperator","directeur_operationnel","chef_plateau","responsable_formation","rh"].includes(role),
+      canEditOfficial:["admin","imperator"].includes(role),
+      canEditIntermediate:["admin","imperator","chef_plateau","responsable_formation"].includes(role)};
+  }
+  function ensureObjectivesPanel(){
+    let panel=$("#performanceObjectivesPanel");
+    if(panel)return panel;
+    const anchor=$("#performanceAppointmentsPanel")||$("#performanceKpiTable")?.closest(".performance-table-panel");
+    if(!anchor)return null;
+    panel=document.createElement("section");
+    panel.id="performanceObjectivesPanel";
+    panel.className="performance-table-panel cc-objectives";
+    panel.innerHTML='<div class="panel-head"><div><div class="panel-title">Objectifs officiels et intermédiaires</div><div class="panel-desc">Cibles et historique uniquement. Les résultats restent dans les tableaux KPI ; aucune somme incomplète n’est affichée comme complète.</div></div><button type="button" class="btn primary" data-objective-create hidden>Nouvel objectif intermédiaire</button></div><div class="cc-objective-status" aria-live="polite">Chargement des objectifs…</div><div class="cc-objective-current"></div><details class="cc-objective-history"><summary>Historique des objectifs</summary><div class="cc-objective-history-content"></div></details><form id="ccObjectiveForm" class="cc-objective-form" hidden></form>';
+    if(!document.getElementById("ccObjectiveStyle")){
+      const style=document.createElement("style");style.id="ccObjectiveStyle";
+      style.textContent=".cc-objectives{margin-top:16px}.cc-objective-status{margin:0 0 10px;padding:9px 11px;border:1px solid #493b3e;border-radius:9px;background:#241f20;color:#d8c9cb;font-size:12px}.cc-objective-status.error{border-color:#8b4e55;color:#f0b8c0}.cc-objective-status.warning{border-color:#9c723c;color:#f4d5a2}.cc-objectives .cc-objective-table-wrap{overflow:auto}.cc-objectives table{width:100%;border-collapse:collapse;min-width:720px}.cc-objectives th,.cc-objectives td{padding:9px 10px;border-bottom:1px solid #413638;text-align:left;font-size:12px;vertical-align:top}.cc-objectives th{color:#d7c6c8;font-size:10px;text-transform:uppercase;letter-spacing:.04em}.cc-objectives .cc-objective-history{margin-top:12px;color:#e8d9db}.cc-objectives .cc-objective-history summary{cursor:pointer;font-weight:700}.cc-objective-form{margin-top:12px;padding:14px;border:1px solid #59484b;border-radius:12px;background:#211b1d}.cc-objective-form[hidden]{display:none}.cc-objective-form .cc-objective-fields{display:grid;grid-template-columns:repeat(3,minmax(150px,1fr));gap:10px}.cc-objective-form label{display:grid;gap:5px;color:#d7c6c8;font-size:11px}.cc-objective-form input,.cc-objective-form select,.cc-objective-form textarea{min-width:0;padding:8px 9px;border:1px solid #57474b;border-radius:8px;background:#171416;color:#f7eef0;font:inherit}.cc-objective-form textarea{min-height:58px;resize:vertical}.cc-objective-form .cc-objective-actions{display:flex;gap:8px;margin-top:12px}.cc-objective-form .cc-objective-note{grid-column:1/-1;color:#cdbabd;font-size:11px}.cc-objective-empty{padding:13px;border:1px dashed #59484b;border-radius:9px;color:#d2c1c3;font-size:12px}@media(max-width:760px){.cc-objective-form .cc-objective-fields{grid-template-columns:1fr}}";
+      document.head.appendChild(style);
+    }
+    anchor.insertAdjacentElement("afterend",panel);
+    return panel;
+  }
+  async function loadObjectiveHistory(force=false){
+    if(!force&&Date.now()-objectiveCache.fetchedAt<60000)return objectiveCache;
+    if(objectiveLoadPromise&&!force)return objectiveLoadPromise;
+    const client=window.crmSupabase;
+    if(!client)return {rows:[],error:"La session CRM ne permet pas de charger les objectifs."};
+    objectiveLoadPromise=(async()=>{
+      try{
+        const {data,error}=await client.from("crm_objective_history").select("*").order("version",{ascending:false}).order("created_at",{ascending:false});
+        if(error)throw error;
+        objectiveCache={rows:Array.isArray(data)?data:[],fetchedAt:Date.now(),error:""};
+      }catch(error){objectiveCache={rows:[],fetchedAt:Date.now(),error:error?.message||"Historique des objectifs indisponible."};}
+      return objectiveCache;
+    })();
+    const result=await objectiveLoadPromise;objectiveLoadPromise=null;return result;
+  }
+  const objectiveDate=value=>value?new Date(String(value).slice(0,10)+"T12:00:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"}):"Sans limite";
+  function objectiveLabel(row){
+    const areas={company:"Entreprise",teleprospecting:"Téléprospection",counselor:"Conseil",quality:"Qualité",recruitment:"Recrutement"};
+    return (areas[row.area]||row.area)+" · "+(row.subject_label||"Équipe");
+  }
+  function objectiveValue(row){return row.target_value==null?(row.target_note||"À mesurer"):Number(row.target_value).toLocaleString("fr-FR")+(row.unit?" "+row.unit:"");}
+  async function renderObjectives(context,employees){
+    const caps=objectiveCapabilities();
+    if(!caps.canRead)return;
+    objectiveCurrentContext=context;objectiveCurrentEmployees=employees;
+    const panel=ensureObjectivesPanel();if(!panel)return;
+    const status=panel.querySelector(".cc-objective-status"),current=panel.querySelector(".cc-objective-current"),historyHost=panel.querySelector(".cc-objective-history-content"),create=panel.querySelector("[data-objective-create]");
+    if(create)create.hidden=!caps.canEditIntermediate;
+    status.textContent="Chargement des objectifs…";status.className="cc-objective-status";
+    const loaded=await loadObjectiveHistory();
+    if(!document.body.contains(panel))return;
+    if(loaded.error){status.textContent="Objectifs indisponibles : "+loaded.error;status.className="cc-objective-status error";current.innerHTML="";historyHost.innerHTML="";return;}
+    const versions=loaded.rows||[],latestByKey=new Map();
+    versions.forEach(row=>{const key=String(row.objective_key||"");const old=latestByKey.get(key);if(!old||Number(row.version)>Number(old.version))latestByKey.set(key,row);});
+    const latest=[...latestByKey.values()].sort((a,b)=>String(a.area).localeCompare(String(b.area))||String(a.subject_label).localeCompare(String(b.subject_label),"fr")||String(a.title).localeCompare(String(b.title),"fr"));
+    const canEdit=row=>row.objective_kind==="official"?caps.canEditOfficial:caps.canEditIntermediate;
+    status.textContent=latest.length+" cible(s) enregistrée(s). Les versions antérieures restent consultables dans l’historique.";
+    current.innerHTML=latest.length?'<div class="cc-objective-table-wrap"><table><thead><tr><th>Type</th><th>Objectif</th><th>Responsable</th><th>Cible</th><th>Période</th><th>Dernière mise à jour</th><th></th></tr></thead><tbody>'+latest.map(row=>'<tr><td>'+esc(row.objective_kind==="official"?"Officiel":"Intermédiaire")+'</td><td><strong>'+esc(row.title)+'</strong>'+(row.target_note?'<small class="assiduity-muted">'+esc(row.target_note)+'</small>':"")+'</td><td>'+esc(objectiveLabel(row))+'</td><td>'+esc(objectiveValue(row))+'</td><td>'+esc(objectiveDate(row.period_start))+' → '+esc(objectiveDate(row.period_end))+'</td><td>'+esc(new Date(row.created_at).toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"}))+' · '+esc(row.created_by_name||"")+'</td><td>'+(canEdit(row)?'<button type="button" class="btn" data-objective-edit="'+esc(row.objective_key)+'">Modifier</button>':"")+'</td></tr>').join("")+'</tbody></table></div>':'<div class="cc-objective-empty">Aucune cible ne vous est accessible avec ce compte.</div>';
+    historyHost.innerHTML=versions.length?'<div class="cc-objective-table-wrap"><table><thead><tr><th>Objectif</th><th>Version</th><th>Cible</th><th>Note</th><th>Date</th><th>Auteur</th></tr></thead><tbody>'+versions.map(row=>'<tr><td>'+esc(row.title)+' · '+esc(objectiveLabel(row))+'</td><td>'+Number(row.version)+'</td><td>'+esc(objectiveValue(row))+'</td><td>'+esc(row.note||"—")+'</td><td>'+esc(new Date(row.created_at).toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"}))+'</td><td>'+esc(row.created_by_name||"")+'</td></tr>').join("")+'</tbody></table></div>':'<div class="cc-objective-empty">L’historique est vide.</div>';
+    status.className="cc-objective-status";
+  }
+  function objectiveFormHtml(row){
+    const caps=objectiveCapabilities(),employees=objectiveCurrentEmployees||[],isEdit=Boolean(row);
+    const areaOptions=(caps.canEditOfficial?["company","teleprospecting","counselor","quality","recruitment"]:["teleprospecting","counselor","quality"]).map(value=>'<option value="'+value+'"'+(row?.area===value?" selected":"")+'>'+({company:"Entreprise",teleprospecting:"Téléprospection",counselor:"Conseil",quality:"Qualité",recruitment:"Recrutement"}[value])+'</option>').join("");
+    const employeeOptions=employees.map(employee=>'<option value="'+esc(employee.id)+'"'+(row?.subject_employee_id!=null&&String(row.subject_employee_id)===String(employee.id)?" selected":"")+'>'+esc(employee.name)+'</option>').join("");
+    const scope=row?.objective_scope||"collective";
+    return '<div class="cc-objective-fields">'+
+      '<label>Intitulé<input name="title" required maxlength="160" value="'+esc(row?.title||"")+'"></label>'+
+      '<label>Domaine<select name="area" '+(isEdit?"disabled":"")+'>'+areaOptions+'</select></label>'+
+      '<label>Portée<select name="scope" '+(isEdit?"disabled":"")+'><option value="collective"'+(scope==="collective"?" selected":"")+'>Équipe</option><option value="role"'+(scope==="role"?" selected":"")+'>Rôle</option><option value="individual"'+(scope==="individual"?" selected":"")+'>Personne</option></select></label>'+
+      '<label class="cc-objective-subject-label">Équipe / rôle<input name="subjectLabel" maxlength="160" value="'+esc(row?.subject_label||"")+'"></label>'+
+      '<label class="cc-objective-person-label">Collaborateur<select name="subjectEmployee"><option value="">Choisir une personne…</option>'+employeeOptions+'</select></label>'+
+      '<label>Indicateur<input name="metricKey" required maxlength="80" value="'+esc(row?.metric_key||"")+'" '+(isEdit?"readonly":"")+'></label>'+
+      '<label>Cible<input name="targetValue" type="number" min="0" step="any" value="'+(row?.target_value==null?"":Number(row.target_value))+'"></label>'+
+      '<label>Unité<input name="unit" maxlength="60" value="'+esc(row?.unit||"")+'"></label>'+
+      '<label>Début<input name="periodStart" type="date" value="'+esc(row?.period_start||"")+'"></label>'+
+      '<label>Fin<input name="periodEnd" type="date" value="'+esc(row?.period_end||"")+'"></label>'+
+      '<label class="cc-objective-note">Note de version<textarea name="note" maxlength="500">'+esc(row?.note||"")+'</textarea></label>'+
+      '<p class="cc-objective-note">Chaque enregistrement crée une nouvelle version ; les anciennes restent dans l’historique. Les cibles ne sont pas des résultats calculés.</p></div>'+
+      '<div class="cc-objective-actions"><button class="btn primary" type="submit">Enregistrer une version</button><button class="btn" type="button" data-objective-cancel>Annuler</button></div>';
+  }
+  function showObjectiveForm(row=null){
+    const form=$("#ccObjectiveForm");if(!form)return;
+    objectiveEditing=row;form.innerHTML=objectiveFormHtml(row);form.hidden=false;
+    const scope=form.querySelector('[name="scope"]'),personLabel=form.querySelector(".cc-objective-person-label"),subjectLabel=form.querySelector(".cc-objective-subject-label");
+    const updateSubject=()=>{const individual=scope.value==="individual";personLabel.hidden=!individual;subjectLabel.hidden=individual;};
+    scope.addEventListener("change",updateSubject);updateSubject();
+    if(row&&row.objective_scope==="role"){subjectLabel.hidden=false;personLabel.hidden=true;}
+    if(row&&row.objective_scope==="collective"){subjectLabel.hidden=false;personLabel.hidden=true;}
+    form.scrollIntoView({behavior:"smooth",block:"center"});
+  }
+  async function saveObjective(event){
+    event.preventDefault();
+    const form=event.currentTarget,caps=objectiveCapabilities(),panel=$("#performanceObjectivesPanel"),status=panel?.querySelector(".cc-objective-status");
+    const client=window.crmSupabase;if(!client||!status)return;
+    const existing=objectiveEditing,area=existing?.area||form.elements.area.value,scope=existing?.objective_scope||form.elements.scope.value;
+    const employeeId=existing?.subject_employee_id||form.elements.subjectEmployee.value||null;
+    const employee=(objectiveCurrentEmployees||[]).find(item=>String(item.id)===String(employeeId));
+    const subjectLabel=existing?.subject_label||(scope==="individual"?(employee?.name||""):(form.elements.subjectLabel.value.trim()||"Équipe"));
+    if(scope==="individual"&&!employeeId){status.textContent="Choisis le collaborateur concerné.";status.className="cc-objective-status warning";return;}
+    if(existing?.objective_kind==="official"&&!caps.canEditOfficial){status.textContent="Seule la direction peut modifier un objectif officiel.";status.className="cc-objective-status error";return;}
+    if(!existing&&!caps.canEditIntermediate){status.textContent="La création d’objectifs intermédiaires n’est pas autorisée pour ce compte.";status.className="cc-objective-status error";return;}
+    if(!existing&&!caps.canEditOfficial&&!["teleprospecting","counselor","quality"].includes(area)){status.textContent="Ce rôle peut créer des objectifs de production ou de qualité uniquement.";status.className="cc-objective-status error";return;}
+    status.textContent="Enregistrement…";status.className="cc-objective-status";
+    try{
+      const {data:userData,error:userError}=await client.auth.getUser();if(userError)throw userError;
+      const user=userData?.user;if(!user)throw new Error("Session expirée.");
+      const {data:profile,error:profileError}=await client.from("crm_profiles").select("display_name").eq("id",user.id).maybeSingle();if(profileError)throw profileError;
+      const {rows}=await loadObjectiveHistory(true),prior=(rows||[]).filter(item=>item.objective_key===(existing?.objective_key||""));
+      const maxVersion=prior.reduce((max,item)=>Math.max(max,Number(item.version)||0),0);
+      const targetRaw=form.elements.targetValue.value.trim();
+      const record={
+        objective_key:existing?.objective_key||("intermediate:"+crypto.randomUUID()),
+        version:maxVersion+1,
+        objective_kind:existing?.objective_kind||"intermediate",
+        area,
+        objective_scope:scope,
+        subject_employee_id:scope==="individual"?employeeId:null,
+        subject_label:subjectLabel,
+        metric_key:existing?.metric_key||form.elements.metricKey.value.trim().toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,""),
+        title:form.elements.title.value.trim(),
+        target_value:targetRaw===""?null:Number(targetRaw),
+        unit:form.elements.unit.value.trim(),
+        target_note:existing?.target_note||null,
+        period_start:form.elements.periodStart.value||null,
+        period_end:form.elements.periodEnd.value||null,
+        note:form.elements.note.value.trim()||null,
+        created_by:user.id,
+        created_by_name:profile?.display_name||caps.role
+      };
+      if(!record.title||!record.metric_key)throw new Error("Renseigne un titre et un indicateur.");
+      if(record.target_value!==null&&!Number.isFinite(record.target_value))throw new Error("La cible doit être un nombre valide.");
+      const {error}=await client.from("crm_objective_history").insert(record);if(error)throw error;
+      objectiveEditing=null;form.hidden=true;objectiveCache.fetchedAt=0;
+      await renderObjectives(objectiveCurrentContext,objectiveCurrentEmployees);
+    }catch(error){status.textContent="Enregistrement impossible : "+(error?.message||"erreur inconnue");status.className="cc-objective-status error";}
+  }
+
   let appointmentsRenderVersion = 0;
   async function updateAppointmentMetrics(context, employees, selected, from, to, force = false) {
     const fromDate = from || "2026-09-01", toDate = to || todayZurich();
@@ -410,7 +561,7 @@
     const selected = selectedIds("performance", $("#performanceEmployeeChoices"));
     const period = dateRange("performance");
     const performancePane = $("#performanceKpiTable")?.closest("[data-performance-pane]");
-    if (!performancePane || !performancePane.hidden) updateAppointmentMetrics(context, employees, selected, period.from, period.to);
+    if (!performancePane || !performancePane.hidden) { updateAppointmentMetrics(context, employees, selected, period.from, period.to); renderObjectives(context, employees); }
     renderAttendance(context, employees);
   }
   function setTab(tab) {
@@ -440,6 +591,7 @@
   document.addEventListener("change", (event) => {
     if (event.target.matches("#performanceFrom, #performanceTo, #attendanceFrom, #attendanceTo, [data-performance-employee], [data-attendance-employee]")) render();
   });
+  document.addEventListener("submit",event=>{if(event.target.matches("#ccObjectiveForm"))saveObjective(event);});
   document.addEventListener("click", (event) => {
     const selectAll = event.target.closest("[data-select-all-employees]");
     if (selectAll) {
@@ -453,6 +605,11 @@
     if (tab) { setTab(tab.dataset.performanceTab); return; }
     const view = event.target.closest("[data-attendance-view]");
     if (view) { setAttendanceView(view.dataset.attendanceView); return; }
+    const objectiveCreate=event.target.closest("[data-objective-create]");
+    if(objectiveCreate){showObjectiveForm();return;}
+    const objectiveEdit=event.target.closest("[data-objective-edit]");
+    if(objectiveEdit){const row=(objectiveCache.rows||[]).filter(item=>item.objective_key===objectiveEdit.dataset.objectiveEdit).sort((a,b)=>Number(b.version)-Number(a.version))[0];if(row)showObjectiveForm(row);return;}
+    if(event.target.closest("[data-objective-cancel]")){$("#ccObjectiveForm").hidden=true;objectiveEditing=null;return;}
     const employee = event.target.closest("[data-open-performance-profile]");
     if (employee) window.crmOpenEmployeeProfile?.(employee.dataset.openPerformanceProfile, "attendance");
   });

@@ -388,7 +388,7 @@ Deno.serve(async (request: Request) => {
     const state = Object.fromEntries((baseRows || []).map((row: any) => [row.state_key, row.payload]));
     const allEmployees = Array.isArray(state.employees) ? state.employees : [];
     const eligible = allEmployees.filter((employee: any) => {
-      if (!employee || employee.archivedAt || normalize(employee.status) === "sorti") return false;
+      if (!employee || normalize(employee.role).includes("conseiller") || employee.archivedAt || normalize(employee.status) === "sorti") return false;
       const status = normalize(employee.status);
       return status === "autonome" || status === "debutant";
     });
@@ -406,7 +406,7 @@ Deno.serve(async (request: Request) => {
       const id = String(employee?.id ?? "");
       const departureDate = dateOf(employee?.archivedAt);
       const archivedForMonth = departureDate >= monthStart && (departureDate <= lastDay || departureDate === nextMonthStart);
-      if (!id || !archivedForMonth || !statusCategory(employee)
+      if (!id || normalize(employee.role).includes("conseiller") || !archivedForMonth || !statusCategory(employee)
         || activeEmployeeIds.has(id) || seenFormerPayrollIds.has(id)) return false;
       seenFormerPayrollIds.add(id);
       return true;
