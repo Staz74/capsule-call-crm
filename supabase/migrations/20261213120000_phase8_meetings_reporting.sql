@@ -104,8 +104,9 @@ create policy crm_phase8_preparations_update on public.crm_phase8_preparations f
   author_profile_id=(select auth.uid()) and author_role=((select auth.jwt())->'app_metadata'->>'role')
   and exists (select 1 from public.crm_profiles self where self.id=(select auth.uid()) and self.is_active
     and self.role=author_role and self.role in ('chef_plateau','responsable_formation','rh'))
-  and exists (select 1 from public.crm_phase8_meetings m where m.id=meeting_id and m.scheduled_at>now())
-) with check (author_profile_id=(select auth.uid()) and author_role=((select auth.jwt())->'app_metadata'->>'role'));
+  and exists (select 1 from public.crm_phase8_meetings m where m.id=meeting_id and m.scheduled_at>now() and m.status not in ('cancelled','completed'))
+) with check (author_profile_id=(select auth.uid()) and author_role=((select auth.jwt())->'app_metadata'->>'role')
+  and exists (select 1 from public.crm_phase8_meetings m where m.id=meeting_id and m.scheduled_at>now() and m.status not in ('cancelled','completed')));
 
 drop policy if exists crm_phase8_commitments_read on public.crm_phase8_commitments;
 create policy crm_phase8_commitments_read on public.crm_phase8_commitments for select to authenticated using (
@@ -136,6 +137,9 @@ begin
   end if;
   select * into meeting_row from public.crm_phase8_meetings where id=p_meeting_id;
   if not found then raise exception 'Meeting not found'; end if;
+  if meeting_row.scheduled_at<=now() or meeting_row.status in ('cancelled','completed') then
+    raise exception 'Preparations can only be initialized for an upcoming meeting';
+  end if;
   for person in select p.id,p.role,coalesce(nullif(p.display_name,''),p.username) as display_name
     from public.crm_profiles p where p.is_active and p.role in ('chef_plateau','responsable_formation','rh')
   loop
