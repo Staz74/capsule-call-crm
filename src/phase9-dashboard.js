@@ -99,7 +99,8 @@
  }
  function go(page){if(page==="pilotage"&&(isDir()||isOps()||isRh())){tab="pilotage";draw();return;}if(!window.crmCanPage?.(page))return;const b=$('#nav [data-page="'+CSS.escape(page)+'"]');if(b)b.click();else window.crmGo?.(page);}
  function row(title,detail,route,label){return '<div class="p9-row"><div><b>'+esc(title)+'</b><small>'+esc(detail||"")+'</small></div>'+(route?'<button data-p9-go="'+route+'">'+esc(label||"Ouvrir")+' ↗</button>':"")+'</div>';}
- function isCancelled(status){const value=String(status||"").normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase();return ["cancelled","canceled","annule","annulee"].includes(value);}\n function qualityView(){
+ function isCancelled(status){const value=String(status||"").normalize("NFD").replace(/\p{Diacritic}/gu,"").toLowerCase();return ["cancelled","canceled","annule","annulee"].includes(value);}
+ function qualityView(){
   const s=state(),audit=window.ccPhase3FeedbackAuditSummary||{available:false,reason:"Contrôle automatique non chargé."};
   const tasks=(window.ccPhase3DashboardTasks?.()||[]).filter(x=>!["completed","done","terminée","terminee"].includes(String(x.status||"").toLowerCase())&&!isCancelled(x.status)&&/qualit|écoute|ecoute|coach|formation|rdv.*contrôle/i.test((x.title||"")+" "+(x.task_type||"")));
   const trainings=(s.trainingAgenda||[]).filter(x=>!["completed","done","terminée","terminee"].includes(String(x.status||"").toLowerCase())&&!isCancelled(x.status));
