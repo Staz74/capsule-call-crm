@@ -92,7 +92,7 @@
   +card("Taux de présence",appt.complete?pct(appt.presence_rate):"—",appt.complete?"Honorés / honorés + no-show · "+s.range.label:(appt.reason||"Donnée indisponible"),appt.complete?(s.range.provisional?"provisional":"complete"):"partial","performance")
   +card("Transformation",appt.complete?pct(appt.signature_rate):"—",appt.complete?"Signés / RDV honorés · "+s.range.label:(appt.reason||"Donnée indisponible"),appt.complete?(s.range.provisional?"provisional":"complete"):"partial","performance")
   +card("Alertes à traiter",String(alerts().length),"Tâches, quêtes et décisions échues","complete","pilotage")
-  +'</section><div class="p9-progress"><span style="width:'+prog.toFixed(1)+'%"></span></div>';
+  +'</section>'+(month.complete&&s.target!=null?'<div class="p9-desc">Progression vers l’objectif mensuel · '+Math.round(prog)+' %</div><div class="p9-progress"><span style="width:'+prog.toFixed(1)+'%"></span></div>':'');
  }
  function go(page){if(!window.crmCanPage?.(page))return;const b=$('#nav [data-page="'+CSS.escape(page)+'"]');if(b)b.click();else window.crmGo?.(page);}
  function row(title,detail,route,label){return '<div class="p9-row"><div><b>'+esc(title)+'</b><small>'+esc(detail||"")+'</small></div>'+(route?'<button data-p9-go="'+route+'">'+esc(label||"Ouvrir")+' ↗</button>':"")+'</div>';}
@@ -150,8 +150,8 @@
   $("#p9-permanent",root).innerHTML=s?permanent(s):isDir()?'<div class="p9-kpis">'+Array(5).fill('<div class="p9-kpi"><div class="p9-kpi-label">Chargement des données fiables</div><div class="p9-kpi-value">—</div></div>').join("")+'</div>':"";
   const h=$("#p9-content",root);if(!s){h.innerHTML='<div class="p9-empty">Chargement des priorités et des indicateurs…</div>';return;}
   h.innerHTML=isDir()?(tab==="production"?productionView(s):tab==="team"?teamView(s):pilotageView()):isOps()?(tab==="production"?productionView(s):tab==="quality"?qualityView():pilotageView()):tab==="recruitment"?recruitmentView():tab==="acquisition"?recruitmentView(true):pilotageView();
-  h.querySelectorAll("[data-p9-go]").forEach(b=>{const f=()=>go(b.dataset.p9Go);b.onclick=f;b.onkeydown=e=>{if(e.key==="Enter")f();};});
-  h.querySelectorAll("[data-p9-person]").forEach(b=>b.onclick=()=>openJournal(b.dataset.p9Person));
+  root.querySelectorAll("[data-p9-go]").forEach(b=>{const f=()=>go(b.dataset.p9Go);b.onclick=f;b.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();f();}};});
+  root.querySelectorAll("[data-p9-person]").forEach(b=>b.onclick=()=>openJournal(b.dataset.p9Person));
  }
  function openJournal(name){
   const q=questList().filter(x=>(x.owner_profile_ids||[]).map(String).includes(ids[name]));
