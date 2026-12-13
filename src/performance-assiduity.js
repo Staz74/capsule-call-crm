@@ -305,7 +305,7 @@
     if(Number(sync.unmapped_callers||0)>0)content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">'+Number(sync.unmapped_callers)+' rendez-vous LPP sans téléprospecteur relié sont exclus des totaux individuels.</p>');
     if(Number(sync.unmapped_counselors||0)>0)content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Des rendez-vous ont un conseiller non relié; ils ne sont pas classés comme partenaires externes.</p>');
     if(rows.some(r=>Number(r.cancelled||0)>0))content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Des rendez-vous annulés existent. Leur traitement dans les taux n’est pas défini; les taux sont masqués pour éviter un calcul ambigu.</p>');
-    if(rejected.length)content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Des refus qualité n’ont pas été reliés à un identifiant Brokerlink. Les taux des personnes concernées sont masqués.</p>');
+    if(rejected.length)content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Des refus qualité existent. Les taux concernés sont masqués tant que leur rapprochement individuel avec les rendez-vous Brokerlink n’est pas fiable.</p>');
     const reasons={nonArgumentation:{},nonSignature:{}};
     for(const row of rows.filter(r=>r.row_type==="caller"&&selected.has(String(r.employee_id||"")))){
       const summary=row.feedback_summary||{};
