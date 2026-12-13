@@ -55,6 +55,17 @@
     rows.forEach((row) => { const value = number(field(row, keys)); if (value !== null) { found = true; result += value; } });
     return found ? result : null;
   };
+  const sumBy = (rows, getter) => {
+    let found = false, result = 0;
+    rows.forEach((row) => { const value = getter(row); if (value !== null && value !== undefined) { found = true; result += value; } });
+    return found ? result : null;
+  };
+  const sumLppOpenings = (rows) => sumBy(rows, (row) =>
+    String(row?.source || "").toLowerCase() === "brokerlink-api"
+      ? number(row?.ouvertures_lpp)
+      : number(field(row, aliases.signatures))
+  );
+  const sumLcaSignatures = (rows) => sumBy(rows, (row) => number(row?.signatures_lca));
   const timeText = (value) => {
     if (!value) return "";
     const text = String(value).trim();
@@ -204,17 +215,20 @@
     renderKpiIntegrity(context, employees, selected, rows, from, to);
     const records = employees.filter((employee) => selected.has(String(employee.id))).map((employee) => {
       const matching = rows.filter((row) => rowMatchesEmployee(row, employee) && inPeriod(field(row, aliases.date), from, to));
-      return { employee, files: sumField(matching, aliases.files), calls: sumField(matching, aliases.calls), responded: sumField(matching, aliases.responded), appointments: sumField(matching, aliases.appointments), signatures: sumField(matching, aliases.signatures) };
+      return { employee, files: sumField(matching, aliases.files), calls: sumField(matching, aliases.calls), responded: sumField(matching, aliases.responded), appointments: sumField(matching, aliases.appointments), lppOpenings: sumLppOpenings(matching), lcaSignatures: sumLcaSignatures(matching) };
     });
     records.sort((a, b) => a.employee.name.localeCompare(b.employee.name, "fr"));
-    const noEmployee = '<tr><td colspan="6"><div class="empty"><b>Aucun collaborateur sélectionné</b>Sélectionne une ou plusieurs personnes dans le filtre.</div></td></tr>';
-    host.innerHTML = !records.length ? noEmployee : records.map((row) => '<tr><td><button type="button" class="assiduity-person-link" data-open-performance-profile="' + esc(row.employee.id) + '">' + esc(row.employee.name) + '</button></td><td>' + show(row.files) + '</td><td>' + show(row.calls) + '</td><td>' + show(row.responded) + '</td><td>' + show(row.appointments) + '</td><td>' + show(row.signatures) + '</td></tr>').join("");
+    const noEmployee = '<tr><td colspan="7"><div class="empty"><b>Aucun collaborateur sélectionné</b>Sélectionne une ou plusieurs personnes dans le filtre.</div></td></tr>';
+    host.innerHTML = !records.length ? noEmployee : records.map((row) => '<tr><td><button type="button" class="assiduity-person-link" data-open-performance-profile="' + esc(row.employee.id) + '">' + esc(row.employee.name) + '</button></td><td>' + show(row.files) + '</td><td>' + show(row.calls) + '</td><td>' + show(row.responded) + '</td><td>' + show(row.appointments) + '</td><td>' + show(row.lppOpenings) + '</td><td>' + show(row.lcaSignatures) + '</td></tr>').join("");
     const header = host.closest("table")?.querySelector("thead tr");
-    if (header && !header.querySelector("[data-cc-signatures-header]")) {
-      const cell = document.createElement("th"); cell.dataset.ccSignaturesHeader = "true"; cell.textContent = "SIGNATURES CONFIRMÉES"; header.appendChild(cell);
+    if (header && !header.querySelector("[data-cc-lpp-header]")) {
+      const cell = document.createElement("th"); cell.dataset.ccLppHeader = "true"; cell.textContent = "OUVERTURES LPP"; header.appendChild(cell);
+    }
+    if (header && !header.querySelector("[data-cc-lca-header]")) {
+      const cell = document.createElement("th"); cell.dataset.ccLcaHeader = "true"; cell.textContent = "SIGNATURES LCA"; header.appendChild(cell);
     }
     const description = host.closest(".performance-table-panel")?.querySelector(".panel-desc");
-    if (description) description.textContent = "Fiches traitées, appels passés et répondus, rendez-vous pris et signatures confirmées.";
+    if (description) description.textContent = "Fiches traitées, appels passés et répondus, rendez-vous pris, ouvertures LPP et signatures LCA. Les deux derniers indicateurs restent séparés.";
     const note = $("#performanceSourceNote");
     if (note) note.textContent = (from || to ? "Période : " + (from ? formatDate(from) : "début") + " → " + (to ? formatDate(to) : "aujourd’hui") + ". " : "Période : toutes les dates. ") + "Les données sont mises à jour depuis la base partagée. Les lignes absentes restent affichées « — ».";
   }
