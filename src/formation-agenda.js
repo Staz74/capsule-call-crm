@@ -452,7 +452,7 @@
     const fd=new FormData(form),id=form.dataset.themeSchedule,group=themeGroups().find((x)=>String(x.id)===String(id)),employeeIds=(selectedByTheme[id]||[]).slice();
     if(!group||!fd.get("date")||!employeeIds.length){window.crmToast?.("Sélectionne au moins un téléphoniste et une date.");return;}
     const agenda=state().trainingAgenda||[],focusByEmployee=focusParticipants(group,employeeIds),focusObservations=group.items.filter((item)=>employeeIds.includes(String(item.employeeId))).map((item)=>({...item}));
-    agenda.push({id:"training-"+Date.now(),title:group.title,themeId:id,details:String(fd.get("details")||group.details||""),focusByEmployee,focusObservations,date:String(fd.get("date")),time:String(fd.get("time")||""),duration:Number(fd.get("duration")||60),location:String(fd.get("location")||""),employeeIds,employeeNames:employeeIds.map(personById).filter(Boolean).map(personName),status:"planned",createdBy:currentUserName(),createdAt:new Date().toISOString()});
+    const training={id:"training-"+Date.now(),title:group.title,themeId:id,details:String(fd.get("details")||group.details||""),focusByEmployee,focusObservations,date:String(fd.get("date")),time:String(fd.get("time")||""),duration:Number(fd.get("duration")||60),location:String(fd.get("location")||""),employeeIds,employeeNames:employeeIds.map(personById).filter(Boolean).map(personName),status:"planned",createdBy:currentUserName(),createdAt:new Date().toISOString()};agenda.push(training);void window.ccQuestJournalTrainingCreated?.(training);
     persist("trainingAgenda",agenda);openedSchedule="";selectedByTheme[id]=[];closeDialog();renderThemes();renderAgenda();window.crmToast?.("Formation ajoutée à l’agenda partagé.");
   }
   function createAgenda(form) {
@@ -528,4 +528,5 @@
   }
   init();
 })();
+
 
