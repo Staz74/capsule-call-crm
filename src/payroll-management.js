@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
-  const amount = value => value == null ? "—" : Math.round(Number(value) || 0).toLocaleString("fr-FR") + " Ar";
+  const amount = (value, currency = "MGA") => value == null ? "—" : Math.round(Number(value) || 0).toLocaleString("fr-FR") + " " + (String(currency).toUpperCase() === "MGA" ? "Ar" : String(currency).toUpperCase());
   const count = value => value == null ? "—" : Math.round(Number(value) || 0).toLocaleString("fr-FR");
   const currentMonth = () => {
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit" }).formatToParts(new Date());
@@ -134,12 +134,13 @@
         ? 'base ' + amount(row.baseSalary) + ' · prorata ' + count(row.salaryProrataDays) + '/' + count(row.salaryProrataPeriodDays) + ' jours = ' + amount(row.salaryBaseProrated)
         : 'base ' + amount(row.baseSalary);
       const salaryCell = isSalary
-        ? '<td class="payroll-money positive">' + (row.bonus ? "+ " + amount(row.bonus) : amount(0)) + '</td><td class="payroll-money negative">' + (row.malus ? "− " + amount(row.malus) : amount(0)) + '</td><td class="payroll-legacy-fixed">' + amount(row.legacyFixedProrata || 0) + (row.legacyFixedDays ? '<small>'+row.legacyFixedDays+' jour(s)</small>':"") + '</td><td class="payroll-legacy-commission">' + amount(row.legacyCommission || 0) + '</td><td class="payroll-total"><strong>' + amount(row.salary) + '</strong><small>' + escapeHtml(row.rankName ? row.rankName + " · × " + Number(row.rankCoefficient).toLocaleString("fr-FR", { minimumFractionDigits: 2 }) : "Rang en attente") + ' · ' + baseInfo + (row.legacyFixedProrata || row.legacyCommission ? " + régularisations" : "") + '</small></td>'
+        ? '<td class="payroll-money positive">' + (row.bonus ? "+ " + amount(row.bonus) : amount(0)) + '</td><td class="payroll-money negative">' + (row.malus ? "− " + amount(row.malus) : amount(0)) + '</td><td class="payroll-legacy-fixed">' + amount(row.legacyFixedProrata || 0) + (row.legacyFixedDays ? '<small>'+row.legacyFixedDays+' jour(s)</small>':"") + '</td><td class="payroll-legacy-commission">' + amount(row.legacyCommission || 0) + '</td><td class="payroll-total"><strong>' + amount(row.salary) + '</strong><small>' + escapeHtml(row.rankName ? row.rankName + " · × " + Number(row.rankCoefficient).toLocaleString("fr-FR", { minimumFractionDigits: 2 }) : "Rang en attente") + ' · ' + baseInfo + '</small><details class="payroll-calculation-detail"><summary>Détail du calcul</summary><div>Base avant coefficient : ' + amount(row.salaryBaseBeforeCoefficient) + '</div><div>Base ' + escapeHtml(row.rankName || "en attente") + ' · coefficient × ' + (row.rankCoefficient == null ? "—" : Number(row.rankCoefficient).toLocaleString("fr-FR", {minimumFractionDigits:2})) + '</div><div>Primes production : ' + amount(row.bonusBreakdown?.production || 0) + ' · RDV honorés : ' + amount(row.bonusBreakdown?.honoredAppointments || 0) + '</div><div>Malus production : ' + amount(row.malusBreakdown?.production || 0) + ' · retard/absence : ' + amount((row.malusBreakdown?.lateness || 0) + (row.malusBreakdown?.absence || 0)) + ' · lapins : ' + amount(row.malusBreakdown?.noShow || 0) + ' · qualité : ' + amount(row.malusBreakdown?.quality || 0) + '</div><div>Correction manuelle : ' + amount(row.manualAdjustments || 0) + (row.manualAdjustmentDetails || []).map(item => '<p>' + escapeHtml(item.reason) + ' · ' + amount(item.amount, item.currency) + '</p>').join("") + '</div><div>' + escapeHtml((row.completeness?.missing || []).join(" · ") || "Données disponibles") + '</div></details></td>'
         : "";
       const departureLabel = row.isFormer && row.departureDate
         ? " · départ le " + new Date(row.departureDate + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short" })
         : "";
-      const name = '<span class="payroll-name">' + escapeHtml(row.name || "Collaboratrice") + '</span><small class="payroll-status-tag' + (row.isFormer ? ' is-former' : '') + '">' + (isSalary ? "Autonome" : "Débutante") + departureLabel + '</small>';
+      const incompletenessLabel = row.completeness?.status === "incomplete" ? " · calcul incomplet" : row.completeness?.status === "provisional" ? " · provisoire" : "";
+      const name = '<span class="payroll-name">' + escapeHtml(row.name || "Collaboratrice") + '</span><small class="payroll-status-tag' + (row.isFormer ? ' is-former' : '') + '">' + (isSalary ? "Autonome" : "Débutante") + departureLabel + incompletenessLabel + '</small>';
       const conversion = isSalary ? '<td class="payroll-number">' + conversionCell(row.signatures, row.appointments) + '</td>' : "";
       const nextRankCell = !isSalary ? "" : row.isFormer
         ? '<td class="payroll-next-salary"><span>—</span><small>Collaborateur parti</small></td>'
@@ -167,8 +168,8 @@
     }
     host.innerHTML = bodyRows.join("");
   }
-  function renderSettlementPanel(month, autonomousRows, beginnerRows, formerRows, managementRows) {
-    if (window.crmCurrentRole?.() !== "admin") { $("payrollSettlementPanel")?.remove(); $("payrollSettlementTab")?.remove(); return; }
+  function renderSettlementPanel(month, autonomousRows, beginnerRows, formerRows, managementRows, counselorRows) {
+    if (!["admin","imperator"].includes(window.crmCurrentRole?.() || "")) { $("payrollSettlementPanel")?.remove(); $("payrollSettlementTab")?.remove(); return; }
     const screen = $("screen-payroll");
     if (!screen) return;
     let tab = $("payrollSettlementTab");
@@ -190,7 +191,7 @@
       panel = document.createElement("section");
       panel.id = "payrollSettlementPanel";
       panel.className = "panel payroll-panel";
-      panel.innerHTML = '<div class="panel-head"><div><div class="panel-title">Paies à régler</div><div class="panel-desc" id="payrollSettlementLabel"></div></div><span class="payroll-count">Administrateur</span></div><h3 style="margin:12px 0 8px">Choisir les personnes à payer</h3><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Sélection</th><th>Personne</th><th>Catégorie</th><th>RDV</th><th>Ouvertures confirmées</th><th>Bonus</th><th>Malus</th><th>Montant calculé</th><th>Détail</th></tr></thead><tbody id="payrollSettlementRows"></tbody></table></div><h3 style="margin:18px 0 8px">Récapitulatif sélectionné</h3><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Personne</th><th>Catégorie</th><th>À régler</th></tr></thead><tbody id="payrollSelectedRows"></tbody><tfoot id="payrollSettlementFoot"></tfoot></table></div>';
+      panel.innerHTML = '<div class="panel-head"><div><div class="panel-title">Paies à régler</div><div class="panel-desc" id="payrollSettlementLabel"></div></div><span class="payroll-count">Direction</span></div><h3 style="margin:12px 0 8px">Choisir les personnes à payer</h3><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Sélection</th><th>Personne</th><th>Catégorie</th><th>RDV</th><th>Ouvertures confirmées</th><th>Bonus</th><th>Malus</th><th>Montant calculé</th><th>Détail</th></tr></thead><tbody id="payrollSettlementRows"></tbody></table></div><h3 style="margin:18px 0 8px">Récapitulatif sélectionné</h3><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Personne</th><th>Catégorie</th><th>À régler</th></tr></thead><tbody id="payrollSelectedRows"></tbody><tfoot id="payrollSettlementFoot"></tfoot></table></div><div class="payroll-audit-forms" id="payrollAuditForms"><h3>Ajustement justifié</h3><form id="payrollAdjustmentForm" class="payroll-inline-form"><select id="payrollAdjustmentPerson" required aria-label="Collaborateur"></select><input id="payrollAdjustmentAmount" type="number" step="0.01" required placeholder="Montant signé"><select id="payrollAdjustmentCurrency" aria-label="Devise"><option value="MGA">Ar</option><option value="TND">TND</option></select><input id="payrollAdjustmentReason" required minlength="3" maxlength="1000" placeholder="Motif"><input id="payrollAdjustmentSourcePeriod" type="month" aria-label="Période d’origine (facultatif)"><button class="btn" type="submit">Enregistrer l’ajustement</button></form><h3>Événement manuel vérifiable · conseillers</h3><form id="payrollEventForm" class="payroll-inline-form"><select id="payrollEventPerson" required aria-label="Conseiller"></select><select id="payrollEventType"><option value="counselor_opening">Ouverture de compte LPP</option><option value="transversal_appointment">RDV transversal</option></select><input id="payrollEventDate" type="date" required><input id="payrollEventActivity" required maxlength="120" placeholder="Produit / activité"><select id="payrollEventStatus"><option value="confirmed">Confirmé / honoré</option><option value="pending">En attente</option><option value="cancelled">Annulé</option></select><input id="payrollEventReference" required maxlength="160" placeholder="Référence unique"><input id="payrollEventReason" required minlength="3" maxlength="1000" placeholder="Justification"><button class="btn" type="submit">Enregistrer l’événement</button></form><p class="payroll-note">Ces saisies sont journalisées avec l’auteur, protégées contre les doublons et ne modifient pas les données Brokerlink.</p><p class="payroll-audit-status" id="payrollAuditStatus" aria-live="polite"></p></div>';
     }
     if (tab.parentNode === screen) screen.insertBefore(panel, tab.nextSibling);
     else screen.prepend(panel);
@@ -201,7 +202,7 @@
     (managementRows || []).forEach(row => rows.push({
       id: row.id, name: row.name, category: row.category || row.role, appointments: row.appointments,
       signatures: row.signatures, bonus: row.bonus || 0, malus: row.malus || 0,
-      amount: row.salary || 0, detail: row.note || "Rémunération contractuelle", former: false
+      amount: row.salary ?? null, currency: row.currency || "MGA", status: row.status || "complete", detail: row.note || "Rémunération contractuelle", former: false
     }));
     const addEmployee = (row, category) => {
       const former = !!row.isFormer;
@@ -210,18 +211,25 @@
         id: String(row.id ?? row.employeeId ?? ("employee:" + String(row.name || ""))), name: row.name, category: category + (former ? " · partie" : ""),
         appointments: row.appointments, signatures: row.signatures,
         bonus: isBeginner ? 0 : row.bonus || 0, malus: isBeginner ? 0 : row.malus || 0,
-        amount: isBeginner ? (former ? 0 : Math.max(0, Number(row.signatures) || 0) * 40000) : row.salary || 0,
-        detail: isBeginner ? (former ? "Partie en novembre · paiement à confirmer" : count(row.signatures) + " ouverture(s) × 40 000 Ar") :
+        amount: isBeginner ? (row.signatures == null ? null : Math.max(0, Number(row.signatures) || 0) * 40000 + Number(row.manualAdjustments || 0)) : (row.salary ?? null),
+        currency: "MGA", status: row.completeness?.status || (isBeginner && row.signatures == null ? "incomplete" : "complete"),
+        detail: isBeginner ? (former ? "Partie · montant à confirmer" : row.signatures == null ? "Ouvertures manquantes" : count(row.signatures) + " ouverture(s) × 40 000 Ar") :
           (row.rankName ? row.rankName + " · × " + Number(row.rankCoefficient || 0).toLocaleString("fr-FR", {minimumFractionDigits:2}) : "Salaire calculé dans l’onglet autonomes"),
         former
       });
     };
+    (counselorRows || []).forEach(row => rows.push({
+      id: row.employeeId || ("counselor:" + row.name), name: row.name, category: row.category || "Conseiller ouverture de compte",
+      appointments: null, signatures: row.signatures, bonus: row.transversalBonus || 0, malus: 0,
+      amount: row.salary ?? null, currency: row.currency || "MGA", status: row.status || "incomplete",
+      detail: (row.rankName ? row.rankName + " · " : "") + (row.missing || []).join(" · ") + (row.manualEvents || []).map(event => " · " + event.activity + " · " + event.reference + " · " + event.status).join(""), former: false, missing: row.missing || []
+    }));
     (autonomousRows || []).forEach(row => addEmployee(row, "Autonome"));
     (beginnerRows || []).forEach(row => addEmployee(row, "Débutante"));
     (formerRows || []).forEach(row => {
       const formerId = String(row.id ?? row.employeeId ?? ("employee:" + String(row.name || "")));
       if (rows.some(item => item.id === formerId)) return;
-      rows.push({id:formerId,name:row.name,category:(row.status==="autonome"?"Autonome":"Débutante")+" · régularisation",appointments:row.appointments,signatures:row.signatures,bonus:0,malus:0,amount:row.salary||0,detail:"Régularisation de novembre",former:true});
+      rows.push({id:formerId,name:row.name,category:(row.status==="autonome"?"Autonome":"Débutante")+" · régularisation",appointments:row.appointments,signatures:row.signatures,bonus:0,malus:0,amount:row.salary??null,currency:"MGA",status:row.completeness?.status||"incomplete",detail:"Régularisation de novembre",former:true});
     });
     const seenPayeeIds = new Set();
     for (let index = rows.length - 1; index >= 0; index--) {
@@ -236,8 +244,8 @@
     if (!body) return;
     body.innerHTML = rows.map(row => {
       const unknown = row.former && String(row.category).includes("Débutante");
-      const amountCell = unknown ? "À confirmer" : amount(row.amount);
-      return '<tr' + (row.former ? ' class="payroll-former-row"' : '') + '><td><input type="checkbox" data-payroll-select="' + esc(row.id) + '"' + (selectedIds.has(String(row.id)) ? ' checked' : '') + ' aria-label="Sélectionner ' + esc(row.name || "personne") + ' pour paiement"></td><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td>' + count(row.appointments) + '</td><td>' + count(row.signatures) + '</td><td>' + amount(row.bonus) + '</td><td>' + amount(row.malus) + '</td><td><strong>' + amountCell + '</strong></td><td>' + esc(row.detail || "—") + '</td></tr>';
+      const amountCell = unknown || row.amount == null || row.status === "incomplete" ? "À confirmer · données incomplètes" : amount(row.amount, row.currency);
+      return '<tr' + (row.former ? ' class="payroll-former-row"' : '') + '><td><input type="checkbox" data-payroll-select="' + esc(row.id) + '"' + (selectedIds.has(String(row.id)) ? ' checked' : '') + ' aria-label="Sélectionner ' + esc(row.name || "personne") + ' pour paiement"></td><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td>' + count(row.appointments) + '</td><td>' + count(row.signatures) + '</td><td>' + amount(row.bonus, row.currency) + '</td><td>' + amount(row.malus, row.currency) + '</td><td><strong>' + amountCell + '</strong></td><td>' + esc(row.detail || "—") + '</td></tr>';
     }).join("") || '<tr><td colspan="9">Aucune personne concernée pour ce mois.</td></tr>';
     const renderSelected = () => {
       const chosen = rows.filter(row => selectedIds.has(String(row.id)));
@@ -245,10 +253,17 @@
       const foot = $("payrollSettlementFoot");
       if (selectedBody) selectedBody.innerHTML = chosen.map(row => {
         const unknown = row.former && String(row.category).includes("Débutante");
-        return '<tr><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td><strong>' + (unknown ? "À confirmer" : amount(row.amount)) + '</strong></td></tr>';
+        return '<tr><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td><strong>' + (unknown || row.amount == null || row.status === "incomplete" ? "À confirmer" : amount(row.amount, row.currency)) + '</strong></td></tr>';
       }).join("") || '<tr><td colspan="3">Coche les personnes que tu vas payer; elles apparaîtront ici.</td></tr>';
-      const total = chosen.filter(row => !(row.former && String(row.category).includes("Débutante"))).reduce((sum,row)=>sum+(Number(row.amount)||0),0);
-      if (foot) foot.innerHTML = '<tr><th colspan="2">Total sélectionné (' + chosen.length + ')</th><th><strong>' + amount(total) + '</strong></th></tr>';
+      const totals = new Map();
+      for (const row of chosen) {
+        if (row.amount == null || row.status === "incomplete" || (row.former && String(row.category).includes("Débutante"))) continue;
+        const currency = String(row.currency || "MGA").toUpperCase();
+        totals.set(currency, (totals.get(currency) || 0) + Number(row.amount || 0));
+      }
+      const totalsLabel = [...totals.entries()].map(([currency, total]) => amount(total, currency)).join(" · ") || "À confirmer";
+      const unverified = chosen.some(row => row.amount == null || row.status === "incomplete");
+      if (foot) foot.innerHTML = '<tr><th colspan="2">Total sélectionné (' + chosen.length + ')' + (unverified ? ' · éléments à confirmer exclus' : '') + '</th><th><strong>' + totalsLabel + '</strong></th></tr>';
     };
     body.onchange = event => {
       const checkbox = event.target.closest("[data-payroll-select]");
@@ -259,6 +274,7 @@
       renderSelected();
     };
     renderSelected();
+    attachPayrollAuditForms(rows, counselorRows || [], month);
   }
   function ensureFormerPanel() {
     const existing = $("payrollFormerPanel");
@@ -301,6 +317,98 @@
     bodyRows.push('<tr class="payroll-summary-row"><td><span class="payroll-name">Total des collaborateurs concernés (' + rows.length + ')</span><small class="payroll-status-tag">' + (partial ? "Somme des données disponibles" : "Période complète") + '</small></td><td class="payroll-number">' + count(totalAppointments) + '</td><td class="payroll-number">' + count(totalSignatures) + '</td><td class="payroll-legacy-fixed">' + amount(totalLegacyFixed) + '</td><td class="payroll-legacy-commission">' + amount(totalLegacyCommission) + '</td></tr>');
     host.innerHTML = bodyRows.join("");
   }
+  function attachPayrollAuditForms(rows, counselorRows, month) {
+    const form = $("payrollAdjustmentForm"), eventForm = $("payrollEventForm");
+    const personSelect = $("payrollAdjustmentPerson"), eventPerson = $("payrollEventPerson");
+    const status = $("payrollAuditStatus");
+    const eventType = $("payrollEventType"), eventStatus = $("payrollEventStatus");
+    if (eventType && eventStatus) eventType.onchange = () => {
+      const options = eventType.value === "transversal_appointment"
+        ? [["honored","Honoré"],["pending","En attente"],["cancelled","Annulé"]]
+        : [["confirmed","Confirmé"],["pending","En attente"],["cancelled","Annulé"]];
+      eventStatus.innerHTML = options.map(([value,label]) => '<option value="' + value + '">' + label + '</option>').join("");
+    };
+    if (eventType && eventStatus) eventType.onchange();
+    if (personSelect) {
+      const eligible = (rows || []).filter(row => /^\d+$/.test(String(row.id || "")) && /Autonome|Débutante/.test(String(row.category || "")));
+      personSelect.innerHTML = '<option value="">Collaborateur concerné</option>' + eligible.map(row => '<option value="' + escapeHtml(row.id) + '" data-currency="' + escapeHtml(row.currency || "MGA") + '">' + escapeHtml(row.name) + ' · ' + escapeHtml(row.category || "") + '</option>').join("");
+      personSelect.onchange = () => { const currency = personSelect.selectedOptions[0]?.dataset.currency; if (currency && $("payrollAdjustmentCurrency")) $("payrollAdjustmentCurrency").value = currency; };
+    }
+    if (eventPerson) eventPerson.innerHTML = '<option value="">Conseiller concerné</option>' + (counselorRows || []).map(row => '<option value="' + escapeHtml(row.employeeId) + '">' + escapeHtml(row.name) + '</option>').join("");
+    if ($("payrollEventDate") && !$("payrollEventDate").value) $("payrollEventDate").value = month + "-01";
+    if (form) form.onsubmit = async event => {
+      event.preventDefault();
+      try {
+        const amountValue = Number($("payrollAdjustmentAmount")?.value);
+        const reason = String($("payrollAdjustmentReason")?.value || "").trim();
+        const idempotencyKey = crypto.randomUUID();
+        const data = await invokePayroll({
+          month, action: "append_adjustment", employeeId: personSelect.value, amount: amountValue,
+          currency: $("payrollAdjustmentCurrency")?.value || "MGA", reason, idempotencyKey,
+          sourcePeriod: $("payrollAdjustmentSourcePeriod")?.value || null
+        });
+        if (status) status.textContent = data?.duplicate ? "Ajustement déjà enregistré (clé anti-doublon)." : "Ajustement enregistré avec son motif.";
+        form.reset(); await load(month);
+      } catch (error) { if (status) status.textContent = String(error?.message || error); }
+    };
+    if (eventForm) eventForm.onsubmit = async event => {
+      event.preventDefault();
+      try {
+        const data = await invokePayroll({
+          month, action: "append_event", employeeId: eventPerson.value, eventType: $("payrollEventType")?.value,
+          eventDate: $("payrollEventDate")?.value, activity: $("payrollEventActivity")?.value,
+          eventStatus: $("payrollEventStatus")?.value, sourceReference: $("payrollEventReference")?.value,
+          justification: $("payrollEventReason")?.value
+        });
+        if (status) status.textContent = data?.duplicate ? "Référence déjà enregistrée." : "Événement enregistré et tracé.";
+        eventForm.reset(); if ($("payrollEventDate")) $("payrollEventDate").value = month + "-01"; await load(month);
+      } catch (error) { if (status) status.textContent = String(error?.message || error); }
+    };
+  }
+  async function invokePayroll(body) {
+    if (!window.crmSupabase?.functions) throw new Error("La connexion au CRM n’est pas prête.");
+    const response = await window.crmSupabase.functions.invoke("payroll-overview", { body });
+    if (response.error) {
+      let message = response.data?.error;
+      if (!message && response.error.context?.json) {
+        try { const detail = await response.error.context.json(); message = detail?.error; } catch {}
+      }
+      throw new Error(message || response.error.message || "Erreur pendant l’enregistrement.");
+    }
+    return response.data;
+  }
+  async function runPayrollAction(action, month) {
+    const data = await invokePayroll({ month, action });
+    if (!data || !data.period) throw new Error(data?.error || "Réponse serveur invalide.");
+    return data;
+  }
+  function renderPeriodActions(data) {
+    const state = $("payrollPeriodState"), verify = $("payrollVerify"), close = $("payrollClose");
+    const period = data.period || {};
+    const status = period.status || "open";
+    const hasIncomplete = (data.entries || []).some(row => row.completeness?.status === "incomplete") || (data.counselorEntries || []).some(row => row.status === "incomplete") || Number(data.unmappedCallerAppointments || 0) > 0 || data.syncCoverageComplete === false;
+    const names = { closed: "Clôturée · montant figé", verified: "Vérifiée · prête à clôturer", provisional: "Provisoire · mois en cours", open: "À vérifier" };
+    if (state) {
+      state.textContent = names[status] || "À vérifier";
+      state.classList.toggle("is-closed", status === "closed");
+      state.classList.toggle("is-incomplete", hasIncomplete);
+      if (period.verificationStale) state.textContent = "Données modifiées · vérification à refaire";
+    }
+    if (verify) verify.disabled = status === "closed" || data.month >= currentMonth();
+    if (close) close.disabled = status !== "verified" || !!period.verificationStale || hasIncomplete;
+  }
+  async function handlePayrollAction(action) {
+    const month = $("payrollMonth")?.value || defaultPayrollMonth();
+    try {
+      if (action === "close" && !confirm("Clôturer " + monthLabel(month) + " ? Le montant sera figé; les corrections ultérieures devront être ajoutées à une période suivante.")) return;
+      setMessage(action === "verify" ? "Vérification des données et des calculs…" : "Clôture de la période…", "loading");
+      const result = await runPayrollAction(action, month);
+      render(result);
+      setMessage(action === "verify" ? "Période vérifiée. Vérifie le résumé avant de la clôturer." : "Période clôturée. Le calcul est maintenant figé.", "success");
+    } catch (error) {
+      setMessage(String(error?.message || error || "Action impossible."), "error");
+    }
+  }
   function render(data) {
     const month = data.month;
     const label = monthLabel(month);
@@ -322,8 +430,9 @@
     renderTable(allAutonomous, true);
     renderTable(allBeginners, false);
     renderFormerTable(former);
-    renderSettlementPanel(month, allAutonomous, allBeginners, former, data.managementPayroll || []);
-    setMessage("Les collaborateurs archivés apparaissent dans leur catégorie pour le mois de départ. Les départs restent visibles dans le récapitulatif de paie.", "info");
+    renderSettlementPanel(month, allAutonomous, allBeginners, former, data.managementPayroll || [], data.counselorEntries || []);
+    renderPeriodActions(data);
+    setMessage("Les montants sont calculés selon les données disponibles. Les éléments manquants restent « à confirmer » et les devises sont totalisées séparément.", "info");
   }
   async function load(month) {
     const currentRequest = ++requestId;
@@ -348,8 +457,8 @@
     }
   }
   window.crmRenderPayrollModule = () => {
-    if (window.crmCurrentRole?.() !== "admin") {
-      setMessage("Ce module est réservé à l’administrateur.", "error");
+    if (!["admin","imperator"].includes(window.crmCurrentRole?.() || "")) {
+      setMessage("Ce module est réservé à la direction.", "error");
       return;
     }
     const picker = $("payrollMonth");
@@ -358,6 +467,8 @@
     if (!listenersReady) {
       picker.addEventListener("change", () => load(picker.value || defaultPayrollMonth()));
       $("payrollRefresh")?.addEventListener("click", () => load(picker.value || currentMonth()));
+      $("payrollVerify")?.addEventListener("click", () => handlePayrollAction("verify"));
+      $("payrollClose")?.addEventListener("click", () => handlePayrollAction("close"));
       listenersReady = true;
     }
     load(picker.value);

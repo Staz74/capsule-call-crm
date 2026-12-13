@@ -892,7 +892,9 @@
     const allowed = role === "admin" ? [...pages.admin] : role === "caller" ? [...pages.caller] : [...new Set(requested
       .filter((page) => !restrictedPages.has(page) && page !== "salaryAccess" && (page !== "recruitment" || ["admin","rh","imperator"].includes(role)))
       .map((page) => page === "kpi" || page === "assiduity" ? "performance" : page))];
+    if (role === "imperator" && !allowed.includes("payroll")) allowed.push("payroll");
     if (salaryAccess && role !== "admin" && !allowed.includes("settings")) allowed.push("settings");
+    document.querySelectorAll("[data-payroll-only]").forEach((element) => { element.hidden = !["admin","imperator"].includes(role); });
     const uploadControls = document.querySelector(".doc-upload-controls");
     if (uploadControls) uploadControls.hidden = !(role === "admin" || role === "rh");
     document.querySelectorAll("#nav [data-page]").forEach((button) => { button.hidden = !allowed.includes(button.dataset.page); });
