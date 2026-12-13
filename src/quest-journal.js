@@ -233,7 +233,7 @@
     if(!questDashboardLoadPromise)questDashboardLoadPromise=(async()=>{
       const {data,error}=await db().from("crm_quests").select("id,title,description,quest_type,scope,status,owner_profile_ids,participant_profile_ids,xp_total,due_at,result,success_evidence").eq("status","active").limit(1000);
       if(error)throw error;
-      quests=data||[];questDashboardReady=true;
+      if(!questDashboardReady){quests=data||[];questDashboardReady=true;}
       window.dispatchEvent(new Event("cc:phase9-sources-updated"));
       return window.ccQuestDashboardSnapshot();
     })().finally(()=>{questDashboardLoadPromise=null});
