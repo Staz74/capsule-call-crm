@@ -421,7 +421,7 @@ Deno.serve(async (request: Request) => {
       const legacyHistory = Array.isArray(employee?.related?.onboardingHistory) ? employee.related.onboardingHistory : Array.isArray(employee?.onboardingHistory) ? employee.onboardingHistory : [];
       const hasNovemberAutonomousProrata = month === "2026-11" && departureDate >= "2026-11-01" && legacyFixedForNovember(employee, legacyHistory, month).amount > 0;
       const hasMonthAdjustment = salaryAdjustmentsForEmployee(salaryAdjustments, employee?.id, month).length > 0;
-      if (!id || leftDuringMonth || (!hasNovemberAutonomousProrata && !hasMonthAdjustment)
+      if (!id || normalize(employee.role).includes("conseiller") || leftDuringMonth || (!hasNovemberAutonomousProrata && !hasMonthAdjustment)
         || activeEmployeeIds.has(id) || formerPayrollIds.has(id) || seenFormerAdjustmentIds.has(id)) return false;
       seenFormerAdjustmentIds.add(id);
       return true;
