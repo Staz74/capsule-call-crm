@@ -56,6 +56,19 @@ create table if not exists public.crm_phase8_commitments (
 create index if not exists crm_phase8_commitments_meeting_idx on public.crm_phase8_commitments (meeting_id, created_at);
 create index if not exists crm_phase8_commitments_owner_idx on public.crm_phase8_commitments (owner_profile_id, due_on);
 
+do $$
+declare table_name text;
+begin
+  if exists (select 1 from pg_publication where pubname='supabase_realtime') then
+    foreach table_name in array array['crm_phase8_meetings','crm_phase8_preparations','crm_phase8_commitments'] loop
+      if not exists (select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename=table_name) then
+        execute format('alter publication supabase_realtime add table public.%I',table_name);
+      end if;
+    end loop;
+  end if;
+end;
+$$;
+
 alter table public.crm_phase8_meetings enable row level security;
 alter table public.crm_phase8_preparations enable row level security;
 alter table public.crm_phase8_commitments enable row level security;
@@ -145,7 +158,8 @@ begin
   loop
     insert into public.crm_phase8_preparations(meeting_id,author_profile_id,author_role,due_at)
     values(p_meeting_id,person.id,person.role,meeting_row.scheduled_at-interval '24 hours')
-    on conflict(meeting_id,author_profile_id) do update set due_at=excluded.due_at;
+    on conflict(meeting_id,author_profile_id) do update set due_at=excluded.due_at
+      where public.crm_phase8_preparations.due_at is distinct from excluded.due_at;
     select p.id,p.task_id into preparation_id,linked_task_id from public.crm_phase8_preparations p
       where p.meeting_id=p_meeting_id and p.author_profile_id=person.id;
     linked_task_id:=null;
@@ -166,10 +180,11 @@ begin
       inserted_count:=inserted_count+1;
     end if;
     update public.crm_manager_tasks t set due_at=(meeting_row.scheduled_at at time zone meeting_row.time_zone)::date - 1
-      where t.id=linked_task_id and t.status in ('todo','in_progress');
+      where t.id=linked_task_id and t.status in ('todo','in_progress')
+        and t.due_at is distinct from (meeting_row.scheduled_at at time zone meeting_row.time_zone)::date - 1;
     update public.crm_phase8_preparations set task_id=coalesce(public.crm_phase8_preparations.task_id,linked_task_id),
       due_at=meeting_row.scheduled_at-interval '24 hours'
-      where id=preparation_id;
+      where id=preparation_id and (task_id is null or due_at is distinct from meeting_row.scheduled_at-interval '24 hours');
   end loop;
   return inserted_count;
 end;
@@ -270,4 +285,32 @@ revoke all on function public.crm_phase8_complete_prep_task() from public, anon,
 drop trigger if exists crm_phase8_complete_prep_task on public.crm_phase8_preparations;
 create trigger crm_phase8_complete_prep_task after update of status on public.crm_phase8_preparations
 for each row execute function public.crm_phase8_complete_prep_task();
+
+create or replace function public.crm_phase8_touch_linked_commitment()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.status is distinct from old.status or new.outcome is distinct from old.outcome or new.due_at is distinct from old.due_at then
+    update public.crm_phase8_commitments set updated_at=now() where linked_task_id=new.id;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.crm_phase8_touch_linked_commitment() from public, anon, authenticated;
+drop trigger if exists crm_phase8_touch_linked_task on public.crm_manager_tasks;
+create trigger crm_phase8_touch_linked_task after update of status,outcome,due_at on public.crm_manager_tasks
+for each row execute function public.crm_phase8_touch_linked_commitment();
+
+create or replace function public.crm_phase8_touch_linked_quest()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.status is distinct from old.status or new.result is distinct from old.result or new.due_at is distinct from old.due_at then
+    update public.crm_phase8_commitments set updated_at=now() where linked_quest_id=new.id;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.crm_phase8_touch_linked_quest() from public, anon, authenticated;
+drop trigger if exists crm_phase8_touch_linked_quest on public.crm_quests;
+create trigger crm_phase8_touch_linked_quest after update of status,result,due_at on public.crm_quests
+for each row execute function public.crm_phase8_touch_linked_quest();
 
