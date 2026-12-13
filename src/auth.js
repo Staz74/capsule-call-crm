@@ -876,10 +876,10 @@
 
   function applyPermissions(role) {
     const pages = {
-      admin: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","quests","reports","synthesis","formationAgenda","documents","payroll","control","settings","contracts"],
-      rh: ["candidates","contracts","formationAgenda","tasks","quests"],
+      admin: ["dashboard","candidates","recruitment","employees","employee-archive","profile","onboarding","performance","quality","tasks","quests","reports","synthesis","formationAgenda","documents","payroll","control","settings","contracts"],
+      rh: ["candidates","recruitment","contracts","formationAgenda","tasks","quests"],
       directeur_operationnel: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","quests"],
-      imperator: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","quests"],
+      imperator: ["dashboard","candidates","recruitment","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","quests"],
       caller: ["salary"],
       responsable_formation: ["dashboard","employees","profile","onboarding","performance","quality","tasks","formationAgenda","quests"],
       chef_plateau: ["dashboard","employees","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","quests"]
@@ -890,7 +890,7 @@
     const salaryAccess = role === "admin" || requested.includes("salaryAccess");
     const restrictedPages = new Set(["payroll","settings","control"]);
     const allowed = role === "admin" ? [...pages.admin] : role === "caller" ? [...pages.caller] : [...new Set(requested
-      .filter((page) => !restrictedPages.has(page) && page !== "salaryAccess")
+      .filter((page) => !restrictedPages.has(page) && page !== "salaryAccess" && (page !== "recruitment" || ["admin","rh","imperator"].includes(role)))
       .map((page) => page === "kpi" || page === "assiduity" ? "performance" : page))];
     if (salaryAccess && role !== "admin" && !allowed.includes("settings")) allowed.push("settings");
     const uploadControls = document.querySelector(".doc-upload-controls");
