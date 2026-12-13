@@ -25,8 +25,23 @@ export const counselorTiers = [
 export function rankFor(openings: number) {
   return [...autonomousRanks].reverse().find(rank => openings >= rank.min) || autonomousRanks[0];
 }
-export function counselorTierFor(openings: number) {
-  return [...counselorTiers].reverse().find(tier => openings >= tier.min) || counselorTiers[0];
+export const COUNSELOR_GRID_EFFECTIVE_FROM = "2026-11-10";
+export type CounselorTier = { name: string; min: number; salary: number };
+export function counselorTierFor(openings: number, tiers: readonly CounselorTier[] = counselorTiers): CounselorTier {
+  return [...tiers].reverse().find(tier => openings >= tier.min) || tiers[0];
+}
+export function counselorGridRuleForMonth(month: string, versions: Array<{version?:number;effective_from:string;effective_to?:string|null;rules?:Record<string,unknown>}>): {version:number;effectiveFrom:string;tiers:CounselorTier[]} | null {
+  const monthStart = month + "-01";
+  const monthEnd = new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5,7)), 0)).toISOString().slice(0,10);
+  const version = (versions || []).filter(item => String(item.effective_from) <= monthEnd && (!item.effective_to || String(item.effective_to) >= monthStart)).slice().sort((a,b) => String(b.effective_from).localeCompare(String(a.effective_from)))[0];
+  const tiers = Array.isArray(version?.rules?.tiers) ? (version.rules.tiers as CounselorTier[]) : [];
+  return version && tiers.length ? { version:Number(version.version || 1), effectiveFrom:String(version.effective_from), tiers } : null;
+}
+export function counselorGridStartForMonth(month: string, effectiveFrom: string): string | null {
+  const monthStart = month + "-01";
+  const monthEnd = new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5,7)), 0)).toISOString().slice(0,10);
+  if (!effectiveFrom || effectiveFrom > monthEnd) return null;
+  return effectiveFrom > monthStart ? effectiveFrom : monthStart;
 }
 export function dailyProductionAdjustment(count: number, rules: ProductionRules): number {
   if (!Number.isFinite(count) || count < 0) return 0;
