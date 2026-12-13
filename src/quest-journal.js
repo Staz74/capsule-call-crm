@@ -54,7 +54,7 @@
     sourceWarning=[o.error&&"les objectifs officiels",t.error&&"les tâches liées",mt.error&&"les objectifs mensuels d’XP"].filter(Boolean).join(" et ");
     const preferredScope=role()==="rh"?"recruitment":"operations";
     selectedMain=quests.find(x=>x.quest_type==="main"&&x.status==="active"&&x.scope===preferredScope)?.id||quests.find(x=>x.quest_type==="main"&&x.status==="active")?.id||"";
-    await loadEvents();render();
+    await loadEvents();render();window.dispatchEvent(new Event("cc:phase9-sources-updated"));
   }
   async function loadEvents(){
     if(!selectedMain){events=[];return}
@@ -225,6 +225,7 @@
     for(const record of records){const found=groups.find(([,labels])=>labels.includes(record.category));if(!found||isNoQuestTaxonomy(record.category))continue;const key=taxonomyKey(found[0],record.category);if(seen.has(key))continue;seen.add(key);const mapping=mappings.find(x=>x.taxonomy_key===key),quest=quests.find(x=>x.quest_type==="side"&&x.origin==="listen"&&x.status==="active"&&x.taxonomy_key===key);if(mapping&&quest){const {data:existingLink,error:linkReadError}=await db().from("crm_quest_links").select("id").eq("quest_id",quest.id).eq("link_type","training").eq("source_id",String(item.id)).maybeSingle();if(linkReadError)throw linkReadError;if(!existingLink){const {error}=await db().from("crm_quest_links").insert({quest_id:quest.id,link_type:"training",source_id:String(item.id),created_by:profile().id});if(error&&error.code!=="23505")throw error}const {data:existingEvent,error:eventReadError}=await db().from("crm_quest_events").select("id").eq("quest_id",quest.id).eq("event_type","training_linked").eq("payload->>training_id",String(item.id)).limit(1).maybeSingle();if(eventReadError)throw eventReadError;if(!existingEvent){const {error}=await db().from("crm_quest_events").insert({quest_id:quest.id,actor_id:profile().id,event_type:"training_linked",body:"Formation issue de cette problématique associée.",payload:{training_id:String(item.id)}});if(error)throw error}}}
     if(seen.size)await load().catch(showError);
   };
+  window.ccQuestDashboardSnapshot = () => quests.map(q => ({ id:q.id, title:q.title, description:q.description, quest_type:q.quest_type, scope:q.scope, status:q.status, owner_profile_ids:Array.isArray(q.owner_profile_ids)?q.owner_profile_ids:[], participant_profile_ids:Array.isArray(q.participant_profile_ids)?q.participant_profile_ids:[], xp_total:Number(q.xp_total)||0, level:levelAt(Number(q.xp_total)||0), due_at:q.due_at, result:q.result, success_evidence:q.success_evidence }));
   window.ccRenderQuestJournal=()=>void load().catch(err=>{showError(err);const host=$("#ccQuestJournal");if(host)host.innerHTML=`<div class="qj-empty">Le journal n’a pas pu se charger. <button class="btn" data-q-retry>Réessayer</button><div>${esc(err?.message||"")}</div></div>`;host?.querySelector("[data-q-retry]")?.addEventListener("click",()=>window.ccRenderQuestJournal())});
   window.addEventListener("cc:crm-cloud-ready",()=>{if(window.crmCanPage?.("quests"))void load().catch(showError)});
   document.addEventListener("click",event=>{if(event.target.closest('[data-page="quests"]'))window.setTimeout(()=>window.ccRenderQuestJournal?.(),0)});

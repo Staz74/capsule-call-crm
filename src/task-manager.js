@@ -110,7 +110,7 @@
       tasks=await readVisibleTasks();
       const generated=await generateRecurrenceOccurrences();
       if(generated)tasks=await readVisibleTasks();
-      knownRole=role();lastCardSignature="";render();
+      knownRole=role();lastCardSignature="";render(); window.dispatchEvent(new Event("cc:phase9-sources-updated"));
       setSync(`${tasks.filter(t=>!isDone(t)&&!isCancelled(t)).length} tâche(s) active(s) · synchronisé`);
     }catch(error){console.error("Phase 3 task manager:",error);setSync("Synchronisation indisponible");setNotice("Les tâches partagées ne sont pas disponibles pour le moment. Aucune action n’a été considérée comme terminée.",true)}
     finally{loading=false;if(pendingTaskRefresh){pendingTaskRefresh=false;window.setTimeout(()=>void fetchTasks(),250)}}
@@ -400,6 +400,7 @@
     }
   }
   async function loadFeedbackQueue(){
+    window.ccPhase3FeedbackAuditSummary={available:false,reason:"Le contrôle Brokerlink n’a pas encore confirmé la couverture."};
     const roleName=role(),targetRole=roleName==="responsable_formation"?"responsable_formation":roleName==="chef_plateau"?"chef_plateau":"";
     if(!targetRole||!supabase())return;
     const {data:assigneeData,error:assigneeError}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});
@@ -431,6 +432,8 @@
     const reviewed=existing?await readChecklistIds(existing.id):new Set();
     const appointmentIds=(appointments||[]).map(item=>String(item.brokerlink_appointment_id));
     const pending=appointmentIds.filter(id=>!reviewed.has(id));
+    window.ccPhase3FeedbackAuditSummary={available:true,total:appointmentIds.length,pending:pending.length,checked:appointmentIds.length-pending.length,period:day,label:targetRole==="responsable_formation"?"RDV non signés":"Feedbacks Brokerlink",role:targetRole};
+    window.dispatchEvent(new Event("cc:phase9-sources-updated"));
     const taskData={task_type:"operations",title:targetRole==="responsable_formation"?"Contrôler les rendez-vous non signés":"Analyser les feedbacks Brokerlink",description:targetRole==="responsable_formation"?"Contrôle groupé de tous les rendez-vous au statut exact « effectué non signé » présents dans la période actuellement synchronisée. Les données restent référencées depuis Brokerlink ; le marqueur consulté suit uniquement le contrôle interne.":"Consulter les feedbacks reçus aujourd’hui et orienter les corrections à apporter.",creator_id:existing?.creator_id||profile().id,assigned_to_profile_id:target.profile_id,assigned_to_role:target.role,participant_ids:[],due_at:day,priority:"high",status:existing?.status||"todo",origin:"Brokerlink",related_entity_type:"brokerlink_appointment_group",related_entity_id:day,source_key:sourceKey,metadata:{source:taskSource,appointmentIds:appointmentIds.slice().sort()}};
     taskData.status=pending.length?"todo":"done";
     taskData.completed_at=pending.length?null:(existing?.completed_at||new Date().toISOString());
@@ -509,6 +512,7 @@
     window.clearTimeout(taskRefreshTimer);
     taskRefreshTimer=window.setTimeout(()=>{lastCardSignature="";void fetchTasks()},300);
   }
+  window.ccPhase3DashboardTasks = () => tasks.map(t => ({ id:t.id, title:t.title, status:t.status, due_at:t.due_at, assigned_to_role:t.assigned_to_role, assigned_to_profile_id:t.assigned_to_profile_id, task_type:t.task_type, priority:t.priority, origin:t.origin, completed_at:t.completed_at, quest_id:t.quest_id }));
   window.ccRefreshPhase3Tasks=refresh;
   window.ccOpenTaskCreateForQuest=questId=>void openCreateTask(String(questId||""));
   window.addEventListener("cc:crm-cloud-ready",()=>{isolateRecruitmentRole();window.setTimeout(()=>{if(canUse())void refresh()},500)});
