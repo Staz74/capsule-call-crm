@@ -164,7 +164,14 @@
       db().from("crm_phase8_commitments").select("id,meeting_id,decision_snapshot,owner_profile_id,owner_name_snapshot,due_on,action_kind,linked_task_id,linked_quest_id,status_at_decision,result_at_decision,source_key,created_at").order("created_at",{ascending:false}).limit(1000)
     ]);if(p.error)throw p.error;if(c.error)throw c.error;preparations=p.data||[];commitments=c.data||[];
       const taskIds=[...new Set(commitments.map(x=>x.linked_task_id).filter(Boolean))],questIds=[...new Set(commitments.map(x=>x.linked_quest_id).filter(Boolean))];
-      const [t,q]=await Promise.all([taskIds.length?db().from("crm_manager_tasks").select("id,title,status,due_at,outcome,assigned_to_profile_id").in("id",taskIds):Promise.resolve({data:[],error:null}),questIds.length?db().from("crm_quests").select("id,title,status,result,due_at,owner_profile_ids").in("id",questIds):Promise.resolve({data:[],error:null})]);if(t.error)throw t.error;if(q.error)throw q.error;tasks=t.data||[];quests=q.data||[];}
+      const [t,q]=await Promise.all([taskIds.length?db().from("crm_manager_tasks").select("id,title,status,due_at,outcome,assigned_to_profile_id").in("id",taskIds):Promise.resolve({data:[],error:null}),questIds.length?db().from("crm_quests").select("id,title,status,result,due_at,owner_profile_ids").in("id",questIds):Promise.resolve({data:[],error:null})]);if(t.error)throw t.error;if(q.error)throw q.error;tasks=t.data||[];quests=q.data||[];
+      if(direction()){
+        const [openTasks,openQuests]=await Promise.all([
+          db().from("crm_manager_tasks").select("id,title,status,due_at,outcome,assigned_to_profile_id").in("status",["todo","in_progress"]).order("due_at",{ascending:true}).limit(250),
+          db().from("crm_quests").select("id,title,status,result,due_at,owner_profile_ids").eq("status","active").limit(250)
+        ]);if(openTasks.error)throw openTasks.error;if(openQuests.error)throw openQuests.error;
+        tasks=[...new Map([...tasks,...(openTasks.data||[])].map(x=>[x.id,x])).values()];quests=[...new Map([...quests,...(openQuests.data||[])].map(x=>[x.id,x])).values()];
+      }}
     if(direction()&&selectedId){const meeting=meetings.find(x=>x.id===selectedId);if(meeting&&meeting.status!=="cancelled"&&meeting.status!=="completed"&&new Date(meeting.scheduled_at)>new Date())await ensurePrepRows(meeting);}
     await ensureNextOccurrence();
     const refreshed=await db().from("crm_phase8_meetings").select("*").order("scheduled_at",{ascending:false}).limit(100);
@@ -218,10 +225,10 @@
     syncAgendaMirror(data);await ensurePrepRows(data);selectedId=data.id;
   }
   async function createCommitment(form) {
-    const fd=new FormData(form), title=String(fd.get("decision")||"").trim(), owner=String(fd.get("owner")||""), due=String(fd.get("due")||"");
+    const fd=new FormData(form), title=String(fd.get("decision")||"").trim();let owner=String(fd.get("owner")||""),due=String(fd.get("due")||"");
     if(!title)throw new Error("Décris la décision.");
     let taskId=null,questId=null,kind=String(fd.get("kind")||"none"),existing=String(fd.get("existing")||"");
-    if(existing){const [type,id]=existing.split(":");if(type==="task"){taskId=id;kind="task";}if(type==="quest"){questId=id;kind="quest";}}
+    if(existing){const [type,id]=existing.split(":");if(type==="task"){taskId=id;kind="task";const linked=tasks.find(x=>x.id===id);if(linked){owner=linked.assigned_to_profile_id||owner;due=due||String(linked.due_at||"").slice(0,10);}}if(type==="quest"){questId=id;kind="quest";const linked=quests.find(x=>x.id===id);if(linked){owner=linked.owner_profile_ids?.[0]||owner;due=due||String(linked.due_at||"").slice(0,10);}}}
     else if(kind==="task"){
       const person=attendees.get(owner);if(!person)throw new Error("Choisis le responsable de la tâche.");if(!due)throw new Error("Choisis une échéance pour la tâche.");
       const source=commitmentKey(selectedId,title,owner,due);
