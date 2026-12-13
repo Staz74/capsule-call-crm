@@ -1,0 +1,496 @@
+(() => {
+  "use strict";
+  if (window.ccPhase3TaskManagerLoaded) return;
+  window.ccPhase3TaskManagerLoaded = true;
+
+  const $ = (selector, root=document) => root.querySelector(selector);
+  const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
+  const role = () => String(window.crmCurrentRole?.() || "");
+  const profile = () => window.crmCurrentProfile?.() || {};
+  const supabase = () => window.crmSupabase;
+  const today = () => {
+    const parts=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(part=>[part.type,part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  };
+  function zurichDayStart(date){
+    const [year,month,day]=date.split("-").map(Number),target=Date.UTC(year,month-1,day,0,0,0);
+    const parts=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).formatToParts(new Date(target)).map(part=>[part.type,part.value]));
+    const represented=Date.UTC(Number(parts.year),Number(parts.month)-1,Number(parts.day),Number(parts.hour),Number(parts.minute),Number(parts.second));
+    return new Date(target-(represented-target)).toISOString();
+  }
+  const dateLabel = value => value ? new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Zurich",day:"numeric",month:"short",year:"numeric"}).format(new Date(`${value}T12:00:00Z`)) : "Sans échéance";
+  const canUse = () => ["admin","directeur_operationnel","imperator","chef_plateau","responsable_formation","rh"].includes(role()) && window.crmCanPage?.("tasks");
+  const leadership = () => ["admin","directeur_operationnel","imperator"].includes(role());
+  const isDone = task => task.status === "done";
+  const isCancelled = task => task.status === "cancelled";
+  const taskStatuses = {todo:"À faire",in_progress:"En cours",done:"Terminée",cancelled:"Annulée"};
+  const priorities = {low:"Basse",normal:"Normale",high:"Haute",urgent:"Urgente"};
+  let tasks=[], assignees=[], selectedFilter="mine", activeTaskId="", loading=false, channel=null, knownRole="", pendingTaskRefresh=false, feedbackRefreshAt=0, feedbackRefreshPromise=null, refreshTimer=0, taskRefreshTimer=0;
+  let uiBound=false, lastCardSignature="";
+
+  function setNotice(message="", bad=false) {
+    const node=$("#ccTaskManagerNotice"); if(!node)return;
+    node.hidden=!message; node.textContent=message; node.classList.toggle("error",bad);
+  }
+  function setSync(message="") {const node=$("#ccTaskManagerSync");if(node)node.textContent=message;}
+  function taskLabel(task) { return task.task_type === "recruitment" ? "Recrutement" : (task.origin||"Opérationnel"); }
+  function visibleTasks() {
+    const current=String(profile().id||"");
+    const mine=task=>String(task.assigned_to_profile_id||"")===current || String(task.creator_id||"")===current || (task.participant_ids||[]).map(String).includes(current);
+    const todayKey=today();
+    return tasks.filter(task=>{
+      if(task.metadata?.recurrence_template)return false;
+      if(selectedFilter==="mine")return mine(task)&&!isDone(task)&&!isCancelled(task);
+      if(selectedFilter==="today")return task.due_at===todayKey&&!isDone(task)&&!isCancelled(task);
+      if(selectedFilter==="upcoming")return task.due_at>todayKey&&!isDone(task)&&!isCancelled(task);
+      if(selectedFilter==="overdue")return task.due_at&&task.due_at<todayKey&&!isDone(task)&&!isCancelled(task);
+      if(selectedFilter==="done")return isDone(task);
+      if(selectedFilter==="cancelled")return isCancelled(task);
+      return !isDone(task)&&!isCancelled(task);
+    });
+  }
+  function isLate(task) {return task.due_at&&task.due_at<today()&&!isDone(task)&&!isCancelled(task);}
+  function laneFor(task) {
+    if(isDone(task)||isCancelled(task)) return $("#taskBoard .cc-lane-done");
+    if(task.status==="in_progress") return $("#taskBoard .cc-lane-listen");
+    if(task.task_type==="operations"&&String(task.origin||"").toLowerCase().includes("coaching")) return $("#taskBoard .cc-lane-coaching");
+    return $("#taskBoard .cc-lane-listen");
+  }
+  function card(task) {
+    const current=String(profile().id||"");
+    const owner=assignees.find(item=>String(item.profile_id)===String(task.assigned_to_profile_id));
+    const overdue=isLate(task), status=taskStatuses[task.status]||task.status, due=task.due_at?dateLabel(task.due_at):"Sans échéance";
+    return `<article class="cc-manager-task-card${overdue?" late":""}${isDone(task)?" done":""}${isCancelled(task)?" cancelled":""}" data-manager-task="${esc(task.id)}">
+      <div class="cc-manager-task-top"><span class="cc-manager-task-kind">${esc(taskLabel(task))}</span><span class="cc-manager-task-priority p-${esc(task.priority)}">${esc(priorities[task.priority]||"Normale")}</span></div>
+      <button type="button" class="cc-manager-task-title" data-task-detail="${esc(task.id)}">${esc(task.title)}</button>
+      <div class="cc-manager-task-meta"><span>${esc(owner?.display_name||task.assigned_to_role||"Non attribuée")}</span><span>${esc(due)}</span></div>
+      <div class="cc-manager-task-bottom"><span class="cc-manager-task-status ${overdue?"late":""}">${overdue?"En retard · ":""}${esc(status)}</span><button type="button" data-task-detail="${esc(task.id)}">Détails ↗</button></div>
+    </article>`;
+  }
+  function render() {
+    const toolbar=$("#ccTaskManagerToolbar"), board=$("#taskBoard");
+    if(!toolbar||!board||!canUse())return;
+    toolbar.hidden=false;
+    const list=visibleTasks();
+    const signature=list.map(item=>`${item.id}:${item.version}:${item.status}:${item.due_at}:${item.priority}`).join("|");
+    if(signature===lastCardSignature)return;
+    lastCardSignature=signature;
+    board.querySelectorAll("[data-manager-task]").forEach(node=>node.remove());
+    for(const task of list){
+      const lane=laneFor(task); if(!lane)continue;
+      const host=lane.querySelector(".cc-task-list")||lane;
+      host.insertAdjacentHTML("afterbegin",card(task));
+    }
+    for(const lane of board.querySelectorAll(".cc-task-lane")){
+      const head=lane.querySelector(".lanehead"),count=head?.querySelector("span"),host=lane.querySelector(".cc-task-list");
+      if(count&&host)count.textContent=String(host.querySelectorAll(".task,.cc-manager-task-card").length);
+    }
+    setSync(`${tasks.filter(t=>!isDone(t)&&!isCancelled(t)).length} tâche(s) active(s)`);
+  }
+  async function loadAssignees(taskType) {
+    const {data,error}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:taskType});
+    if(error)throw error;
+    assignees=data||[]; return assignees;
+  }
+  async function readVisibleTasks(){
+    const result=[];
+    for(let offset=0;offset<10000;offset+=500){
+      const {data,error}=await supabase().from("crm_manager_tasks").select("*").order("due_at",{ascending:true,nullsFirst:false}).order("created_at",{ascending:false}).range(offset,offset+499);
+      if(error)throw error;
+      result.push(...(data||[]));
+      if(!data||data.length<500)return result;
+    }
+    setNotice("La liste des tâches dépasse 10 000 entrées. Utilise les filtres pour réduire l’historique affiché.");
+    return result;
+  }
+  async function fetchTasks() {
+    if(!supabase()||!window.crmCloudIsReady?.()||!canUse())return;
+    if(loading){pendingTaskRefresh=true;return}loading=true;setSync("Synchronisation…");
+    try{
+      tasks=await readVisibleTasks();
+      const generated=await generateRecurrenceOccurrences();
+      if(generated)tasks=await readVisibleTasks();
+      knownRole=role();lastCardSignature="";render();
+      setSync(`${tasks.filter(t=>!isDone(t)&&!isCancelled(t)).length} tâche(s) active(s) · synchronisé`);
+    }catch(error){console.error("Phase 3 task manager:",error);setSync("Synchronisation indisponible");setNotice("Les tâches partagées ne sont pas disponibles pour le moment. Aucune action n’a été considérée comme terminée.",true)}
+    finally{loading=false;if(pendingTaskRefresh){pendingTaskRefresh=false;window.setTimeout(()=>void fetchTasks(),250)}}
+  }
+  function dateRangeFrom(start,end,rule){
+    const values=[];let day=new Date(`${start}T12:00:00Z`),last=new Date(`${end}T12:00:00Z`),guard=0;
+    const weekdays=Array.isArray(rule.weekdays)?rule.weekdays.map(Number):[1,2,3,4,5];
+    while(day<=last&&guard++<370){
+      const iso=day.toISOString().slice(0,10),weekday=day.getUTCDay();
+      const offset=(Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate())-Date.UTC(new Date(`${start}T12:00:00Z`).getUTCFullYear(),new Date(`${start}T12:00:00Z`).getUTCMonth(),new Date(`${start}T12:00:00Z`).getUTCDate()))/86400000;
+      let due=false;
+      if(rule.frequency==="daily")due=weekdays.includes(weekday);
+      else if(rule.frequency==="weekly")due=weekdays.includes(weekday);
+      else if(rule.frequency==="monthly")due=day.getUTCDate()===Math.min(Math.max(1,Number(rule.month_day)||1),new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth()+1,0)).getUTCDate());
+      if(due&&(offset>0||rule.includeStart))values.push(iso);
+      day.setUTCDate(day.getUTCDate()+1);
+    }
+    return values;
+  }
+  async function generateRecurrenceOccurrences(){
+    const roots=tasks.filter(task=>task.status!=="cancelled"&&task.recurrence_rule?.active&&task.recurrence_rule.frequency&&task.due_at);
+    if(!roots.length)return false;
+    const userId=String(profile().id||""),now=today(),rows=[];
+    for(const root of roots){
+      const schedule=root.recurrence_rule;
+      const dates=dateRangeFrom(root.due_at,now,{...schedule,includeStart:false});
+      const {data:existingOccurrences,error:occurrenceError}=await supabase().from("crm_manager_tasks").select("due_at").eq("recurrence_root_id",root.id).gte("due_at",root.due_at).lte("due_at",now).limit(370);
+      if(occurrenceError)throw occurrenceError;
+      const existingDates=new Set((existingOccurrences||[]).map(item=>item.due_at));
+      for(const due of dates){
+        if(existingDates.has(due))continue;
+        const {recurrence_template,...rootMetadata}=root.metadata||{};
+        rows.push({task_type:root.task_type,title:root.title,description:root.description,creator_id:userId,assigned_to_profile_id:root.assigned_to_profile_id,assigned_to_role:root.assigned_to_role,participant_ids:root.participant_ids||[],due_at:due,priority:root.priority,status:"todo",origin:"récurrence",employee_id:root.employee_id,related_entity_type:root.related_entity_type,related_entity_id:root.related_entity_id,source_key:`recurrence:${root.id}:${due}`,recurrence_rule:null,recurrence_root_id:root.id,metadata:{...rootMetadata,recurrence_parent_id:root.id}});
+      }
+    }
+    for(let offset=0;offset<rows.length;offset+=100){
+      const {error}=await supabase().from("crm_manager_tasks").upsert(rows.slice(offset,offset+100),{onConflict:"source_key",ignoreDuplicates:true});
+      if(error)throw error;
+    }
+    return rows.length>0;
+  }
+  async function addEvent(taskId,eventType,body="",payload={}){
+    const {error}=await supabase().from("crm_manager_task_events").insert({task_id:taskId,actor_id:profile().id,event_type:eventType,body:String(body||""),payload});
+    if(error)throw error;
+  }
+  function modalShell(title,body,buttons=""){
+    let modal=$("#ccTaskManagerModal");
+    if(!modal){modal=document.createElement("div");modal.id="ccTaskManagerModal";modal.className="cc-manager-modal";modal.addEventListener("click",event=>{if(event.target===modal||event.target.closest("[data-task-close]")){modal.style.display="none";modal.innerHTML=""}});document.body.append(modal)}
+    modal.innerHTML=`<section class="cc-manager-dialog" role="dialog" aria-modal="true"><header><div><small>GESTIONNAIRE DE TÂCHES</small><h2>${esc(title)}</h2></div><button type="button" data-task-close aria-label="Fermer">✕</button></header><div class="cc-manager-dialog-body">${body}</div>${buttons?`<footer>${buttons}</footer>`:""}</section>`;
+    modal.style.display="flex";return modal;
+  }
+  function taskLinks(taskType,selectedType="",selectedId=""){
+    const state=window.crmGetLocalState?.()||{};
+    const rows=taskType==="recruitment"
+      ?(state.candidates||[]).map(item=>["candidate",item.id,item.name||item.fullName||"Candidat"])
+      :[
+        ...(state.employees||[]).map(item=>["employee",item.id,item.name||"Collaborateur"]),
+        ...(state.qualityHistory||[]).map(item=>["quality_listen",item.id,`Écoute · ${item.employee||item.date||"Compte rendu"}`]),
+        ...(state.coachingHistory||[]).map(item=>["coaching",item.id,`Coaching · ${item.employee||item.date||"Séance"}`]),
+        ...(state.trainingAgenda||[]).map(item=>["training",item.id,`Formation · ${item.title||item.theme||item.date||"Session"}`]),
+        ...(state.meetings||[]).map(item=>["meeting",item.id,`Réunion · ${item.title||item.kind||item.date||"Événement"}`]),
+        ...(state.reports||[]).map(item=>["report",item.id,`Rapport · ${item.title||item.kind||item.date||"Compte rendu"}`])
+      ];
+    const current=selectedType&&selectedId?encodeURIComponent(JSON.stringify([selectedType,String(selectedId)])):"";
+    return `<option value="">Aucun lien</option>${rows.filter(row=>row[1]!=null).map(([type,id,label])=>{const value=encodeURIComponent(JSON.stringify([type,String(id)]));return `<option value="${esc(value)}" ${value===current?"selected":""}>${esc(label)}</option>`}).join("")}`;
+  }
+  function parseTaskLink(value){
+    if(!value)return {type:null,id:null};
+    try{const [type,id]=JSON.parse(decodeURIComponent(value));return {type:String(type),id:String(id)}}catch{return {type:null,id:null}}
+  }
+  async function openCreateTask(){
+    if(!canUse())return;
+    let taskType=role()==="rh"?"recruitment":"operations";
+    try{await loadAssignees(taskType)}catch(error){setNotice(error.message||"Impossible de charger les responsables.",true);return}
+    const canChooseType=leadership();
+    const modal=modalShell("Créer une tâche",`<form id="ccManagerTaskForm" class="cc-manager-form">${canChooseType?`<label>Périmètre<select name="task_type"><option value="operations">Opérationnel</option><option value="recruitment">Recrutement</option></select></label>`:`<input type="hidden" name="task_type" value="${taskType}">`}<label>Titre *<input name="title" maxlength="200" required></label><label>Description<textarea name="description" rows="3"></textarea></label><label>Associer à un élément existant (facultatif)<select name="related_link">${taskLinks(taskType)}</select><small>Le CRM conserve le lien vers l’élément d’origine, sans le recopier.</small></label><div class="cc-manager-form-row"><label>Responsable<select name="assigned_to_profile_id"></select></label><label>Échéance<input type="date" name="due_at"></label></div><div class="cc-manager-form-row"><label>Priorité<select name="priority"><option value="normal">Normale</option><option value="high">Haute</option><option value="urgent">Urgente</option><option value="low">Basse</option></select></label><label>Fréquence<select name="frequency"><option value="">Aucune</option><option value="daily">Chaque jour travaillé</option><option value="weekly">Chaque semaine</option><option value="monthly">Chaque mois</option></select></label></div><label>Participants (facultatif)<select name="participants" multiple size="3"></select><small>Les tâches partagées restent visibles dans leurs comptes.</small></label><div class="cc-manager-weekdays" hidden>${[1,2,3,4,5,6,0].map(day=>`<label><input type="checkbox" name="weekday" value="${day}" ${day>0&&day<6?"checked":""}>${["D","L","M","M","J","V","S"][day]}</label>`).join("")}</div></form>`,`<button type="button" class="btn" data-task-close>Annuler</button><button type="submit" form="ccManagerTaskForm" class="btn primary">Créer la tâche</button>`);
+    const form=$("#ccManagerTaskForm",modal),frequency=$("[name=frequency]",form),days=$(".cc-manager-weekdays",form);
+    const assigneeSelect=$("[name=assigned_to_profile_id]",form),participantSelect=$("[name=participants]",form);
+    const populateAssignees=()=>{
+      assigneeSelect.innerHTML=assignees.map(person=>`<option value="${esc(person.profile_id)}" ${String(person.profile_id)===String(profile().id)?"selected":""}>${esc(person.display_name)} · ${esc(person.role)}</option>`).join("");
+      participantSelect.innerHTML=assignees.filter(person=>String(person.profile_id)!==String(profile().id)).map(person=>`<option value="${esc(person.profile_id)}">${esc(person.display_name)} · ${esc(person.role)}</option>`).join("");
+    };
+    populateAssignees();
+    form.querySelector("[name=task_type]")?.addEventListener("change",async event=>{
+      const nextType=event.target.value;
+      try{await loadAssignees(nextType);taskType=nextType;populateAssignees();$('[name="related_link"]',form).innerHTML=taskLinks(nextType)}catch(error){setNotice(error.message||"Impossible de charger les responsables.",true)}
+    });
+    frequency.addEventListener("change",()=>{days.hidden=!frequency.value||frequency.value==="monthly"});
+    form.addEventListener("submit",async event=>{
+      event.preventDefault();const values=Object.fromEntries(new FormData(form).entries()),due=values.due_at||null;
+      if(!String(values.title||"").trim())return;
+      if(values.frequency&&!due){setNotice("Indique une première échéance pour créer une récurrence.",true);return}
+      const recurrence=values.frequency?{active:true,frequency:values.frequency,weekdays:[...form.querySelectorAll('[name="weekday"]:checked')].map(input=>Number(input.value)),month_day:due?Number(due.slice(8,10)):1}:null;
+      taskType=String(values.task_type||taskType);
+      const assigned=assignees.find(person=>String(person.profile_id)===String(values.assigned_to_profile_id));
+      const participantIds=[...$("[name=participants]",form).selectedOptions].map(option=>option.value);
+      const link=parseTaskLink(values.related_link),payload={task_type:taskType,title:String(values.title).trim(),description:String(values.description||"").trim(),creator_id:profile().id,assigned_to_profile_id:values.assigned_to_profile_id||null,assigned_to_role:assigned?.role||null,participant_ids:participantIds,due_at:due,priority:values.priority||"normal",status:"todo",origin:"manual",employee_id:link.type==="employee"&&/^\d+$/.test(link.id)?Number(link.id):null,related_entity_type:link.type,related_entity_id:link.id,recurrence_rule:recurrence,metadata:{}};
+      try{const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("*").single();if(error)throw error;await addEvent(data.id,"created","Tâche créée.");tasks.unshift(data);lastCardSignature="";render();modal.style.display="none";setNotice("Tâche créée et synchronisée.")}catch(error){console.error(error);setNotice(error.message||"La tâche n’a pas pu être enregistrée.",true)}
+    });
+  }
+  async function updateTask(task,patch,eventType,body){
+    const next={...patch};
+    if(next.status==="done"){next.completed_at=new Date().toISOString();next.completed_by=profile().id}
+    if(next.status==="todo"||next.status==="in_progress"){next.completed_at=null;next.completed_by=null}
+    const {data,error}=await supabase().from("crm_manager_tasks").update(next).eq("id",task.id).eq("version",task.version).select("*").maybeSingle();
+    if(error)throw error;
+    if(!data)throw new Error("Cette tâche a été modifiée par quelqu’un d’autre. Actualise la liste avant de réessayer.");
+    await addEvent(task.id,eventType,body||`Statut mis à jour : ${taskStatuses[data.status]||data.status}.`,{previous_version:task.version,next_version:data.version,previous_status:task.status,next_status:data.status,previous_due_at:task.due_at,next_due_at:data.due_at,previous_assignee:task.assigned_to_profile_id,next_assignee:data.assigned_to_profile_id});
+    await fetchTasks();return data;
+  }
+  async function readChecklistIds(taskId){
+    const ids=new Set();
+    for(let offset=0;offset<100000;offset+=1000){
+      const {data,error}=await supabase().from("crm_manager_task_events").select("payload").eq("task_id",taskId).eq("event_type","checklist").order("created_at",{ascending:true}).range(offset,offset+999);
+      if(error)throw error;
+      for(const item of data||[])if(item.payload?.appointment_id)ids.add(String(item.payload.appointment_id));
+      if(!data||data.length<1000)return ids;
+    }
+    throw new Error("L’historique de vérification est trop volumineux pour être confirmé en une seule fois.");
+  }
+  async function openTaskDetail(id){
+    const task=tasks.find(item=>String(item.id)===String(id));if(!task)return;
+    activeTaskId=String(id);
+    try{await loadAssignees(task.task_type)}catch{}
+    const isChecklistTask=task.origin==="Brokerlink"&&["brokerlink_appointment_group","brokerlink_suspect_group"].includes(task.related_entity_type);
+    const [eventsResult,reviewedIds]=await Promise.all([supabase().from("crm_manager_task_events").select("id,actor_id,event_type,body,payload,created_at").eq("task_id",task.id).order("created_at",{ascending:false}).limit(100),isChecklistTask?readChecklistIds(task.id):Promise.resolve(new Set())]);
+    if(eventsResult.error)throw eventsResult.error;
+    const events=eventsResult.data||[],assigneeOptions=assignees.map(person=>`<option value="${esc(person.profile_id)}" ${String(person.profile_id)===String(task.assigned_to_profile_id)?"selected":""}>${esc(person.display_name)} · ${esc(person.role)}</option>`).join("");
+    const participantNames=(task.participant_ids||[]).map(id=>assignees.find(person=>String(person.profile_id)===String(id))?.display_name||"Participant").join(", ");
+    const files=Array.isArray(task.metadata?.attachments)?task.metadata.attachments:[];
+    const fileRows=files.map((file,index)=>`<div class="cc-manager-file"><span>${esc(file.name)}</span><button type="button" data-task-file="${index}">Ouvrir</button></div>`).join("");
+    const history=events.map(item=>`<div class="cc-manager-event"><b>${esc(item.event_type==="comment"?"Commentaire":item.event_type)}</b><span>${esc(item.body||"")}</span><small>${esc(new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Zurich",dateStyle:"short",timeStyle:"short"}).format(new Date(item.created_at)))}</small></div>`).join("");
+    const recurrence=task.recurrence_rule?.frequency?`<p class="cc-manager-muted">Récurrence ${task.recurrence_rule.active?"active":"en pause"} : ${esc(task.recurrence_rule.frequency)}. Les occurrences déjà échues restent dans l’historique, même si elles ne sont pas terminées.</p>`:"";
+    let brokerlinkMarkup="";
+    if(task.origin==="Brokerlink"&&["brokerlink_appointment_group","brokerlink_suspect_group"].includes(task.related_entity_type)){
+      const ids=Array.isArray(task.metadata?.appointmentIds)?task.metadata.appointmentIds:[];
+      const appointments=[];
+      for(let index=0;index<ids.length;index+=100){
+        const {data,error:appointmentError}=await supabase().from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,booked_date,appointment_date,appointment_time,status_value,status_label,appointment_type,feedback_contact,feedback_argumentation,feedback_argumentation_reason,feedback_result,feedback_non_signature_reason,feedback_submitted_at").in("brokerlink_appointment_id",ids.slice(index,index+100)).order("appointment_date",{ascending:true});
+        if(appointmentError)throw appointmentError;
+        appointments.push(...(data||[]));
+      }
+      const reviewed=reviewedIds;
+      const employeeRows=window.crmGetLocalState?.()?.employees||[];
+      const personName=id=>employeeRows.find(person=>String(person.id)===String(id))?.name||"Collaborateur non relié";
+      const feedbackLabels={feedback_contact:"Contact",feedback_argumentation:"Argumentation",feedback_argumentation_reason:"Précision",feedback_result:"Résultat",feedback_non_signature_reason:"Motif de non-signature"};
+      const rows=(appointments||[]).map(appointment=>{
+        const feedback=Object.entries(feedbackLabels).map(([key,label])=>appointment[key]?`<span><b>${esc(label)} :</b> ${esc(appointment[key])}</span>`:"").filter(Boolean).join("");
+        const done=reviewed.has(String(appointment.brokerlink_appointment_id));
+        const timing=[appointment.appointment_date,appointment.appointment_time].filter(Boolean).join(" · ");
+        const suspect=task.related_entity_type==="brokerlink_suspect_group";
+        return `<article class="cc-manager-appointment"><div><b>${esc(personName(appointment.caller_employee_id))}</b><small>${esc(timing||"Date de rendez-vous indisponible")} · ${esc(appointment.status_label||"Statut sans libellé")}</small>${appointment.booked_date?`<small>Posé le ${esc(dateLabel(appointment.booked_date))} · ${esc(appointment.appointment_type||"")}</small>`:""}${feedback?`<div class="cc-manager-feedback">${feedback}</div>`:'<small>Feedback détaillé indisponible dans la synchronisation.</small>'}<small>RDV ${esc(appointment.brokerlink_appointment_id)}</small></div><div class="cc-manager-appointment-actions"><span>${done?(suspect?"Traité":"Consulté"):(suspect?"À analyser":"À consulter")}</span>${done?"":`<button type="button" data-mark-appointment="${esc(appointment.brokerlink_appointment_id)}">${suspect?"Marquer traité":"Marquer consulté"}</button><button type="button" data-flag-appointment="${esc(appointment.brokerlink_appointment_id)}">Signaler un doute</button>`}</div></article>`;
+      }).join("");
+      const complete=ids.filter(item=>reviewed.has(String(item))).length;
+      const verb=task.related_entity_type==="brokerlink_suspect_group"?"traité(s)":"consulté(s)";
+      brokerlinkMarkup=`<section class="cc-manager-brokerlink"><h3>${targetRoleLabel(task)} · ${complete}/${ids.length} ${verb}</h3><p>Le contenu est lu directement depuis Brokerlink. Les marqueurs d’avancement servent uniquement au suivi interne et n’écrivent pas dans Brokerlink.</p>${rows||'<div class="cc-manager-muted">Aucun rendez-vous correspondant aux données synchronisées.</div>'}</section>`;
+    }
+    let linkedRecordMarkup="";
+    const linkedState=window.crmGetLocalState?.()||{};
+    if(task.related_entity_type==="quality_listen"){
+      const record=(linkedState.qualityHistory||[]).find(item=>String(item.id)===String(task.related_entity_id));
+      linkedRecordMarkup=record?`<section class="cc-manager-brokerlink"><h3>Compte rendu d’écoute lié</h3><p><b>${esc(record.employee||"Collaborateur")}</b> · ${esc(record.date||"")} · ${esc(record.category||"Observation")}</p><p>${esc(record.notes||"Aucune observation renseignée.")}</p><p>Évaluateur : ${esc(record.evaluator||"Non indiqué")} · Score : ${esc(record.score??"—")}</p></section>`:'<section class="cc-manager-brokerlink"><h3>Compte rendu d’écoute lié</h3><p>Référence conservée : '+esc(task.related_entity_id)+'. Le contenu n’est pas disponible dans les données partagées de cette session.</p></section>';
+    }else if(task.related_entity_type==="coaching"){
+      const record=(linkedState.coachingHistory||[]).find(item=>String(item.id)===String(task.related_entity_id));
+      linkedRecordMarkup=record?`<section class="cc-manager-brokerlink"><h3>Vérification d’efficacité liée au coaching</h3><p><b>${esc(record.employee||"Collaborateur")}</b> · ${esc(record.date||"")} · ${esc(record.category||"Coaching")}</p><p>Objectif : ${esc(record.objective||"")}</p><p>${esc(record.content||"")}</p><p>Résultat initial : ${esc(record.result||"Non renseigné")}</p></section>`:'<section class="cc-manager-brokerlink"><h3>Coaching lié</h3><p>Référence conservée : '+esc(task.related_entity_id)+'. Le coaching terminé ne vaut pas confirmation de résolution.</p></section>';
+    }else if(task.related_entity_type==="training"||task.related_entity_type==="meeting"||task.related_entity_type==="employee"||task.related_entity_type==="candidate"||task.related_entity_type==="report"){
+      const sourceMap={training:linkedState.trainingAgenda||[],meeting:linkedState.meetings||[],employee:linkedState.employees||[],candidate:linkedState.candidates||[],report:linkedState.reports||[]},record=sourceMap[task.related_entity_type].find(item=>String(item.id)===String(task.related_entity_id));
+      const label=task.related_entity_type==="training"?"Formation liée":task.related_entity_type==="meeting"?"Réunion liée":task.related_entity_type==="employee"?"Collaborateur lié":task.related_entity_type==="candidate"?"Candidat lié":"Rapport lié";
+      const title=record?.title||record?.theme||record?.name||record?.fullName||record?.kind||record?.summary||"Élément existant";
+      linkedRecordMarkup=`<section class="cc-manager-brokerlink"><h3>${label}</h3><p><b>${esc(title)}</b> · ${esc(record?.date||record?.meetingDate||"")}</p><p>Référence conservée : ${esc(task.related_entity_id)}. Les données restent dans leur module d’origine.</p></section>`;
+    }
+    const sourceManaged=task.origin==="Brokerlink";
+    const recurrenceControl=task.recurrence_rule?.frequency?`<label>Activer la récurrence<select id="ccManagerRecurrenceActive"><option value="true" ${task.recurrence_rule.active?"selected":""}>Activée</option><option value="false" ${task.recurrence_rule.active?"":"selected"}>En pause</option></select></label>`:"";
+    const editableFields=sourceManaged?`<p class="cc-manager-muted">Cette tâche suit les données Brokerlink et ne peut pas être modifiée manuellement. Les commentaires servent au suivi interne.</p>`:`<label class="cc-manager-edit-label">Titre<input id="ccManagerTitle" maxlength="200" value="${esc(task.title)}"></label><label class="cc-manager-edit-label">Description<textarea id="ccManagerDescription" rows="3">${esc(task.description||"")}</textarea></label><div class="cc-manager-form-row"><label>Responsable<select id="ccManagerAssignee">${assigneeOptions}</select></label><label>Échéance<input id="ccManagerDue" type="date" value="${esc(task.due_at||"")}"></label></div><label class="cc-manager-edit-label">Priorité<select id="ccManagerPriority">${Object.entries(priorities).map(([value,label])=>`<option value="${value}" ${value===task.priority?"selected":""}>${esc(label)}</option>`).join("")}</select></label>${recurrenceControl}<label class="cc-manager-edit-label">Résultat / compte rendu<textarea id="ccManagerOutcome" rows="2" maxlength="3000">${esc(task.outcome||"")}</textarea></label><label class="cc-manager-file-pick">Pièce jointe <input id="ccManagerFile" type="file" accept="audio/*,.pdf,.docx,.txt,image/*"><small>Les fichiers restent privés et ne sont accessibles qu’aux personnes autorisées sur cette tâche.</small></label>`;
+    const body=`<div class="cc-manager-detail-meta"><span>${esc(taskLabel(task))}</span><span>${esc(priorities[task.priority]||"Normale")}</span><span>${esc(taskStatuses[task.status]||task.status)}</span>${isLate(task)?'<b class="late">En retard</b>':""}</div>
+      ${editableFields}${participantNames?`<p class="cc-manager-muted">Participants : ${esc(participantNames)}</p>`:""}${task.cancelled_reason?`<p class="cc-manager-muted">Motif d’annulation : ${esc(task.cancelled_reason)}</p>`:""}${recurrence}
+      ${brokerlinkMarkup}${linkedRecordMarkup}${fileRows?`<div class="cc-manager-files">${fileRows}</div>`:""}
+      <h3>Commentaires et historique</h3><div class="cc-manager-events">${history||'<div class="cc-manager-muted">Aucun commentaire ni changement enregistré.</div>'}</div><form id="ccManagerCommentForm"><textarea name="comment" rows="2" placeholder="Ajouter un commentaire…"></textarea><button class="btn" type="submit">Commenter</button></form>`;
+    const checklistIds=reviewedIds;
+    const checklistComplete=isChecklistTask&&(task.metadata?.appointmentIds||[]).length>0&&(task.metadata.appointmentIds||[]).every(appointmentId=>checklistIds.has(String(appointmentId)));
+    const canManuallyComplete=!isChecklistTask||checklistComplete;
+    const buttons=`<button type="button" class="btn" data-task-close>Fermer</button>${sourceManaged?"":'<button type="button" class="btn" data-task-save>Enregistrer</button>'}${!sourceManaged&&task.status==="todo"?'<button type="button" class="btn" data-task-status="in_progress">Commencer</button>':""}${!sourceManaged&&task.status==="in_progress"?'<button type="button" class="btn" data-task-status="todo">À faire</button>':""}${!sourceManaged&&!isDone(task)&&!isCancelled(task)&&canManuallyComplete?'<button type="button" class="btn primary" data-task-status="done">Terminer</button>':""}${isChecklistTask&&!checklistComplete&&!isDone(task)?'<span class="cc-manager-muted">Le lot se termine quand tous les rendez-vous ont été consultés.</span>':""}${!sourceManaged&&(isDone(task)||isCancelled(task))?'<button type="button" class="btn" data-task-status="todo">Rouvrir</button>':""}${!sourceManaged&&!isCancelled(task)?'<button type="button" class="btn danger" data-task-status="cancelled">Annuler</button>':""}`;
+    const modal=modalShell(task.title,body,buttons);
+    $("#ccManagerCommentForm",modal).addEventListener("submit",async event=>{event.preventDefault();const text=String(new FormData(event.currentTarget).get("comment")||"").trim();if(!text)return;try{await addEvent(task.id,"comment",text);await openTaskDetail(id)}catch(error){setNotice(error.message,true)}});
+    modal.addEventListener("click",async event=>{
+      const markAppointment=event.target.closest("[data-mark-appointment]");
+      if(markAppointment){const appointmentId=String(markAppointment.dataset.markAppointment);try{await addEvent(task.id,"checklist",task.related_entity_type==="brokerlink_suspect_group"?"Débriefing suspect analysé.":"Feedback Brokerlink consulté.",{appointment_id:appointmentId});const total=(Array.isArray(task.metadata?.appointmentIds)?task.metadata.appointmentIds:[]).length,doneCount=await readChecklistIds(task.id);doneCount.add(appointmentId);if(total&&doneCount.size>=total)await updateTask(task,{status:"done"},"completed",task.related_entity_type==="brokerlink_suspect_group"?"Tous les débriefings signalés ont été analysés.":"Tous les feedbacks de ce lot ont été consultés.");await fetchTasks();await openTaskDetail(id)}catch(error){setNotice(error.message,true)}return}
+      const flagAppointment=event.target.closest("[data-flag-appointment]");
+      if(flagAppointment){const appointmentId=String(flagAppointment.dataset.flagAppointment),note=prompt("Qu’est-ce qui semble suspect ou incohérent ?");if(note?.trim()){try{await addEvent(task.id,"comment",note.trim(),{appointment_id:appointmentId,flag:"incoherent_debrief"});await syncSuspectDebriefTasks();await fetchTasks();await openTaskDetail(id)}catch(error){setNotice(error.message,true)}}return}
+      const status=event.target.closest("[data-task-status]");
+      if(status){try{const state=status.dataset.taskStatus;if(state==="cancelled"&&!confirm("Annuler cette tâche ? Son historique et son motif resteront conservés."))return;const reason=state==="cancelled"?prompt("Motif d’annulation (facultatif)")||"":state==="todo"&&task.status!=="todo"?prompt("Pourquoi rouvrir cette tâche ? (facultatif)")||"":"";await updateTask(task,{status:state,cancelled_reason:state==="cancelled"?reason:""},state==="done"?"completed":state==="cancelled"?"cancelled":state==="todo"?"reopened":"status",reason||undefined);modal.style.display="none";await fetchTasks()}catch(error){setNotice(error.message,true)}return}
+      if(event.target.closest("[data-task-save]")){try{const assignee=$("#ccManagerAssignee",modal)?.value||null,due=$("#ccManagerDue",modal)?.value||null,title=String($("#ccManagerTitle",modal)?.value||"").trim(),description=String($("#ccManagerDescription",modal)?.value||"").trim(),outcome=String($("#ccManagerOutcome",modal)?.value||"").trim(),priority=$("#ccManagerPriority",modal)?.value||task.priority,recurrenceActive=$("#ccManagerRecurrenceActive",modal)?.value;const changedAssignee=assignee!==String(task.assigned_to_profile_id||"");const changedDue=due!==String(task.due_at||"");const selected=assignees.find(person=>String(person.profile_id)===String(assignee));const recurrenceRule=task.recurrence_rule?.frequency?{...task.recurrence_rule,active:recurrenceActive==="true"}:task.recurrence_rule;await updateTask(task,{title,description,outcome,assigned_to_profile_id:assignee,assigned_to_role:selected?.role||null,due_at:due,priority,recurrence_rule:recurrenceRule},changedAssignee?"transferred":changedDue?"due_date":"priority",changedAssignee?"Responsable transféré ; échéance conservée.":changedDue?"Échéance modifiée.":"Tâche mise à jour.");modal.style.display="none"}catch(error){setNotice(error.message,true)}return}
+      const fileButton=event.target.closest("[data-task-file]");if(fileButton){const item=files[Number(fileButton.dataset.taskFile)];const {data,error}=await supabase().storage.from("crm-task-files").createSignedUrl(item.path,300);if(error){setNotice(error.message,true);return}window.open(data.signedUrl,"_blank","noopener,noreferrer")}
+    });
+    const fileInput=$("#ccManagerFile",modal);
+    if(fileInput)fileInput.addEventListener("change",async event=>{
+      const file=event.target.files?.[0];if(!file)return;
+      try{const path=`${task.id}/${crypto.randomUUID()}-${file.name.replace(/[\\/]/g,"_")}`;const {error:uploadError}=await supabase().storage.from("crm-task-files").upload(path,file,{contentType:file.type||"application/octet-stream",upsert:false});if(uploadError)throw uploadError;const attachments=[...files,{name:file.name,path,size:file.size,type:file.type||"application/octet-stream"}];await updateTask(task,{metadata:{...(task.metadata||{}),attachments}},"attachment","Pièce jointe ajoutée.");await openTaskDetail(id)}catch(error){setNotice(error.message||"Téléversement impossible.",true)}
+    });
+  }
+  async function transmitQualityListen(record,file){
+    if(!record?.id||!supabase())throw new Error("Le compte rendu d’écoute n’a pas de référence exploitable.");
+    await window.crmFlushState?.("qualityHistory");
+    const {data:people,error:peopleError}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});
+    if(peopleError)throw peopleError;
+    const myriam=(people||[]).find(item=>item.role==="responsable_formation");
+    if(!myriam)throw new Error("Le compte rendu est enregistré, mais aucun compte actif Formation et qualité n’est encore associé à Myriam.");
+    const sourceKey=`quality-listen:${record.id}`;
+    const {data:existing,error:existingError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();
+    if(existingError)throw existingError;
+    let taskId=existing?.id;
+    if(!taskId){
+      const payload={task_type:"operations",title:`Analyser l’écoute · ${record.employee||"Collaborateur"}`,description:"Analyse du compte rendu transmis par Anna. Le compte rendu reste la source de référence; utilise les commentaires de cette tâche pour les suites à donner.",creator_id:profile().id,assigned_to_profile_id:myriam.profile_id,assigned_to_role:myriam.role,participant_ids:[],due_at:record.date||today(),priority:"normal",status:"todo",origin:"Qualité",related_entity_type:"quality_listen",related_entity_id:String(record.id),source_key:sourceKey,metadata:{}};
+      const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();
+      if(createError)throw createError;
+      taskId=created.id;await addEvent(taskId,"created","Compte rendu d’écoute transmis à Myriam.");
+    }
+    if(file instanceof File&&file.size){
+      if(file.size>52428800)throw new Error("L’enregistrement dépasse la limite de 50 Mo.");
+      const path=`${taskId}/${crypto.randomUUID()}-${file.name.replace(/[\\/]/g,"_")}`;
+      const {error:uploadError}=await supabase().storage.from("crm-task-files").upload(path,file,{contentType:file.type||"audio/mpeg",upsert:false});
+      if(uploadError)throw uploadError;
+      const {data:task,error:taskError}=await supabase().from("crm_manager_tasks").select("metadata,version").eq("id",taskId).single();
+      if(taskError)throw taskError;
+      const attachments=[...(Array.isArray(task.metadata?.attachments)?task.metadata.attachments:[]),{name:file.name,path,size:file.size,type:file.type||"audio/mpeg"}];
+      const {error:updateError}=await supabase().from("crm_manager_tasks").update({metadata:{...(task.metadata||{}),attachments}}).eq("id",taskId).eq("version",task.version);
+      if(updateError)throw updateError;
+      await addEvent(taskId,"attachment","Enregistrement 3CX privé joint au compte rendu.");
+    }
+    await fetchTasks();return taskId;
+  }
+  async function createCoachingFollowup(record,dueDate){
+    if(!record?.id||!/^\d{4}-\d{2}-\d{2}$/.test(String(dueDate||"")))throw new Error("Choisis une date valide pour la vérification ultérieure.");
+    await window.crmFlushState?.("coachingHistory");
+    const sourceKey=`coaching-effectiveness:${record.id}`;
+    const {data:existing,error:existingError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();
+    if(existingError)throw existingError;
+    if(existing){await fetchTasks();return existing.id;}
+    const current=profile(),payload={task_type:"operations",title:`Vérifier l’efficacité du coaching · ${record.employee||"Collaborateur"}`,description:"Vérifier à cette date si la compétence travaillée a progressé. Le coaching réalisé ne signifie pas que la problématique est résolue.",creator_id:current.id,assigned_to_profile_id:current.id,assigned_to_role:role(),participant_ids:[],due_at:dueDate,priority:"normal",status:"todo",origin:"Coaching",related_entity_type:"coaching",related_entity_id:String(record.id),source_key:sourceKey,metadata:{}};
+    const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();
+    if(createError)throw createError;
+    await addEvent(created.id,"created","Vérification ultérieure planifiée à partir du coaching lié.");await fetchTasks();return created.id;
+  }
+  window.ccTransmitQualityListen=transmitQualityListen;
+  window.ccCreateCoachingFollowup=createCoachingFollowup;
+  function targetRoleLabel(task){return task.assigned_to_role==="responsable_formation"?"Contrôle des rendez-vous non signés":"Analyse des feedbacks"}
+  async function syncSuspectDebriefTasks(){
+    if(!supabase()||(!leadership()&&!['chef_plateau','responsable_formation'].includes(role())))return;
+    const {data:people,error:peopleError}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});if(peopleError)throw peopleError;
+    const myriam=(people||[]).find(person=>person.role==="responsable_formation");if(!myriam)return;
+    const {data:sources,error:sourceError}=await supabase().from("crm_manager_tasks").select("id").eq("task_type","operations").eq("origin","Brokerlink").eq("assigned_to_role","chef_plateau").eq("related_entity_type","brokerlink_appointment_group").limit(500);if(sourceError)throw sourceError;if(!sources?.length)return;
+    const {data:flagEvents,error:eventError}=await supabase().from("crm_manager_task_events").select("id,task_id,actor_id,body,payload,created_at").in("task_id",sources.map(item=>item.id)).eq("event_type","comment").limit(5000);if(eventError)throw eventError;
+    const groups=new Map();
+    for(const event of flagEvents||[]){if(event.payload?.flag!=="incoherent_debrief"||!event.payload?.appointment_id)continue;const day=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(event.created_at));if(!groups.has(day))groups.set(day,[]);groups.get(day).push(event)}
+    for(const [day,items] of groups){
+      const sourceKey=`suspect-debrief:${myriam.profile_id}:${day}`;
+      const {data:existing,error:existingError}=await supabase().from("crm_manager_tasks").select("*").eq("source_key",sourceKey).maybeSingle();if(existingError)throw existingError;
+      const priorEvents=new Set(existing?.metadata?.sourceEventIds||[]),newItems=items.filter(item=>!priorEvents.has(item.id));if(!newItems.length)continue;
+      const appointmentIds=[...new Set([...(existing?.metadata?.appointmentIds||[]),...items.map(item=>String(item.payload.appointment_id))])];
+      const sourceEventIds=[...new Set([...(existing?.metadata?.sourceEventIds||[]),...items.map(item=>item.id)])];
+      const taskData={task_type:"operations",title:"Analyser les débriefings signalés",description:"Groupe des rendez-vous dont le débriefing a été signalé comme suspect ou incohérent. Examiner les informations Brokerlink et les commentaires liés avant de conclure.",creator_id:existing?.creator_id||profile().id,assigned_to_profile_id:myriam.profile_id,assigned_to_role:myriam.role,participant_ids:[],due_at:day,priority:"high",status:"todo",origin:"Brokerlink",related_entity_type:"brokerlink_suspect_group",related_entity_id:day,source_key:sourceKey,metadata:{source:"incoherent_debrief",appointmentIds,sourceEventIds}};
+      let taskId=existing?.id;
+      if(existing){const {data:updated,error:updateError}=await supabase().from("crm_manager_tasks").update({...taskData,version:existing.version,completed_at:null,completed_by:null}).eq("id",existing.id).eq("version",existing.version).select("id").maybeSingle();if(updateError)throw updateError;if(!updated)throw new Error("La tâche de vérification a été modifiée par quelqu’un d’autre. Actualise avant de recommencer.");}
+      else{const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(taskData).select("id").single();if(createError)throw createError;taskId=created.id;await addEvent(taskId,"created","Un lot de débriefings suspects a été transmis à Myriam.")}
+      for(const event of newItems)await addEvent(taskId,"comment",`Signalé par Anna · RDV ${event.payload.appointment_id} : ${event.body}`,{appointment_id:String(event.payload.appointment_id),source_event_id:event.id,flag:"incoherent_debrief"});
+    }
+  }
+  async function loadFeedbackQueue(){
+    const roleName=role(),targetRole=roleName==="responsable_formation"?"responsable_formation":roleName==="chef_plateau"?"chef_plateau":"";
+    if(!targetRole||!supabase())return;
+    const {data:assigneeData,error:assigneeError}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});
+    if(assigneeError)throw assigneeError;
+    const target=(assigneeData||[]).find(item=>item.role===targetRole);
+    if(!target)return;
+    const day=today(), start=zurichDayStart(day), end=new Date(Date.parse(zurichDayStart(new Date(Date.parse(day+"T12:00:00Z")+86400000).toISOString().slice(0,10)))-1).toISOString();
+    const {data:sync,error:syncError}=await supabase().from("crm_brokerlink_appointment_sync").select("covered_from,covered_to,last_attempt_at,last_success_at,last_failure_at").eq("scope","LPP").maybeSingle();
+    if(syncError)throw syncError;
+    const syncDay=sync?.last_success_at?new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(sync.last_success_at)):"";
+    const requiredFrom=targetRole==="responsable_formation"?String(sync?.covered_from||""):day;
+    const covered=sync?.covered_from<=requiredFrom&&sync?.covered_to>=day&&syncDay===day&&(!sync?.last_failure_at||Date.parse(sync.last_success_at)>=Date.parse(sync.last_failure_at))&&(!sync?.last_attempt_at||Date.parse(sync.last_success_at)>=Date.parse(sync.last_attempt_at));
+    if(!covered){setNotice("Les tâches automatiques basées sur Brokerlink attendent une synchronisation complète du jour. Aucune donnée absente n’est comptée comme non contrôlée.");return}
+    const appointments=[];
+    for(let fromIndex=0;fromIndex<100000;fromIndex+=500){
+      let query=supabase().from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,appointment_date,status_value,status_label,feedback_contact,feedback_argumentation,feedback_argumentation_reason,feedback_result,feedback_non_signature_reason,feedback_submitted_at");
+      if(targetRole==="responsable_formation")query=query.eq("status_value","effectue_non_signe");
+      else query=query.gte("feedback_submitted_at",start).lte("feedback_submitted_at",end);
+      const {data,error}=await query.order("feedback_submitted_at",{ascending:false}).order("brokerlink_appointment_id",{ascending:true}).range(fromIndex,fromIndex+499);
+      if(error)throw error;
+      appointments.push(...(data||[]));
+      if(!data||data.length<500)break;
+    }
+    const taskSource=targetRole==="responsable_formation"?"unsigned-appointment-audit":"brokerlink-feedback-daily";
+    const sourceKey=targetRole==="responsable_formation"?`${taskSource}:${target.profile_id}`:`${taskSource}:${target.profile_id}:${day}`;
+    const {data:existing,error:existingError}=await supabase().from("crm_manager_tasks").select("*").eq("source_key",sourceKey).maybeSingle();
+    if(existingError)throw existingError;
+    if(!appointments?.length&&!existing)return;
+    const reviewed=existing?await readChecklistIds(existing.id):new Set();
+    const appointmentIds=(appointments||[]).map(item=>String(item.brokerlink_appointment_id));
+    const pending=appointmentIds.filter(id=>!reviewed.has(id));
+    const taskData={task_type:"operations",title:targetRole==="responsable_formation"?"Contrôler les rendez-vous non signés":"Analyser les feedbacks Brokerlink",description:targetRole==="responsable_formation"?"Contrôle groupé de tous les rendez-vous au statut exact « effectué non signé » présents dans la période actuellement synchronisée. Les données restent référencées depuis Brokerlink ; le marqueur consulté suit uniquement le contrôle interne.":"Consulter les feedbacks reçus aujourd’hui et orienter les corrections à apporter.",creator_id:existing?.creator_id||profile().id,assigned_to_profile_id:target.profile_id,assigned_to_role:target.role,participant_ids:[],due_at:day,priority:"high",status:existing?.status||"todo",origin:"Brokerlink",related_entity_type:"brokerlink_appointment_group",related_entity_id:day,source_key:sourceKey,metadata:{source:taskSource,appointmentIds:appointmentIds.slice().sort()}};
+    taskData.status=pending.length?"todo":"done";
+    taskData.completed_at=pending.length?null:(existing?.completed_at||new Date().toISOString());
+    taskData.completed_by=pending.length?null:(existing?.completed_by||target.profile_id);
+    taskData.metadata={...taskData.metadata,appointmentIds};
+    if(existing){
+      const metadataChanged=JSON.stringify(existing.metadata||{})!==JSON.stringify(taskData.metadata||{});
+      const changed=metadataChanged||existing.status!==taskData.status||existing.completed_at!==taskData.completed_at||existing.completed_by!==taskData.completed_by||existing.title!==taskData.title||existing.description!==taskData.description;
+      if(changed){const {error:updateError}=await supabase().from("crm_manager_tasks").update({...taskData,creator_id:existing.creator_id,version:existing.version}).eq("id",existing.id).eq("version",existing.version);if(updateError)throw updateError;if(existing.status!==taskData.status)await addEvent(existing.id,taskData.status==="done"?"completed":"reopened",taskData.status==="done"?"Tous les enregistrements du lot ont été consultés.":"De nouveaux enregistrements nécessitent une consultation.");}
+    }
+    else{const {data:newTask,error:insertError}=await supabase().from("crm_manager_tasks").insert(taskData).select("id").single();if(insertError)throw insertError;await addEvent(newTask.id,"created",`${appointments.length} enregistrement(s) Brokerlink à consulter.`)}
+  }
+  async function ensureDailyCoordinationPoint(){
+    if(![1,2,3,4,5].includes(new Date(`${today()}T12:00:00Z`).getUTCDay())||!supabase())return;
+    if(!leadership()&&!['chef_plateau','responsable_formation'].includes(role()))return;
+    const {data:people,error}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});
+    if(error)throw error;
+    const anna=(people||[]).find(person=>person.role==="chef_plateau"),myriam=(people||[]).find(person=>person.role==="responsable_formation");
+    if(!anna||!myriam)return;
+    const day=today(),sourceKey=`daily-coordination:${day}`;
+    const {data:existing,error:existingError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();
+    if(existingError)throw existingError;if(existing)return;
+    const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert({task_type:"operations",title:"Point quotidien Anna / Myriam",description:"Analyser le dernier jour travaillé, les difficultés, les priorités, les retards et les formations. Les décisions peuvent être transformées directement en tâches. Aucun compte rendu formel n’est attendu.",creator_id:profile().id,assigned_to_profile_id:anna.profile_id,assigned_to_role:anna.role,participant_ids:[myriam.profile_id],due_at:day,priority:"normal",status:"todo",origin:"Coordination",related_entity_type:"daily_point",related_entity_id:day,source_key:sourceKey,metadata:{}}).select("id").single();
+    if(createError){if(createError.code==="23505")return;throw createError;}
+    await addEvent(created.id,"created","Point quotidien partagé entre Anna et Myriam.");
+  }
+  function ensureToolbar(){
+    if(uiBound)return;uiBound=true;
+    if(!$("#ccTaskManagerStyle")){
+      const style=document.createElement("style");style.id="ccTaskManagerStyle";style.textContent=`
+        .cc-task-manager-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:10px 13px;border:1px solid #493b3e;border-radius:12px;background:#272122;color:#f3e7e8;font:12px Inter,Segoe UI,sans-serif}
+        .cc-task-manager-toolbar label{display:flex;align-items:center;gap:8px;font-weight:700}.cc-task-manager-toolbar select{padding:7px 10px;border:1px solid #59484c;border-radius:8px;background:#33282b;color:#f5e9eb;font:inherit;color-scheme:dark}
+        .cc-task-manager-sync{color:#cbb8bb}.cc-task-manager-notice{margin:0 0 12px;padding:11px 13px;border:1px solid #785e38;border-radius:10px;background:#342b20;color:#f5d591;font-size:12px}.cc-task-manager-notice.error{border-color:#79424a;background:#382428;color:#ffbbc2}
+        #taskBoard .cc-manager-task-card{position:relative;margin:0 0 8px;padding:11px;border:1px solid #55474a;border-left:4px solid #d99da9;border-radius:11px;background:linear-gradient(140deg,rgba(236,190,198,.09),rgba(31,27,28,.98) 76%);color:#f5e9eb;font-family:Inter,Segoe UI,sans-serif}
+        #taskBoard .cc-manager-task-card.late{border-color:#8b4249;border-left-color:#f17c86;background:linear-gradient(130deg,rgba(176,54,64,.2),rgba(31,27,28,.98) 80%)}#taskBoard .cc-manager-task-card.done{border-left-color:#4aa678}#taskBoard .cc-manager-task-card.cancelled{opacity:.65;border-left-color:#81777a}
+        .cc-manager-task-top,.cc-manager-task-meta,.cc-manager-task-bottom{display:flex;justify-content:space-between;align-items:center;gap:8px}.cc-manager-task-top{margin-bottom:6px}.cc-manager-task-kind{color:#f1c6ce;font-size:9px;font-weight:850;letter-spacing:.08em;text-transform:uppercase}.cc-manager-task-priority{font-size:10px;color:#d4c7c9}.cc-manager-task-priority.p-urgent,.cc-manager-task-priority.p-high{color:#ff9ca5;font-weight:800}
+        .cc-manager-task-title{display:block;width:100%;padding:0;border:0;background:none;color:#fff0f2;text-align:left;font:700 14px/1.35 Inter,Segoe UI,sans-serif;cursor:pointer}.cc-manager-task-meta{margin-top:8px;color:#cbb8bb;font-size:10px}.cc-manager-task-bottom{margin-top:9px;padding-top:7px;border-top:1px solid #493b3e}.cc-manager-task-status{color:#dfd2d4;font-size:10px}.cc-manager-task-status.late{color:#ff9ca5;font-weight:800}.cc-manager-task-bottom button,.cc-manager-file button{padding:4px 7px;border:1px solid #59484c;border-radius:7px;background:#302629;color:#f1c6ce;font:700 10px Inter,Segoe UI,sans-serif;cursor:pointer}
+        .cc-manager-modal{position:fixed;inset:0;z-index:13000;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(7,5,6,.8);backdrop-filter:blur(7px)}.cc-manager-dialog{width:min(760px,100%);max-height:90vh;overflow:auto;border:1px solid #59464b;border-radius:17px;background:#211c1d;color:#f5e9eb;box-shadow:0 24px 80px #0009;padding:20px}.cc-manager-dialog>header{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.cc-manager-dialog>header small{color:#e6b7c0;font-size:9px;font-weight:850;letter-spacing:.12em}.cc-manager-dialog h2{margin:5px 0 0;color:#fff0f2;font-size:21px}.cc-manager-dialog>header button{border:1px solid #674d54;border-radius:9px;padding:7px 10px;background:#33282b;color:#f5e9eb;font-weight:800;cursor:pointer}.cc-manager-dialog-body{display:grid;gap:12px;margin-top:16px}.cc-manager-dialog footer{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap;margin-top:16px}.cc-manager-form,.cc-manager-form label,.cc-manager-edit-label{display:grid;gap:6px}.cc-manager-form{gap:12px}.cc-manager-dialog label{color:#dbc9cc;font-size:11px;font-weight:750}.cc-manager-dialog input,.cc-manager-dialog select,.cc-manager-dialog textarea{box-sizing:border-box;width:100%;padding:9px 10px;border:1px solid #59484c;border-radius:8px;background:#30282a;color:#f5e9eb;font:12px Inter,Segoe UI,sans-serif;color-scheme:dark}.cc-manager-dialog small,.cc-manager-muted{color:#bdaeb0;font-size:10px;line-height:1.5}.cc-manager-form-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.cc-manager-weekdays{display:flex;gap:8px}.cc-manager-weekdays label{display:flex;align-items:center;gap:4px;padding:7px;border:1px solid #4a3d40;border-radius:8px}.cc-manager-weekdays input{width:auto}.cc-manager-dialog-body h3{margin:5px 0 0;color:#f0ccd3;font-size:13px}.cc-manager-detail-meta{display:flex;gap:7px;flex-wrap:wrap;color:#ddcdd0;font-size:10px}.cc-manager-description{margin:0;color:#eee0e2;font-size:12px;line-height:1.5;white-space:pre-wrap}.cc-manager-events{display:grid;gap:6px;max-height:170px;overflow:auto}.cc-manager-event{display:grid;grid-template-columns:110px 1fr auto;gap:9px;padding:8px;border:1px solid #493b3e;border-radius:8px;background:#292223;font-size:10px}.cc-manager-event small{white-space:nowrap}.cc-manager-file-pick{padding:9px;border:1px dashed #59484c;border-radius:9px}.cc-manager-files{display:grid;gap:5px}.cc-manager-file{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 9px;border:1px solid #493b3e;border-radius:8px;font-size:11px}.cc-manager-brokerlink{padding:12px;border:1px solid #57464a;border-radius:11px;background:#292223}.cc-manager-brokerlink>p{margin:4px 0 10px;color:#cbb8bb;font-size:10px;line-height:1.45}.cc-manager-appointment{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:start;padding:10px 0;border-top:1px solid #493b3e}.cc-manager-appointment b,.cc-manager-appointment small,.cc-manager-feedback span{display:block}.cc-manager-appointment b{font-size:12px;color:#fff0f2}.cc-manager-appointment small{margin-top:3px;color:#cbb8bb;font-size:9px}.cc-manager-feedback{display:grid;gap:3px;margin:7px 0;color:#e8dadd;font-size:10px}.cc-manager-appointment-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}.cc-manager-appointment-actions span{font-size:10px;color:#e1cdd0}.cc-manager-appointment-actions button{padding:6px 8px;border:1px solid #59484c;border-radius:7px;background:#302629;color:#f1c6ce;font:700 10px Inter,Segoe UI,sans-serif;cursor:pointer}
+        @media(max-width:620px){.cc-manager-form-row{grid-template-columns:1fr}.cc-manager-event{grid-template-columns:1fr}.cc-manager-appointment{grid-template-columns:1fr}.cc-manager-appointment-actions{justify-content:flex-start}}
+      `;document.head.appendChild(style);
+    }
+    $("#ccTaskManagerFilter")?.addEventListener("change",event=>{selectedFilter=event.target.value;lastCardSignature="";render()});
+    $("#ccTaskManagerNewTask")?.addEventListener("click",openCreateTask);
+    $("#taskBoard")?.addEventListener("click",event=>{const button=event.target.closest("[data-task-detail]");if(button)void openTaskDetail(button.dataset.taskDetail)});
+    window.addEventListener("cc:dashboard-data-updated",()=>{if(canUse())window.setTimeout(()=>{lastCardSignature="";render()},100)});
+    const board=$("#taskBoard");if(board)new MutationObserver(()=>window.setTimeout(render,0)).observe(board,{childList:true,subtree:true});
+  }
+  function isolateRecruitmentRole(){
+    if(role()!=="rh")return;
+    const state=window.crmGetLocalState?.()||{};
+    for(const key of ["tasks","taskHistory","qualityHistory","coachingHistory","appointmentReviewHistory"]){
+      if(Array.isArray(state[key]))state[key].splice(0,state[key].length);
+    }
+    window.crmClearLocalCacheKeys?.(["tasks","taskHistory","qualityHistory","coachingHistory","appointmentReviewHistory"]);
+  }
+  async function refresh(){
+    if(!canUse())return;
+    ensureToolbar();setNotice("");
+    await fetchTasks();
+    try{
+      if(feedbackRefreshPromise)await feedbackRefreshPromise;
+      else if(Date.now()-feedbackRefreshAt>=60000){feedbackRefreshAt=Date.now();feedbackRefreshPromise=Promise.all([loadFeedbackQueue(),ensureDailyCoordinationPoint(),syncSuspectDebriefTasks()]);await feedbackRefreshPromise;feedbackRefreshPromise=null;await fetchTasks();}
+    }catch(error){feedbackRefreshPromise=null;console.warn("Brokerlink task feed:",error);setNotice("Les obligations Brokerlink restent en attente : la synchronisation ou les permissions n’ont pas confirmé les données requises.")}
+    if(!channel&&supabase())channel=supabase().channel("crm-manager-tasks-live").on("postgres_changes",{event:"*",schema:"public",table:"crm_manager_tasks"},scheduleTaskRefresh).on("postgres_changes",{event:"*",schema:"public",table:"crm_manager_task_events"},scheduleTaskRefresh).on("postgres_changes",{event:"UPDATE",schema:"public",table:"crm_brokerlink_appointment_sync",filter:"scope=eq.LPP"},scheduleFeedRefresh).subscribe();
+  }
+  function scheduleFeedRefresh(){
+    window.clearTimeout(refreshTimer);
+    refreshTimer=window.setTimeout(()=>{
+      const now=Date.now();
+      if(feedbackRefreshPromise||now-feedbackRefreshAt<60000)return;
+      feedbackRefreshAt=now;
+      feedbackRefreshPromise=Promise.all([loadFeedbackQueue(),syncSuspectDebriefTasks(),window.ccRefreshAppointmentReviewTasks?.()]).then(()=>fetchTasks()).catch(error=>{console.warn("Brokerlink task feed:",error);setNotice("Les obligations Brokerlink restent en attente : la synchronisation n’a pas confirmé toutes les données du jour.")}).finally(()=>{feedbackRefreshPromise=null});
+    },700);
+  }
+  function scheduleTaskRefresh(){
+    window.clearTimeout(taskRefreshTimer);
+    taskRefreshTimer=window.setTimeout(()=>{lastCardSignature="";void fetchTasks()},300);
+  }
+  window.ccRefreshPhase3Tasks=refresh;
+  window.addEventListener("cc:crm-cloud-ready",()=>{isolateRecruitmentRole();window.setTimeout(()=>{if(canUse())void refresh()},500)});
+  isolateRecruitmentRole();
+  ensureToolbar();
+  if(window.crmCloudIsReady?.())void refresh();
+})();

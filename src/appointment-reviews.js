@@ -1,4 +1,3 @@
-const START_DATE = "2026-11-30";
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
 const currentRole = () => String(window.crmCurrentRole?.() || "");
 const getState = () => { try { return window.crmGetLocalState?.() || {}; } catch { return {}; } };
@@ -6,7 +5,6 @@ const todayZurich = () => {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(part => [part.type,part.value]));
   return parts.year + "-" + parts.month + "-" + parts.day;
 };
-const normalized = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("fr").replace(/[^a-z0-9]+/g," ").trim();
 const dateOf = value => {
   const raw = String(value ?? "");
   const iso = raw.match(/\d{4}-\d{2}-\d{2}/);
@@ -25,126 +23,82 @@ function employeePool(state) {
   for (const employee of all) if (employee?.id != null) byId.set(String(employee.id),employee);
   return [...byId.values()];
 }
-function appointmentCount(row) {
-  const value = row?.rdv_pris ?? row?.appointments ?? row?.rendez_vous ?? row?.appointment_count ?? row?.appointments_count;
-  if (value === null || value === undefined || value === "") return null;
-  const parsed = Number(String(value).replace(/\s/g,"").replace(",","."));
-  if (Number.isFinite(parsed)) return Math.max(0,Math.floor(parsed));
-  const match = String(value).match(/-?\d+/);
-  return match ? Math.max(0,Number(match[0])) : null;
-}
 function recordDate(record) { return dateOf(record?.date || record?.appointmentDate || record?.createdAt); }
-function reviewKey(employeeId,date) { return String(employeeId) + "|" + String(date); }
 function getReviews(state) { return Array.isArray(state.appointmentReviewHistory) ? state.appointmentReviewHistory : []; }
 function getTasks(state) { return Array.isArray(state.tasks) ? state.tasks : []; }
 function getTaskHistory(state) { return Array.isArray(state.taskHistory) ? state.taskHistory : []; }
 
-function syncDailyReviewTasks() {
-  if (!["admin","chef_plateau"].includes(currentRole())) return;
-  const state = getState(), today = todayZurich();
+const exactReview = record => Boolean(record?.brokerlinkAppointmentId);
+function isCoveredToday(sync,today) {
+  const successDay=sync?.last_success_at?new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(sync.last_success_at)):"";
+  return Boolean(sync&&sync.covered_from<=today&&sync.covered_to>=today&&successDay===today&&(!sync.last_failure_at||Date.parse(sync.last_success_at)>=Date.parse(sync.last_failure_at))&&(!sync.last_attempt_at||Date.parse(sync.last_success_at)>=Date.parse(sync.last_attempt_at)));
+}
+async function syncDailyReviewTasks() {
+  if (!["admin","chef_plateau"].includes(currentRole()) || !window.crmCloudIsReady?.() || !window.crmSupabase) return;
+  const state = getState(), today = todayZurich(), db=window.crmSupabase;
+  const {data:sync,error:syncError}=await db.from("crm_brokerlink_appointment_sync").select("covered_from,covered_to,last_attempt_at,last_success_at,last_failure_at").eq("scope","LPP").maybeSingle();
+  if(syncError)throw syncError;
+  if(!isCoveredToday(sync,today))return;
+  const rows=[];
+  for(let from=0;from<100000;from+=500){
+    let query=db.from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,booked_date,appointment_date,appointment_time,status_value,status_label,campaign,appointment_type").eq("booked_date",today).order("appointment_date",{ascending:true}).range(from,from+499);
+    const {data,error}=await query;if(error)throw error;rows.push(...(data||[]));if(!data||data.length<500)break;
+  }
   const employees = employeePool(state);
   const byId = new Map(employees.map(employee => [String(employee.id),employee]));
-  const byEmail = new Map(), byName = new Map();
-  for (const employee of employees) {
-    const email = String(employee.brokerlinkEmail || employee.brokerlink_email || employee.email_brokerlink || "").trim().toLowerCase();
-    if (email) byEmail.set(email,employee);
-    const name = normalized(employee.name);
-    if (name) byName.set(name,employee);
-  }
-
-  const metrics = new Map();
-  for (const row of Array.isArray(state.kpiRows) ? state.kpiRows : []) {
-    const date = dateOf(row?.date || row?.jour || row?.date_activite || row?.created_at);
-    if (!date || date < START_DATE || date > today || String(row?.source || "").toLowerCase() !== "brokerlink-api") continue;
-    const email = String(row?.brokerlink_email || row?.brokerlinkEmail || row?.email_brokerlink || row?.email || row?.agent_email || row?.caller_email || "").trim().toLowerCase();
-    const label = row?.collaborateur || row?.employee || row?.nom || row?.nom_complet || row?.employee_name || row?.caller || row?.telephoniste;
-    const employee = (email && byEmail.get(email)) || (label && byName.get(normalized(label)));
-    if (!employee) continue;
-    const count = appointmentCount(row);
-    if (count === null) continue;
-    const key = reviewKey(employee.id,date), previous = metrics.get(key);
-    if (!previous) metrics.set(key,{employee,date,count});
-    else previous.count = Math.max(previous.count,count);
-  }
-
   const reviews = getReviews(state);
-  for (const record of reviews) {
-    const date = recordDate(record), employeeId = record?.employeeId ?? record?.collaboratorId;
-    if (!date || date < START_DATE || date > today || employeeId == null) continue;
-    const employee = byId.get(String(employeeId)) || {id:employeeId,name:record.employee || record.collaborator || "Collaborateur"};
-    const key = reviewKey(employeeId,date);
-    if (!metrics.has(key)) metrics.set(key,{employee,date,count:0});
-  }
-
+  const beforeReviews=JSON.stringify(reviews);
   const tasks = getTasks(state), history = getTaskHistory(state);
-  const beforeReviews = JSON.stringify(reviews), beforeTasks = JSON.stringify(tasks), beforeHistory = JSON.stringify(history);
-  const groupedTaskIds = new Set();
-  for (const metric of metrics.values()) {
-    if (metric.count < 1) continue;
-    const {employee,date} = metric, employeeId = employee.id, taskId = "auto:appointmentReview:"+date;
-    const dayRecords = reviews.filter(record => String(record?.employeeId ?? record?.collaboratorId) === String(employeeId) && recordDate(record) === date);
-    const positions = new Set(dayRecords.map(record => Number(record.position || record.appointmentNumber || 0)).filter(position => position > 0));
-    const total = Math.max(metric.count,positions.size?Math.max(...positions):0,positions.size);
-    for (let position=1;position<=total;position++) {
-      if (positions.has(position)) continue;
-      const record = {id:"rdv-review:"+date+":"+employeeId+":"+position,employeeId,employee:String(employee.name || "Collaborateur"),date,position,appointmentNumber:position,status:"pending",createdAt:new Date().toISOString()};
-      reviews.push(record);dayRecords.push(record);positions.add(position);
+  const beforeTasks=JSON.stringify(tasks),beforeHistory=JSON.stringify(history);
+  const currentExact=new Map(reviews.filter(exactReview).map(record=>[String(record.brokerlinkAppointmentId),record]));
+  for(const row of rows){
+    const appointmentId=String(row.brokerlink_appointment_id),employeeId=String(row.caller_employee_id||""),employee=byId.get(employeeId),existing=currentExact.get(appointmentId);
+    if(existing){
+      existing.employeeId=employeeId||existing.employeeId;
+      if(employee?.name)existing.employee=employee.name;
+      existing.date=row.booked_date;existing.bookedDate=row.booked_date;existing.appointmentDate=row.appointment_date;existing.appointmentTime=row.appointment_time||"";existing.appointmentStatus=row.status_label||row.status_value||"";existing.campaign=row.campaign||"";existing.appointmentType=row.appointment_type||"";existing.reviewExcluded=row.status_value==="annule";existing.exclusionReason=existing.reviewExcluded?"Rendez-vous annulé dans Brokerlink":"";
+      continue;
     }
-    for (const record of dayRecords) {
-      record.employeeId = employeeId;
-      record.employee = String(employee.name || record.employee || "Collaborateur");
-      record.reviewTaskId = taskId;
-    }
+    const record={id:"rdv-review:brokerlink:"+appointmentId,brokerlinkAppointmentId:appointmentId,employeeId,employee:String(employee?.name||"Collaborateur non relié"),date:row.booked_date,bookedDate:row.booked_date,appointmentDate:row.appointment_date,appointmentTime:row.appointment_time||"",appointmentStatus:row.status_label||row.status_value||"",campaign:row.campaign||"",appointmentType:row.appointment_type||"",status:"pending",reviewExcluded:row.status_value==="annule",exclusionReason:row.status_value==="annule"?"Rendez-vous annulé dans Brokerlink":"",createdAt:new Date().toISOString()};
+    reviews.push(record);currentExact.set(appointmentId,record);
   }
 
-  const todayWeekday=new Date(today+"T12:00:00Z").getUTCDay();
-  const retainedTaskDates=tasks.filter(task=>task?.action==="appointmentReview").map(task=>dateOf(task.reviewDate||task.due)).filter(date=>date>=START_DATE&&date<=today);
-  const dates=[...new Set([...metrics.values()].filter(metric=>metric.count>0).map(metric=>metric.date).concat(reviews.map(recordDate).filter(date=>date>=START_DATE&&date<=today),retainedTaskDates))];
-  if(today>=START_DATE&&todayWeekday>0&&todayWeekday<6)dates.push(today);
-  dates.sort();
-  for (const date of dates) {
-    const dayRecords=reviews.filter(record=>recordDate(record)===date);
-    dayRecords.sort((a,b)=>String(a.employee||"").localeCompare(String(b.employee||""),"fr")||Number(a.position||a.appointmentNumber||0)-Number(b.position||b.appointmentNumber||0));
-    const counts=reviewCounts(dayRecords),total=counts.total;
-    const complete=total===0?date<today:counts.pending===0;
-    const id="auto:appointmentReview:"+date,title="Contrôle des rendez-vous · "+dateLabel(date);
-    groupedTaskIds.add(id);
-    for(const record of dayRecords)record.reviewTaskId=id;
-    const names=[...new Set(dayRecords.map(record=>String(record.employee||"Collaborateur")))].sort((a,b)=>a.localeCompare(b,"fr"));
-    let task=tasks.find(item=>String(item.id)===id);
-    if(!task){task={id,title,owner:"Chef de plateau",due:date,status:"À faire",priority:"Normale",source:"Contrôle",action:"appointmentReview",assignedRole:"chef_plateau"};tasks.push(task);}
-    const noAppointments=total===0;
-    Object.assign(task,{title,desc:complete?(noAppointments?"Aucun rendez-vous à contrôler.":total+" rendez-vous contrôlés."):(noAppointments?"En attente des rendez-vous posés dans Brokerlink.":counts.pending+" rendez-vous à écouter et valider."),owner:"Chef de plateau",due:date,status:complete?"Terminée":"À faire",priority:"Normale",source:"Contrôle",action:"appointmentReview",assignedRole:"chef_plateau",reviewDate:date,reviewCount:total,reviewValidCount:counts.valid,reviewInvalidCount:counts.invalid,reviewPendingCount:counts.pending,reviewEmployeeCount:names.length,reviewEmployees:names});
-    if(complete){
+  const taskId="auto:appointmentReview:"+today,title="Contrôle des rendez-vous posés · "+dateLabel(today);
+  const dayRecords=reviews.filter(record=>exactReview(record)&&recordDate(record)===today&&!record.reviewExcluded);
+  dayRecords.sort((a,b)=>String(a.employee||"").localeCompare(String(b.employee||""),"fr")||String(a.appointmentTime||"").localeCompare(String(b.appointmentTime||"")));
+  const counts=reviewCounts(dayRecords),names=[...new Set(dayRecords.map(record=>String(record.employee||"Collaborateur")))].sort((a,b)=>a.localeCompare(b,"fr"));
+  const legacyTasks=tasks.filter(task=>task?.action==="appointmentReview"&&!task?.reviewSource);
+  for(const task of legacyTasks){task.status="Annulée";task.cancelled_reason="Ancienne tâche issue de statistiques agrégées, sans identifiant de rendez-vous. Conservée en historique mais exclue des contrôles exacts.";task.desc=task.cancelled_reason;}
+  let task=tasks.find(item=>String(item.id)===taskId);
+  if(dayRecords.length){
+    if(!task){task={id:taskId,title,owner:"Chef de plateau",due:today,status:"À faire",priority:"Normale",source:"Contrôle Brokerlink",action:"appointmentReview",assignedRole:"chef_plateau",reviewSource:"brokerlink_exact"};tasks.push(task);}
+    for(const record of dayRecords)record.reviewTaskId=taskId;
+    Object.assign(task,{title,desc:counts.pending?counts.pending+" rendez-vous individuels restent à écouter et valider.":counts.total+" rendez-vous individuels contrôlés.",owner:"Chef de plateau",due:today,status:counts.pending?"À faire":"Terminée",priority:"Normale",source:"Contrôle Brokerlink",action:"appointmentReview",assignedRole:"chef_plateau",reviewSource:"brokerlink_exact",reviewDate:today,reviewCount:counts.total,reviewValidCount:counts.valid,reviewInvalidCount:counts.invalid,reviewPendingCount:counts.pending,reviewEmployeeCount:names.length,reviewEmployees:names,reviewAppointmentIds:dayRecords.map(record=>record.brokerlinkAppointmentId)});
+    if(counts.pending){delete task.completedOn;delete task.completedAt;delete task.completedBy;delete task.summary;}
+    else{
       const latest=dayRecords.filter(record=>record.reviewedAt).sort((a,b)=>String(b.reviewedAt).localeCompare(String(a.reviewedAt)))[0];
-      const completedAt=latest?.reviewedAt||date+"T23:59:59.000Z",completedOn=dateOf(completedAt)||date;
-      const summary=noAppointments?"Aucun rendez-vous à contrôler.":total+" rendez-vous contrôlés · "+counts.valid+" valables · "+counts.invalid+" non valables · "+names.length+" collaborateur(s).";
+      const completedAt=latest?.reviewedAt||new Date().toISOString(),completedOn=dateOf(completedAt)||today;
+      const summary=counts.total+" rendez-vous individuels contrôlés · "+counts.valid+" valables · "+counts.invalid+" non valables · "+names.length+" collaborateur(s).";
       task.completedOn=completedOn;task.completedAt=completedAt;task.completedBy=latest?.reviewedBy||"Chef de plateau";task.summary=summary;
-      const details={appointmentReview:true,reviewTaskId:id,date,total,valid:counts.valid,invalid:counts.invalid,pending:0,employees:names};
-      let entry=history.find(item=>String(item.taskId)===id);
-      if(!entry){entry={id:"appointment-review-history:"+date,taskId:id,title,owner:task.completedBy,source:"Contrôle des rendez-vous",completedAt,completedOn,details,summary};history.unshift(entry);}
-      else Object.assign(entry,{title,owner:task.completedBy,source:"Contrôle des rendez-vous",completedAt,completedOn,details,summary});
-    }else{
-      delete task.completedOn;delete task.completedAt;delete task.completedBy;delete task.summary;
-      for(let index=history.length-1;index>=0;index--)if(String(history[index]?.taskId)===id)history.splice(index,1);
+      const details={appointmentReview:true,reviewSource:"brokerlink_exact",reviewTaskId:taskId,date:today,total:counts.total,valid:counts.valid,invalid:counts.invalid,pending:0,employees:names,appointmentIds:dayRecords.map(record=>record.brokerlinkAppointmentId)};
+      let entry=history.find(item=>String(item.taskId)===taskId);
+      if(!entry){entry={id:"appointment-review-history:"+today,taskId,title,owner:task.completedBy,source:"Contrôle des rendez-vous Brokerlink",completedAt,completedOn,details,summary};history.unshift(entry);}
+      else Object.assign(entry,{title,owner:task.completedBy,source:"Contrôle des rendez-vous Brokerlink",completedAt,completedOn,details,summary});
     }
-  }
-
-  for(let index=tasks.length-1;index>=0;index--){
-    const task=tasks[index];
-    if(task?.action==="appointmentReview"&&!groupedTaskIds.has(String(task.id)))tasks.splice(index,1);
-  }
-  for(let index=history.length-1;index>=0;index--){
-    const entry=history[index],details=entry?.details;
-    if(!details?.appointmentReview)continue;
-    const date=dateOf(details.date||entry.completedOn);
-    if(date&&String(entry.taskId)!=="auto:appointmentReview:"+date)history.splice(index,1);
+  }else if(task&&task.status!=="Annulée"){
+    task.status="Annulée";task.cancelled_reason="Aucun rendez-vous contrôlable ne reste pour ce jour selon les statuts Brokerlink actuellement synchronisés.";task.desc=task.cancelled_reason;
   }
 
   state.appointmentReviewHistory=reviews;state.tasks=tasks;state.taskHistory=history;
   if(JSON.stringify(reviews)!==beforeReviews)localStorage.setItem("capsule_appointmentReviewHistory",JSON.stringify(reviews));
   if(JSON.stringify(tasks)!==beforeTasks)localStorage.setItem("capsule_tasks",JSON.stringify(tasks));
   if(JSON.stringify(history)!==beforeHistory)localStorage.setItem("capsule_taskHistory",JSON.stringify(history));
+}
+function refreshExactAppointmentReviews(){
+  void syncDailyReviewTasks().catch(error=>{
+    window.ccAppointmentReviewSyncError=String(error?.message||"Synchronisation indisponible.");
+    console.warn("Contrôle Brokerlink des rendez-vous :",error);
+  });
 }
 
 function ensureReviewModal() {
@@ -172,7 +126,7 @@ function setReviewStatus(recordId,status) {
   record.reviewedBy=status==="pending"?"":String(document.getElementById("headerUserName")?.textContent||"").replace(/^@/,"").trim()||"Chef de plateau";
   state.appointmentReviewHistory=records;
   localStorage.setItem("capsule_appointmentReviewHistory",JSON.stringify(records));
-  syncDailyReviewTasks();
+  refreshExactAppointmentReviews();
   renderAppointmentReviewProfile();
   showReviewTask(String(record.reviewTaskId||("auto:appointmentReview:"+recordDate(record))));
   window.renderTasks?.();window.renderTaskHistory?.();window.renderDash?.();
@@ -184,7 +138,7 @@ function showReviewTask(taskId) {
   if(!task&&historyEntry)task={id:historyEntry.details.reviewTaskId||historyEntry.taskId,action:"appointmentReview",due:historyEntry.details.date,status:"Terminée",reviewCount:historyEntry.details.total,reviewValidCount:historyEntry.details.valid,reviewInvalidCount:historyEntry.details.invalid};
   if(!task||task.action!=="appointmentReview")return;
   const date=dateOf(task.reviewDate||task.due||historyEntry?.details?.date);
-  const records=getReviews(state).filter(record=>recordDate(record)===date).sort((a,b)=>String(a.employee||"").localeCompare(String(b.employee||""),"fr")||Number(a.position||a.appointmentNumber||0)-Number(b.position||b.appointmentNumber||0));
+  const records=getReviews(state).filter(record=>exactReview(record)&&!record.reviewExcluded&&recordDate(record)===date).sort((a,b)=>String(a.employee||"").localeCompare(String(b.employee||""),"fr")||String(a.appointmentTime||"").localeCompare(String(b.appointmentTime||"")));
   const counts=reviewCounts(records),canEdit=["chef_plateau","admin"].includes(currentRole());
   const modal=ensureReviewModal();
   const rules=state.controlRules?.salary&&typeof state.controlRules.salary==="object"?state.controlRules.salary:{};
@@ -193,22 +147,24 @@ function showReviewTask(taskId) {
   for(const record of records){const key=String(record.employeeId??record.collaboratorId??record.employee??"");if(!groups.has(key))groups.set(key,{name:String(record.employee||"Collaborateur"),records:[]});groups.get(key).records.push(record);}
   const groupMarkup=(items,verified=false)=>[...items.values()].map(group=>{
     const rows=group.records.map(record=>{
-      const position=Number(record.position||record.appointmentNumber||0),status=record.status==="valid"?"valid":record.status==="invalid"?"invalid":"pending";
+      const status=record.status==="valid"?"valid":record.status==="invalid"?"invalid":"pending";
       const label=status==="valid"?"Écouté · valable":status==="invalid"?"Écouté · non valable":"À écouter et valider";
+      const appointmentLabel=record.brokerlinkAppointmentId?"RDV Brokerlink "+record.brokerlinkAppointmentId:"Rendez-vous historique";
+      const metadata=[record.appointmentDate?dateLabel(record.appointmentDate):"",record.appointmentTime||"",record.appointmentStatus||""].filter(Boolean).join(" · ");
       const actions=verified
         ? '<button type="button" data-rdv-review-id="'+escapeHtml(record.id)+'" data-status="pending"'+(canEdit?"":" disabled")+' title="Réouvrir cette vérification">À revoir</button>'
         : '<button type="button" data-rdv-review-id="'+escapeHtml(record.id)+'" data-status="valid"'+(canEdit?"":" disabled")+' aria-pressed="false">Valable</button><button type="button" data-rdv-review-id="'+escapeHtml(record.id)+'" data-status="invalid"'+(canEdit?"":" disabled")+' aria-pressed="false">Non valable · −'+escapeHtml(penalty.toLocaleString("fr-FR"))+' Ar</button>';
-      return '<div class="cc-rdv-review-row"><div><strong>Rendez-vous '+position+'</strong><span class="cc-rdv-review-state '+status+'">'+label+'</span></div><div class="cc-rdv-review-actions">'+actions+'</div></div>';
+      return '<div class="cc-rdv-review-row"><div><strong>'+escapeHtml(appointmentLabel)+'</strong><small>'+escapeHtml(metadata)+'</small><span class="cc-rdv-review-state '+status+'">'+label+'</span></div><div class="cc-rdv-review-actions">'+actions+'</div></div>';
     }).join("");
     return '<section class="cc-rdv-review-group"><header><strong>'+escapeHtml(group.name)+'</strong><span>'+group.records.length+' rendez-vous</span></header>'+rows+'</section>';
   }).join("");
   const pendingGroups=new Map([...groups].map(([key,group])=>[key,{name:group.name,records:group.records.filter(record=>!["valid","invalid"].includes(record.status))}]).filter(([,group])=>group.records.length));
   const checkedGroups=new Map([...groups].map(([key,group])=>[key,{name:group.name,records:group.records.filter(record=>["valid","invalid"].includes(record.status))}]).filter(([,group])=>group.records.length));
   const pendingHtml=groupMarkup(pendingGroups),checkedHtml=groupMarkup(checkedGroups,true);
-  const segments=records.map(record=>'<span class="cc-rdv-progress-segment '+(record.status==="valid"?"valid":record.status==="invalid"?"invalid":"pending")+'" title="'+escapeHtml(record.employee+" · RDV "+Number(record.position||record.appointmentNumber||0))+'"></span>').join("");
+  const segments=records.map(record=>'<span class="cc-rdv-progress-segment '+(record.status==="valid"?"valid":record.status==="invalid"?"invalid":"pending")+'" title="'+escapeHtml(record.employee+" · RDV "+(record.brokerlinkAppointmentId||"historique"))+'"></span>').join("");
   const summary=counts.pending?counts.pending+" rendez-vous restent à écouter et valider.":counts.total+" rendez-vous vérifiés : "+counts.valid+" valables, "+counts.invalid+" non valables.";
   modal.innerHTML='<section class="cc-rdv-review-dialog" role="dialog" aria-modal="true" aria-label="Contrôle des rendez-vous"><header><div><small>Contrôle quotidien · '+escapeHtml(dateLabel(date))+'</small><h2>'+counts.total+' rendez-vous · '+new Set(records.map(record=>String(record.employeeId??record.collaboratorId))).size+' collaborateur(s)</h2></div><button type="button" class="cc-rdv-close" data-rdv-review-close>Fermer</button></header>'+
-    '<p class="cc-rdv-review-note">L’API fournit le nombre de rendez-vous par collaborateur et par jour, sans identifiant client. Écoute les appels dans Brokerlink, puis marque chaque rendez-vous comme valable ou non valable. Les contrôles terminés restent dans « Déjà vérifiés ».</p>'+
+    '<p class="cc-rdv-review-note">La liste est alimentée par les rendez-vous individuels synchronisés depuis Brokerlink. Écoute les appels dans Brokerlink, puis marque chaque rendez-vous comme valable ou non valable. Les contrôles terminés restent dans « Déjà vérifiés ».</p>'+
     '<div class="cc-rdv-progress" role="progressbar" aria-valuenow="'+(counts.valid+counts.invalid)+'" aria-valuemin="0" aria-valuemax="'+counts.total+'" aria-label="Progression du contrôle">'+segments+'</div>'+
     '<div class="cc-rdv-review-summary"><b>'+ (counts.valid+counts.invalid)+' / '+counts.total+' vérifiés</b> · '+counts.valid+' valables · '+counts.invalid+' non valables · '+counts.pending+' à faire</div>'+
     (pendingHtml||'<div class="cc-rdv-profile-empty">Aucun rendez-vous à contrôler.</div>')+
@@ -237,7 +193,7 @@ function decorateReviewCards() {
     }
     if(!task||!id)continue;
     const date=dateOf(task.reviewDate||task.due||historyEntry?.details?.date);
-    const dayRecords=reviews.filter(record=>recordDate(record)===date).sort((a,b)=>String(a.employee||"").localeCompare(String(b.employee||""),"fr")||Number(a.position||a.appointmentNumber||0)-Number(b.position||b.appointmentNumber||0));
+    const dayRecords=reviews.filter(record=>exactReview(record)&&!record.reviewExcluded&&recordDate(record)===date).sort((a,b)=>String(a.employee||"").localeCompare(String(b.employee||""),"fr")||String(a.appointmentTime||"").localeCompare(String(b.appointmentTime||"")));
     const counts=reviewCounts(dayRecords),done=counts.total>0&&counts.pending===0;
     const signature=[id,counts.total,counts.valid,counts.invalid,counts.pending,...dayRecords.map(item=>String(item.employee)+":"+item.status)].join("|");
     if(card.dataset.rdvReviewSignature===signature)continue;
@@ -245,7 +201,7 @@ function decorateReviewCards() {
     card.removeAttribute("data-task-open");card.removeAttribute("data-task-history-card");card.classList.add("cc-rdv-review-card");card.setAttribute("role","button");card.setAttribute("tabindex","0");card.setAttribute("aria-label","Ouvrir le contrôle des rendez-vous du "+dateLabel(date));
     const complete=String(task.status||"")==="Terminée"||done;
     const statusText=complete?"Contrôle terminé":counts.total===0?"En attente des rendez-vous":counts.pending+" à écouter";
-    const segments=dayRecords.map(record=>'<span class="cc-rdv-progress-segment '+(record.status==="valid"?"valid":record.status==="invalid"?"invalid":"pending")+'" title="'+escapeHtml(record.employee+" · RDV "+Number(record.position||record.appointmentNumber||0))+'"></span>').join("");
+    const segments=dayRecords.map(record=>'<span class="cc-rdv-progress-segment '+(record.status==="valid"?"valid":record.status==="invalid"?"invalid":"pending")+'" title="'+escapeHtml(record.employee+" · RDV "+record.brokerlinkAppointmentId)+'"></span>').join("");
     const employeeCount=new Set(dayRecords.map(record=>String(record.employeeId??record.collaboratorId))).size;
     card.innerHTML='<div class="cc-pipeline-meta"><span class="cc-pipeline-kind">Contrôle des rendez-vous</span><span class="cc-stage-badge">'+escapeHtml(statusText)+'</span></div>'+
       '<div class="cc-pipeline-name">Contrôle du '+escapeHtml(dateLabel(date))+'</div>'+
@@ -260,7 +216,9 @@ function renderAppointmentReviewProfile() {
   if(!host||!employeeId)return;
   const state=getState(),employees=employeePool(state),employee=employees.find(item=>String(item.id)===employeeId);
   if(!employee)return;
-  const records=getReviews(state).filter(record=>String(record.employeeId??record.collaboratorId)===employeeId).sort((a,b)=>recordDate(b).localeCompare(recordDate(a))||Number(a.position||0)-Number(b.position||0));
+  const allEmployeeRecords=getReviews(state).filter(record=>String(record.employeeId??record.collaboratorId)===employeeId);
+  const legacyCount=allEmployeeRecords.filter(record=>!exactReview(record)).length;
+  const records=allEmployeeRecords.filter(record=>exactReview(record)&&!record.reviewExcluded).sort((a,b)=>recordDate(b).localeCompare(recordDate(a))||String(a.appointmentTime||"").localeCompare(String(b.appointmentTime||"")));
   const byDate=new Map();
   for(const record of records){const date=recordDate(record);if(!date)continue;if(!byDate.has(date))byDate.set(date,[]);byDate.get(date).push(record)}
   const totals=reviewCounts(records),signature=[employeeId,records.length,...records.map(item=>String(item.id)+":"+item.status+":"+recordDate(item))].join("|");
@@ -274,7 +232,8 @@ function renderAppointmentReviewProfile() {
   }).join("");
   card.innerHTML='<div class="panel-head"><div><div class="panel-title">Contrôle des rendez-vous</div><div class="panel-desc">Historique des rendez-vous écoutés et validés.</div></div></div>'+
     '<div class="cc-rdv-profile-stats"><div class="cc-rdv-profile-stat"><small>Écoutés et validés</small><b>'+ (totals.valid+totals.invalid) +'</b></div><div class="cc-rdv-profile-stat"><small>Valables</small><b>'+totals.valid+'</b></div><div class="cc-rdv-profile-stat"><small>Non valables</small><b>'+totals.invalid+'</b></div><div class="cc-rdv-profile-stat"><small>En attente</small><b>'+totals.pending+'</b></div></div>'+
-    (rowMarkup||'<div class="cc-rdv-profile-empty">Aucun rendez-vous audité depuis le '+escapeHtml(dateLabel(START_DATE))+'.</div>');
+    (rowMarkup||'<div class="cc-rdv-profile-empty">Aucun rendez-vous individuel audité.</div>')+
+    (legacyCount?'<div class="cc-rdv-profile-empty">'+legacyCount+' ancien(s) contrôle(s) agrégé(s) conservé(s), sans identifiant Brokerlink ; exclu(s) des statistiques vérifiées.</div>':"");
 }
 export function setupAppointmentReviewModule() {
   if(window.ccAppointmentReviewSetup)return;
@@ -287,7 +246,7 @@ export function setupAppointmentReviewModule() {
   }
   const originalEnsure=window.ensureMandatoryTasks;
   if(typeof originalEnsure==="function"&&!window.ccAppointmentEnsureWrapped){
-    window.ensureMandatoryTasks=function(...args){const result=originalEnsure.apply(this,args);syncDailyReviewTasks();return result;};
+    window.ensureMandatoryTasks=function(...args){const result=originalEnsure.apply(this,args);refreshExactAppointmentReviews();return result;};
     window.ccAppointmentEnsureWrapped=true;
   }
   const originalRender=window.renderTasks;
@@ -303,14 +262,14 @@ export function setupAppointmentReviewModule() {
   window.ccRefreshAppointmentReviewTasks=syncDailyReviewTasks;
   window.ccRenderAppointmentReviewProfile=renderAppointmentReviewProfile;
   let timer=0;
-  const scheduleRefresh=()=>{window.clearTimeout(timer);timer=window.setTimeout(()=>{syncDailyReviewTasks();window.renderTasks?.();window.renderTaskHistory?.();renderAppointmentReviewProfile();},140);};
+  const scheduleRefresh=()=>{window.clearTimeout(timer);timer=window.setTimeout(()=>{refreshExactAppointmentReviews();window.renderTasks?.();window.renderTaskHistory?.();renderAppointmentReviewProfile();},140);};
   window.addEventListener("cc:dashboard-data-updated",scheduleRefresh);
   window.addEventListener("storage",event=>{if(["capsule_kpiRows","capsule_employees","capsule_archivedEmployees","capsule_tasks","capsule_taskHistory","capsule_appointmentReviewHistory"].includes(event.key))scheduleRefresh();});
   const profile=document.getElementById("profileContent");
   if(profile)new MutationObserver(()=>window.setTimeout(renderAppointmentReviewProfile,50)).observe(profile,{childList:true,subtree:true,characterData:true});
-  window.setInterval(()=>{if(todayZurich()!==window.ccAppointmentReviewLastDate){window.ccAppointmentReviewLastDate=todayZurich();syncDailyReviewTasks();window.renderTasks?.();window.renderTaskHistory?.();}},60000);
+  window.setInterval(()=>{if(todayZurich()!==window.ccAppointmentReviewLastDate){window.ccAppointmentReviewLastDate=todayZurich();refreshExactAppointmentReviews();window.renderTasks?.();window.renderTaskHistory?.();}},60000);
   window.ccAppointmentReviewLastDate=todayZurich();
-  syncDailyReviewTasks();
+  refreshExactAppointmentReviews();
   window.renderTasks?.();window.renderTaskHistory?.();
   renderAppointmentReviewProfile();
   decorateReviewCards();

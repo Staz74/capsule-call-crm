@@ -877,7 +877,7 @@
   function applyPermissions(role) {
     const pages = {
       admin: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","documents","payroll","control","settings","contracts"],
-      rh: ["candidates","contracts","formationAgenda"],
+      rh: ["candidates","contracts","formationAgenda","tasks"],
       directeur_operationnel: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"],
       imperator: ["dashboard","candidates","employees","employee-archive","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda"],
       caller: ["salary"],
@@ -908,6 +908,7 @@
   }
   window.crmCurrentRole = () => currentProfile?.role || "";
   window.crmCurrentProfile = () => currentProfile;
+  window.crmClearLocalCacheKeys = keys => { for (const key of Array.isArray(keys)?keys:[]) { try { storedOriginal.call(localStorage, "capsule_"+String(key), "[]"); } catch {} } };
   window.crmCloudIsReady = () => cloudReady;
   window.crmCanPage = () => false;
 
@@ -1673,12 +1674,13 @@
     if (window.ccRoleTaskRulesInstalled || typeof window.ensureMandatoryTasks !== "function") return;
     window.ccRoleTaskRulesInstalled = true;
     const isDone = task => ["Terminée","Terminé","Effectué","Done"].includes(String(task?.status || ""));
+    const isCancelledTask = task => ["Annulée","Annulé","Cancelled"].includes(String(task?.status || ""));
     const taskRole = () => String(window.crmCurrentRole?.() || "");
-    const shouldSeeTasks = () => ["admin","chef_plateau","imperator"].includes(taskRole());
-    const visibleTaskList = items => ["admin","imperator"].includes(taskRole())
+    const shouldSeeTasks = () => ["admin","chef_plateau","responsable_formation","imperator","directeur_operationnel"].includes(taskRole());
+    const visibleTaskList = items => ["admin","imperator","directeur_operationnel"].includes(taskRole())
       ? items
-      : taskRole() === "chef_plateau"
-        ? items.filter(item => item.assignedRole === "chef_plateau")
+      : ["chef_plateau","responsable_formation"].includes(taskRole())
+        ? items.filter(item => ["chef_plateau","responsable_formation"].includes(item.assignedRole) || ["quality","coaching","appointmentReview"].includes(item.action))
         : [];
     const dayDefaults = [1,2,3,4,5];
 
@@ -1694,13 +1696,8 @@
       const oldHistory = JSON.stringify(taskHistory);
       const reportKinds = {dailyReport:"Rapport journalier",morning:"Réunion du matin",evening:"Réunion du soir",trainingMeeting:"Réunion formation",urgentMeeting:"Réunion urgence"};
       const reportTitles = {dailyReport:"Valider le rapport journalier",morning:"Préparer la réunion du matin",evening:"Préparer la réunion du soir",trainingMeeting:"Préparer la réunion formation",urgentMeeting:"Préparer la réunion urgence"};
-      const isLegacyGeneratedTask = task => {
-        const parts=String(task?.id||"").split(":");
-        if(parts[0]!=="auto"||isDone(task))return false;
-        return parts[1]==="coach" || (parts[1]==="listen"&&parts.length===4);
-      };
       const genericPlaceholder = isPlaceholderTask;
-      const retained = tasks.filter(task => !isLegacyGeneratedTask(task) && !genericPlaceholder(task));
+      const retained = tasks.filter(task => !genericPlaceholder(task));
       retained.forEach(task => { if (!task.assignedRole) task.assignedRole="chef_plateau"; });
       tasks.splice(0,tasks.length,...retained);
       const findTask = id => tasks.find(task => String(task.id)===String(id));
@@ -1809,7 +1806,7 @@
       const instruction=completed?(session?"Écoute + coaching terminés":"Tâche terminée"):task.action==="quality"?"Écoute à faire":task.action==="coaching"?"Coaching à faire":"À faire";
       const date=taskDateLabel(completed?(task.completedOn||task.due):(task.due||task.createdAt));
       const klass=stage?" cc-stage-"+stage:" cc-stage-neutral";
-      const canComplete=taskRole()==="chef_plateau";
+      const canComplete=["chef_plateau","responsable_formation"].includes(taskRole())&&["chef_plateau","responsable_formation"].includes(task.assignedRole);
       const roleAttrs=completed?(task.historyEntryId?" data-task-history-card=\""+escapeHtml(String(task.historyEntryId))+"\" tabindex=\"0\" role=\"button\" aria-label=\"Afficher le compte rendu : "+escapeHtml(primary)+"\"":"") : !canComplete?"":" data-task-open=\""+escapeHtml(String(task.id))+"\" tabindex=\"0\" role=\"button\" aria-label=\"Ouvrir les détails : "+escapeHtml(primary)+"\"";
       return '<article class="task cc-pipeline-card'+klass+(completed?' cc-pipeline-complete':' cc-pipeline-open')+'"'+roleAttrs+'>'+
         '<div class="cc-pipeline-meta"><span class="cc-pipeline-kind">'+(completed?'✓ Terminé':escapeHtml(kind))+'</span>'+
@@ -1847,8 +1844,8 @@
       });
       const unmatchedDone=items.filter(item=>isDone(item)&&String(item.completedOn||String(item.completedAt||"").slice(0,10)).slice(0,10)===today&&!representedIds.has(String(item.id)));
       const done=[...historyCards,...unmatchedDone].sort((a,b)=>String(b.completedAt||b.completedOn||"").localeCompare(String(a.completedAt||a.completedOn||"")));
-      const firstColumn=items.filter(item=>!isDone(item)&&item.action!=="coaching");
-      const coachings=items.filter(item=>!isDone(item)&&item.action==="coaching");
+      const firstColumn=items.filter(item=>!isDone(item)&&!isCancelledTask(item)&&item.action!=="coaching");
+      const coachings=items.filter(item=>!isDone(item)&&!isCancelledTask(item)&&item.action==="coaching");
       const lane=(name,key,list)=>'<section class="lane cc-task-lane cc-lane-'+key+'"><div class="lanehead">'+name+'<span>'+list.length+'</span></div>'+
         (list.length?'<div class="cc-task-list">'+list.map(item=>taskCard(item,state,false)).join("")+'</div>':'<div class="cc-task-empty">Rien à faire ici pour le moment.</div>')+'</section>';
       const completedMarkup=done.length
@@ -1978,7 +1975,7 @@
     if(typeof originalOpenTask==="function"){
       window.openTaskAction=function(id,...args){
         const state=window.crmGetLocalState?.(),task=state?.tasks?.find(item=>String(item.id)===String(id));
-        if(taskRole()!=="chef_plateau"||(task&&task.assignedRole!=="chef_plateau"))return;
+        if(!["chef_plateau","responsable_formation"].includes(taskRole())||(task&&!["chef_plateau","responsable_formation"].includes(task.assignedRole)))return;
         return originalOpenTask.call(this,id,...args);
       };
     }
