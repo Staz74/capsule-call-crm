@@ -110,7 +110,7 @@
       tasks=await readVisibleTasks();
       const generated=await generateRecurrenceOccurrences();
       if(generated)tasks=await readVisibleTasks();
-      knownRole=role();lastCardSignature="";render();
+      knownRole=role();lastCardSignature="";render(); window.dispatchEvent(new Event("cc:phase9-sources-updated"));
       setSync(`${tasks.filter(t=>!isDone(t)&&!isCancelled(t)).length} tâche(s) active(s) · synchronisé`);
     }catch(error){console.error("Phase 3 task manager:",error);setSync("Synchronisation indisponible");setNotice("Les tâches partagées ne sont pas disponibles pour le moment. Aucune action n’a été considérée comme terminée.",true)}
     finally{loading=false;if(pendingTaskRefresh){pendingTaskRefresh=false;window.setTimeout(()=>void fetchTasks(),250)}}
