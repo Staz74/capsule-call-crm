@@ -153,9 +153,9 @@
  function alertsFn(){
   const t=today(),seen=new Set(),out=[];
   const add=(k,x)=>{if(!seen.has(k)){seen.add(k);out.push(x)}};
-  taskList().forEach(x=>{if(!["completed","done","terminée","terminee","cancelled"].includes(String(x.status||"").toLowerCase())&&x.due_at&&String(x.due_at).slice(0,10)<t)add("t"+x.id,{type:"Tâche en retard",title:x.title,owner:x.assigned_to_role,date:x.due_at,route:"tasks"});});
+  taskList().forEach(x=>{if(!["completed","done","terminée","terminee"].includes(String(x.status||"").toLowerCase())&&!isCancelled(x.status)&&x.due_at&&String(x.due_at).slice(0,10)<t)add("t"+x.id,{type:"Tâche en retard",title:x.title,owner:x.assigned_to_role,date:x.due_at,route:"tasks"});});
   questList().forEach(x=>{if(x.status==="active"&&x.due_at&&String(x.due_at).slice(0,10)<t)add("q"+x.id,{type:"Quête échue",title:x.title,owner:(x.owner_names||[]).join(", "),date:x.due_at,route:"quests"});});
-  (p8().commitments||[]).forEach(x=>{if(!["resolved","completed","cancelled"].includes(String(x.status_at_decision||"").toLowerCase())&&x.due_on&&x.due_on<t)add("c"+x.id,{type:"Décision à suivre",title:x.decision_snapshot,owner:x.owner_name_snapshot,date:x.due_on,route:"reports"});});
+  (p8().commitments||[]).forEach(x=>{if(!["resolved","completed","terminee","terminée"].includes(String(x.status_at_decision||"").toLowerCase())&&!isCancelled(x.status_at_decision)&&x.due_on&&x.due_on<t)add("c"+x.id,{type:"Décision à suivre",title:x.decision_snapshot,owner:x.owner_name_snapshot,date:x.due_on,route:"reports"});});
   return out;
  }
  function recruitmentView(acquisition=false){
