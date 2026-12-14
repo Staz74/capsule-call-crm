@@ -52,7 +52,7 @@ test("application wires the verified email save and scoped cache", () => {
   const auth = read("../src/auth.js");
   const index = read("../index.html");
   assert.match(index, /src\/lpp-data\.js[\s\S]*src\/auth\.js/);
-  assert.match(auth, /data-employee-id=\x27\+employeeId\+\x27/);
+  assert.match(auth, /data-employee-id="'\+employeeId\+'/);
   assert.match(auth, /Number\(form\.dataset\.employeeId\)/);
   assert.match(auth, /await window\.crmFlushState\("employees"\)/);
   assert.match(auth, /currentKpiCacheScope\(\)/);
@@ -67,7 +67,7 @@ test("performance and payroll use explicit LPP data for Brokerlink API rows", ()
   assert.match(performance, /window\.ccLppData\?\.openingValue\?\.\(row\)/);
   assert.match(performance, /!\/^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(date\)/);
   assert.match(assiduity, /sumLppOpenings\(matchingKpis\)/);
-  assert.match(payroll, /source \\|\\| ""\)\.toLowerCase\(\) === "brokerlink-api"[\s\S]*row\?\.ouvertures_lpp/);
+  assert.match(payroll, /const lppOpeningValue = \(row: Record<string, unknown>\) =>\s*String\(row\?\.source \|\| ""\)\.toLowerCase\(\) === "brokerlink-api"\s*\? numeric\(row\?\.ouvertures_lpp\)/);
   const payrollAliases = payroll.match(/const openingAliases = \[([^\]]+)\]/)?.[1] || "";
   assert.doesNotMatch(payrollAliases, /signatures_lca/);
   assert.match(sync, /const signatures = lpp;/);
