@@ -66,7 +66,7 @@ test("unresolved objectives identify the source or business definition still mis
   assert.match(transversal.detail,/limité au LPP/);
   assert.match(acquisition.detail,/candidat qualifié/);
   assert.match(recruitment.detail,/cohorte/);
-  for(const item of [assiduite,transversal,acquisition,recruitment]) assert.equal(item.status,"unavailable");
+  for(const item of [assiduity,transversal,acquisition,recruitment]) assert.equal(item.status,"unavailable");
 });
 
 test("shared operational source loader deduplicates concurrent reads and honors invalidation",async()=>{

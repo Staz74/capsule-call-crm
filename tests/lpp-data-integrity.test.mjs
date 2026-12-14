@@ -76,8 +76,26 @@ test("performance and payroll use explicit LPP data for Brokerlink API rows", ()
   assert.match(sync, /signatures_confirmees: signatures/);
 });
 
-test("quest result copy identifies unlinked measurements without inventing a value", () => {
+test("quest results remain unavailable without a linked reliable measurement", () => {
   const journal = read("../src/quest-journal.js");
-  assert.match(journal, /Cible définie · résultat courant non calculé dans le Journal/);
-  assert.match(journal, /Aucune source opérationnelle reliée · résultat non calculé/);
+  const context = { module: { exports: {} } };
+  context.globalThis = context;
+  runInNewContext(read("../src/quest-operational-progress.js"), context);
+  const progress = context.module.exports;
+
+  const incomplete = progress.forQuest("phase4:main:presence", {
+    rates: { presence: { complete: false, value: 0, reason: "Rattachements incomplets." } }
+  });
+  assert.equal(incomplete.status, "unavailable");
+  assert.equal(incomplete.value, "Indisponible");
+  assert.match(incomplete.detail, /Rattachements incomplets/);
+
+  const unlinked = progress.forQuest("objective-without-source");
+  assert.equal(unlinked.status, "unavailable");
+  assert.equal(unlinked.value, "Aucune source opérationnelle reliée");
+  assert.equal(unlinked.value.includes("0"), false);
+
+  assert.match(journal, /Résultat opérationnel actuel/);
+  assert.match(journal, /questOperationalDisplay\(q,objectiveRows\)/);
+  assert.match(journal, /esc\(op\.value\)/);
 });
