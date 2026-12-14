@@ -47,7 +47,11 @@ const money = (value: unknown, fallback = 0) => {
 const dateAliases = ["date", "jour", "date_activite", "created_at", "date_appel", "date_rdv", "date_rendez_vous", "appointment_date"];
 const callAliases = ["appels_passes", "appels", "calls_made", "calls", "call_count", "nombre_appels", "nb_appels", "total_appels"];
 const appointmentAliases = ["rdv_pris", "rendez_vous", "appointments", "appointment_count", "nombre_rdv", "nb_rdv", "total_rdv"];
-const openingAliases = ["ouverture_validee", "ouvertures_validees", "ouverture_confirmee", "ouvertures_confirmees", "signature_confirmee", "signatures_confirmees", "signatures_validees", "ouvertures_lpp", "signatures_lca", "confirmed_signatures", "validated_signatures", "signed_accounts", "signatures", "openings", "validated_openings"];
+const openingAliases = ["ouverture_validee", "ouvertures_validees", "ouverture_confirmee", "ouvertures_confirmees", "signature_confirmee", "signatures_confirmees", "signatures_validees", "ouvertures_lpp", "signatures_lpp", "confirmed_signatures", "validated_signatures", "signed_accounts", "signatures", "openings", "validated_openings"];
+const lppOpeningValue = (row: Record<string, unknown>) =>
+  String(row?.source || "").toLowerCase() === "brokerlink-api"
+    ? numeric(row?.ouvertures_lpp)
+    : numeric(field(row, openingAliases));
 const loginAliases = ["premiere_connexion", "first_login", "heure_premiere_connexion", "h_1ere_co", "first_connection", "première connexion"];
 const legacyFixedRate = 4973.69;
 function legacyFixedForNovember(employee: Record<string, any>, _historyEntries: any[], month: string) {
@@ -97,7 +101,7 @@ function summarizeFormerEmployee(employee: Record<string, any>, rows: any[], mon
   for (const row of matchedRows) {
     const calls = numeric(field(row, callAliases));
     const rdv = numeric(field(row, appointmentAliases));
-    const signed = numeric(field(row, openingAliases));
+    const signed = lppOpeningValue(row);
     if (calls !== null) { hasCallData = true; callsMade += calls; }
     if (rdv !== null) {
       hasAppointmentData = true;
@@ -164,7 +168,7 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     const date = dateOf(field(row, dateAliases));
     const calls = numeric(field(row, callAliases));
     const rdv = numeric(field(row, appointmentAliases));
-    const signed = numeric(field(row, openingAliases));
+    const signed = lppOpeningValue(row);
     if (calls !== null) { hasCallData = true; callsMade += calls; }
     if (rdv !== null) {
       hasAppointmentData = true;
