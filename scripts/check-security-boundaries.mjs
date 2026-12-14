@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
-const [migration, payroll, auth, phase8] = await Promise.all([
+const [migration, payroll, auth, phase8, syncMigration, brokerlinkSync] = await Promise.all([
   read("../supabase/migrations/20261214120000_cc03_module_permission_guards.sql"),
   read("../supabase/functions/payroll-overview/index.ts"),
   read("../src/auth.js"),
-  read("../src/phase8-reporting.js")
+  read("../src/phase8-reporting.js"),
+  read("../supabase/migrations/20261214121000_cc06_brokerlink_sync_window_lock.sql"),
+  read("../supabase/functions/brokerlink-sync/index.ts")
 ]);
 
 for (const table of [
@@ -35,4 +37,12 @@ assert.match(payroll, /from\(["']crm_payroll_contract_terms["']\)/);
 assert.match(auth, /ensurePhase8ReportingModule/);
 assert.match(auth, /crmCanPage\?\.\(["']reports["']\)/);
 assert.match(phase8, /ccPhase8ReportingLoaded/);
-console.log("Security boundary and module-wiring checks passed.");
+assert.match(syncMigration, /today.*- 29/);
+assert.match(syncMigration, /today.*- 9/);
+assert.match(syncMigration, /enable row level security/i);
+assert.match(syncMigration, /grant execute on function public\.crm_brokerlink_sync_claim\(integer\) to service_role/i);
+assert.match(syncMigration, /grant execute on function public\.crm_brokerlink_sync_release\(uuid\) to service_role/i);
+assert.match(brokerlinkSync, /crm_brokerlink_sync_claim/);
+assert.match(brokerlinkSync, /crm_brokerlink_sync_release/);
+assert.match(brokerlinkSync, /scheduledSyncLock/);
+console.log("Security boundary, module wiring, and Brokerlink sync guards passed.");
