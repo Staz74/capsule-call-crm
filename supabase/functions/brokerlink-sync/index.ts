@@ -78,6 +78,7 @@ Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (request.method !== "POST") return reply({ error: "Méthode non autorisée." }, 405);
 
+  let scheduledSyncLock: { client: any; token: string } | null = null;
   try {
     const authorization = request.headers.get("Authorization") || "";
     const token = authorization.replace(/^Bearer\s+/i, "").trim();
@@ -102,6 +103,10 @@ Deno.serve(async (request: Request) => {
       const { data: validSecret, error: secretError } = await storageClient.rpc("validate_brokerlink_sync_cron_secret", { p_candidate: cronSecret });
       if (secretError || validSecret !== true) return reply({ error: "Authentification de synchronisation invalide." }, 401);
       scheduledRun = true;
+      const { data: claimedToken, error: claimError } = await storageClient.rpc("crm_brokerlink_sync_claim", { p_lease_seconds: 1200 });
+      if (claimError) throw claimError;
+      if (!claimedToken) return reply({ ok: true, skipped: "Une synchronisation planifiée est déjà en cours." }, 202);
+      scheduledSyncLock = { client: storageClient, token: String(claimedToken) };
     } else {
       if (!supabase) return reply({ error: "Session CRM invalide." }, 401);
       const { data: authData, error: authError } = await supabase.auth.getUser(token);
@@ -473,5 +478,14 @@ Deno.serve(async (request: Request) => {
       status,
     });
     return reply({ error: message }, status);
+  } finally {
+    if (scheduledSyncLock) {
+      try {
+        const { error: releaseError } = await scheduledSyncLock.client.rpc("crm_brokerlink_sync_release", { p_token: scheduledSyncLock.token });
+        if (releaseError) console.error("brokerlink-sync lock release failed", { code: releaseError.code || "unknown" });
+      } catch (releaseError) {
+        console.error("brokerlink-sync lock release failed", { name: releaseError instanceof Error ? releaseError.name : "unknown" });
+      }
+    }
   }
 });

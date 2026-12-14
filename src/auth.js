@@ -2278,6 +2278,23 @@ function setupTaskBoardEnhancements() {
     }
     return appointmentReviewModulePromise;
   }
+  let phase8ReportingModulePromise = null;
+  function ensurePhase8ReportingModule() {
+    if (window.ccPhase8ReportingLoaded) return Promise.resolve(true);
+    if (phase8ReportingModulePromise) return phase8ReportingModulePromise;
+    phase8ReportingModulePromise = new Promise((resolve, reject) => {
+      const authAsset = [...document.scripts].find(item => item.src.includes("/src/auth.js"));
+      const assetVersion = authAsset ? new URL(authAsset.src, location.href).searchParams.get("v") : "";
+      const script = document.createElement("script");
+      script.src = "./src/phase8-reporting.js?v=" + encodeURIComponent(assetVersion || "20261213-phase8");
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => { phase8ReportingModulePromise = null; reject(new Error("Impossible de charger le module Rapports & réunions.")); };
+      document.head.append(script);
+    });
+    return phase8ReportingModulePromise;
+  }
+
   async function activate(session) {
     const user = session?.user;
     if (!user) return false;
@@ -2331,6 +2348,9 @@ function setupTaskBoardEnhancements() {
       catch (archiveError) { console.warn("Archived salary access sync:", archiveError); }
     }
     applyPermissions(profile.role);
+    if (window.crmCanPage?.("reports")) {
+      try { await ensurePhase8ReportingModule(); } catch (error) { console.warn("Rapports & réunions:", error); }
+    }
     window.crmRenderFormationAgenda?.();
     window.crmRenderContracts?.();
     setupModuleBrowserHistory();
