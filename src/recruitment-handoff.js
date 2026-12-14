@@ -17,7 +17,7 @@
       id:legacyId,sourceCandidateId:candidate.id,name,lastName:candidate.last_name,firstName:candidate.first_name,
       email:candidate.email||"",phone:candidate.phone||"",whatsapp:"",
       plannedDate:new Date(now).toISOString().slice(0,10),discordJoined:"Non renseigné",manager:"À attribuer",
-      initials:name.split(/\\s+/).map(value=>value[0]).join("").slice(0,2).toUpperCase(),
+      initials:name.split(/\s+/).map(value=>value[0]).join("").slice(0,2).toUpperCase(),
       color:"#40383A",status:"En attente",notes:candidate.notes||"",
       role:candidate.job_title||"Téléprospecteur",createdAt:new Date(now).toISOString()
     };
