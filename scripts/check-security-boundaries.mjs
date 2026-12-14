@@ -83,7 +83,11 @@ const [taskRecurrence, recruitmentHandoff, recruitment] = await Promise.all([
   read("../src/recruitment.js")
 ]);
 assert.match(index, /<script defer src="\.\/src\/task-recurrence\.js[^"]*"><\/script><script defer src="\.\/src\/task-manager\.js/);
-assert.match(index, /<script defer src="\.\/src\/recruitment-handoff\.js[^"]*"><\/script><script defer src="\.\/src\/recruitment\.js/);
+const scriptPosition = (file) => index.indexOf(`<script defer src="./src/${file}`);
+assert.ok(scriptPosition("recruitment-handoff.js") >= 0, "recruitment handoff must be loaded.");
+assert.ok(scriptPosition("crm-time.js") >= 0 && scriptPosition("crm-time.js") < scriptPosition("recruitment.js"), "recruitment date helpers must load before the module.");
+assert.ok(scriptPosition("recruitment-model.js") >= 0 && scriptPosition("recruitment-model.js") < scriptPosition("recruitment.js"), "recruitment data helpers must load before the module.");
+assert.ok(scriptPosition("recruitment-handoff.js") < scriptPosition("recruitment.js"), "recruitment handoff must load before the module.");
 assert.match(taskRecurrence, /function dateRangeFrom/);
 assert.match(taskManager, /window\.ccTaskRecurrence/);
 assert.match(recruitmentHandoff, /function prepare/);
