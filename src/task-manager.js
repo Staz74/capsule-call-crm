@@ -393,7 +393,7 @@
       const payload={task_type:"operations",title:`Analyser l’écoute · ${record.employee||"Collaborateur"}`,description:"Analyse du compte rendu transmis par Anna. Le compte rendu reste la source de référence; utilise les commentaires de cette tâche pour les suites à donner.",creator_id:profile().id,assigned_to_profile_id:myriam?.profile_id||null,assigned_to_role:"responsable_formation",participant_ids:[],due_at:record.date||today(),priority:"normal",status:"todo",origin:"Qualité",related_entity_type:"quality_listen",related_entity_id:String(record.id),quest_id:questLink?.quest_id||null,source_key:sourceKey,metadata:{listen_type:record.listenType||"progression"}};
       const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();
       if(createError)throw createError;
-      taskId=created.id;await addEvent(taskId,"created","Compte rendu d’écoute transmis à Myriam.");
+      taskId=created.id;
     }
     if(file instanceof File&&file.size){
       if(file.size>52428800)throw new Error("L’enregistrement dépasse la limite de 50 Mo.");
@@ -405,7 +405,7 @@
       const attachments=[...(Array.isArray(task.metadata?.attachments)?task.metadata.attachments:[]),{name:file.name,path,size:file.size,type:file.type||"audio/mpeg"}];
       const {error:updateError}=await supabase().from("crm_manager_tasks").update({metadata:{...(task.metadata||{}),attachments}}).eq("id",taskId).eq("version",task.version);
       if(updateError)throw updateError;
-      await addEvent(taskId,"attachment","Enregistrement 3CX privé joint au compte rendu.");
+      
     }
     await fetchTasks();return taskId;
   }
@@ -419,7 +419,7 @@
     const current=profile(),payload={task_type:"operations",title:`Vérifier l’efficacité du coaching · ${record.employee||"Collaborateur"}`,description:"Vérifier à cette date si la compétence travaillée a progressé. Le coaching réalisé ne signifie pas que la problématique est résolue.",creator_id:current.id,assigned_to_profile_id:current.id,assigned_to_role:role(),participant_ids:[],due_at:dueDate,priority:"normal",status:"todo",origin:"Coaching",related_entity_type:"coaching",related_entity_id:String(record.id),source_key:sourceKey,metadata:{}};
     const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();
     if(createError)throw createError;
-    await addEvent(created.id,"created","Vérification ultérieure planifiée à partir du coaching lié.");await fetchTasks();return created.id;
+    await fetchTasks();return created.id;
   }
   window.ccTransmitQualityListen=transmitQualityListen;
   async function createTrainingPreparationTask(session){
@@ -427,7 +427,7 @@
     const sourceKey=`training-session:${session.id}`;
     const {data:existing,error:readError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(readError)throw readError;if(existing?.id)return existing.id;
     const current=profile(),payload={task_type:"operations",title:`Préparer la formation · ${session.title||"Séance"}`,description:`Séance du ${session.date||"date à préciser"}. Consulte les participants et le support dans l’agenda des formations.`,creator_id:current.id,assigned_to_profile_id:current.id,assigned_to_role:role(),participant_ids:[],due_at:session.date||null,priority:"normal",status:"todo",origin:"Formation",related_entity_type:"training",related_entity_id:String(session.id),quest_id:session.questId||null,source_key:sourceKey,metadata:{library_id:session.libraryId||null,problem_key:session.problemKey||null}};
-    const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();if(error){if(error.code==="23505"){const {data:retry}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(retry?.id)return retry.id}throw error}await addEvent(data.id,"created","Préparation liée à une séance unique de l’agenda.");await fetchTasks();return data.id;
+    const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();if(error){if(error.code==="23505"){const {data:retry}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(retry?.id)return retry.id}throw error}await fetchTasks();return data.id;
   }
   async function completeTrainingPreparationTask(sessionId){
     if(!supabase())return;const sourceKey=`training-session:${sessionId}`;const {data:task,error}=await supabase().from("crm_manager_tasks").select("*").eq("source_key",sourceKey).maybeSingle();if(error)throw error;if(!task||task.status==="done")return;
@@ -437,7 +437,7 @@
     if(!session?.id||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(dueDate||"")))throw new Error("Choisis une date valide pour vérifier l’efficacité.");
     const sourceKey=`training-effectiveness:${session.id}`,current=profile();const {data:existing,error:readError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(readError)throw readError;if(existing?.id)return existing.id;
     const payload={task_type:"operations",title:`Vérifier l’efficacité · ${session.title||"Formation"}`,description:"Écouter les participants après la séance et confirmer les corrections uniquement si elles sont appliquées.",creator_id:current.id,assigned_to_profile_id:current.id,assigned_to_role:role(),participant_ids:[],due_at:dueDate,priority:"normal",status:"todo",origin:"Formation",related_entity_type:"training",related_entity_id:String(session.id),quest_id:session.questId||null,source_key:sourceKey,metadata:{case_ids:session.caseIds||[],problem_key:session.problemKey||null}};
-    const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();if(error){if(error.code==="23505"){const {data:retry}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(retry?.id)return retry.id}throw error}await addEvent(data.id,"created","Vérification d’efficacité planifiée après la formation.");await fetchTasks();return data.id;
+    const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();if(error){if(error.code==="23505"){const {data:retry}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(retry?.id)return retry.id}throw error}await fetchTasks();return data.id;
   }
   window.ccCreateTrainingPreparationTask=createTrainingPreparationTask;
   window.ccCompleteTrainingPreparationTask=completeTrainingPreparationTask;
@@ -461,7 +461,7 @@
       const taskData={task_type:"operations",title:"Analyser les débriefings signalés",description:"Groupe des rendez-vous dont le débriefing a été signalé comme suspect ou incohérent. Examiner les informations Brokerlink et les commentaires liés avant de conclure.",creator_id:existing?.creator_id||profile().id,assigned_to_profile_id:myriam.profile_id,assigned_to_role:myriam.role,participant_ids:[],due_at:day,priority:"high",status:"todo",origin:"Brokerlink",related_entity_type:"brokerlink_suspect_group",related_entity_id:day,source_key:sourceKey,metadata:{source:"incoherent_debrief",appointmentIds,sourceEventIds}};
       let taskId=existing?.id;
       if(existing){const {data:updated,error:updateError}=await supabase().from("crm_manager_tasks").update({...taskData,version:existing.version,completed_at:null,completed_by:null}).eq("id",existing.id).eq("version",existing.version).select("id").maybeSingle();if(updateError)throw updateError;if(!updated)throw new Error("La tâche de vérification a été modifiée par quelqu’un d’autre. Actualise avant de recommencer.");}
-      else{const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(taskData).select("id").single();if(createError)throw createError;taskId=created.id;await addEvent(taskId,"created","Un lot de débriefings suspects a été transmis à Myriam.")}
+      else{const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(taskData).select("id").single();if(createError)throw createError;taskId=created.id}
       for(const event of newItems)await addEvent(taskId,"comment",`Signalé par Anna · RDV ${event.payload.appointment_id} : ${event.body}`,{appointment_id:String(event.payload.appointment_id),source_event_id:event.id,flag:"incoherent_debrief"});
     }
   }
@@ -508,9 +508,9 @@
     if(existing){
       const metadataChanged=JSON.stringify(existing.metadata||{})!==JSON.stringify(taskData.metadata||{});
       const changed=metadataChanged||existing.status!==taskData.status||existing.completed_at!==taskData.completed_at||existing.completed_by!==taskData.completed_by||existing.title!==taskData.title||existing.description!==taskData.description;
-      if(changed){const {error:updateError}=await supabase().from("crm_manager_tasks").update({...taskData,creator_id:existing.creator_id,version:existing.version}).eq("id",existing.id).eq("version",existing.version);if(updateError)throw updateError;if(existing.status!==taskData.status)await addEvent(existing.id,taskData.status==="done"?"completed":"reopened",taskData.status==="done"?"Tous les enregistrements du lot ont été consultés.":"De nouveaux enregistrements nécessitent une consultation.");}
+      if(changed){const {error:updateError}=await supabase().from("crm_manager_tasks").update({...taskData,creator_id:existing.creator_id,version:existing.version}).eq("id",existing.id).eq("version",existing.version);if(updateError)throw updateError;}
     }
-    else{const {data:newTask,error:insertError}=await supabase().from("crm_manager_tasks").insert(taskData).select("id").single();if(insertError)throw insertError;await addEvent(newTask.id,"created",`${appointments.length} enregistrement(s) Brokerlink à consulter.`)}
+    else{const {data:newTask,error:insertError}=await supabase().from("crm_manager_tasks").insert(taskData).select("id").single();if(insertError)throw insertError;}
   }
   async function ensureDailyCoordinationPoint(){
     if(![1,2,3,4,5].includes(new Date(`${today()}T12:00:00Z`).getUTCDay())||!supabase())return;
@@ -524,7 +524,7 @@
     if(existingError)throw existingError;if(existing)return;
     const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert({task_type:"operations",title:"Point quotidien Anna / Myriam",description:"Analyser le dernier jour travaillé, les difficultés, les priorités, les retards et les formations. Les décisions peuvent être transformées directement en tâches. Aucun compte rendu formel n’est attendu.",creator_id:profile().id,assigned_to_profile_id:anna.profile_id,assigned_to_role:anna.role,participant_ids:[myriam.profile_id],due_at:day,priority:"normal",status:"todo",origin:"Coordination",related_entity_type:"daily_point",related_entity_id:day,source_key:sourceKey,metadata:{}}).select("id").single();
     if(createError){if(createError.code==="23505")return;throw createError;}
-    await addEvent(created.id,"created","Point quotidien partagé entre Anna et Myriam.");
+    
   }
   function ensureToolbar(){
     if(uiBound)return;uiBound=true;
