@@ -25,7 +25,7 @@
   const isCancelled = task => task.status === "cancelled";
   const taskStatuses = {todo:"À faire",in_progress:"En cours",done:"Terminée",cancelled:"Annulée"};
   const priorities = {low:"Basse",normal:"Normale",high:"Haute",urgent:"Urgente"};
-  let tasks=[], assignees=[], selectedFilter="mine", activeTaskId="", loading=false, channel=null, knownRole="", pendingTaskRefresh=false, feedbackRefreshAt=0, feedbackRefreshPromise=null, refreshTimer=0, taskRefreshTimer=0;
+  let tasks=[], structuredTasks=[], assignees=[], selectedFilter="mine", activeTaskId="", loading=false, channel=null, knownRole="", pendingTaskRefresh=false, feedbackRefreshAt=0, feedbackRefreshPromise=null, refreshTimer=0, taskRefreshTimer=0;\n  const pendingMutationIds=new Map();
   let uiBound=false, lastCardSignature="";
 
   function setNotice(message="", bad=false) {
@@ -36,7 +36,7 @@
   function taskLabel(task) { return task.task_type === "recruitment" ? "Recrutement" : (task.origin||"Opérationnel"); }
   function visibleTasks() {
     const current=String(profile().id||"");
-    const mine=task=>String(task.assigned_to_profile_id||"")===current || String(task.creator_id||"")===current || (task.participant_ids||[]).map(String).includes(current);
+    const mine=task=>task.legacyOriginalId?([task.assigned_to_role,task.owner].some(value=>String(value||"").toLocaleLowerCase("fr")===String(profile().username||profile().display_name||role()).toLocaleLowerCase("fr"))||String(task.assigned_to_role||"")===role()):(String(task.assigned_to_profile_id||"")===current || String(task.creator_id||"")===current || (task.participant_ids||[]).map(String).includes(current));
     const todayKey=today();
     return tasks.filter(task=>{
       if(task.metadata?.recurrence_template)return false;
@@ -75,7 +75,7 @@
     const signature=list.map(item=>`${item.id}:${item.version}:${item.status}:${item.due_at}:${item.priority}`).join("|");
     if(signature===lastCardSignature)return;
     lastCardSignature=signature;
-    board.querySelectorAll("[data-manager-task]").forEach(node=>node.remove());
+    board.querySelectorAll("[data-manager-task]").forEach(node=>node.remove());\n    board.querySelectorAll(".task:not(.cc-manager-task-card)").forEach(node=>node.remove());
     for(const task of list){
       const lane=laneFor(task); if(!lane)continue;
       const host=lane.querySelector(".cc-task-list")||lane;
@@ -107,9 +107,39 @@
     if(!supabase()||!window.crmCloudIsReady?.()||!canUse())return;
     if(loading){pendingTaskRefresh=true;return}loading=true;setSync("Synchronisation…");
     try{
-      tasks=await readVisibleTasks();
+      structuredTasks=await readVisibleTasks();
       const generated=await generateRecurrenceOccurrences();
-      if(generated)tasks=await readVisibleTasks();
+      if(generated)structuredTasks=await readVisibleTasks();
+      const state=window.crmGetLocalState?.()||{};
+      const allowedLegacy=role()!=="rh"&&window.crmCanPage?.("tasks");
+      const legacySource=allowedLegacy&&Array.isArray(state.tasks)?(window.ccVisibleTasksForRole?.(state.tasks)||state.tasks):[];
+      const legacyHistory=allowedLegacy&&Array.isArray(state.taskHistory)?state.taskHistory:[];
+      const historyIds=new Set(legacyHistory.map(entry=>String(entry.taskId||"")).filter(Boolean));
+      const normalizeLegacyStatus=value=>{
+        const normalized=String(value||"").normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase();
+        return /annul|cancel/.test(normalized)?"cancelled":/termin|done|complete/.test(normalized)?"done":/cours|progress/.test(normalized)?"in_progress":"todo";
+      };
+      const legacyTasks=legacySource.filter(item=>!item.historyEntryId).filter(item=>!(normalizeLegacyStatus(item.status)==="done"&&historyIds.has(String(item.id)))).map(item=>({
+        id:"legacy:"+String(item.id),legacyOriginalId:item.id,legacyTask:item,legacyTaskSource:true,task_type:"operations",
+        title:item.title||item.action||"Tâche historique",description:item.desc||item.description||"",creator_id:null,
+        assigned_to_profile_id:null,assigned_to_role:item.assignedRole||item.assigned_to_role||null,owner:item.owner||"",
+        participant_ids:[],due_at:String(item.due||item.due_at||"").slice(0,10)||null,
+        priority:["low","normal","high","urgent"].includes(item.priority)?item.priority:"normal",
+        status:normalizeLegacyStatus(item.status),origin:item.source||"Historique",version:Number(item.version)||1,
+        metadata:{},outcome:item.summary||"",cancelled_reason:item.cancelled_reason||item.cancelledReason||""
+      }));
+      const seenHistory=new Set(),legacyHistoryTasks=[];
+      for(const entry of [...legacyHistory].sort((a,b)=>String(b.completedAt||b.completedOn||"").localeCompare(String(a.completedAt||a.completedOn||"")))){
+        const key=String(entry.taskId||("entry:"+entry.id));if(seenHistory.has(key))continue;seenHistory.add(key);
+        legacyHistoryTasks.push({
+          id:"legacy-history:"+String(entry.id),legacyHistoryEntry:entry,task_type:"operations",
+          title:entry.title||entry.summary||"Action historique",description:entry.summary||entry.details?.summary||"",
+          creator_id:null,assigned_to_profile_id:null,assigned_to_role:entry.owner||null,owner:entry.owner||"",
+          participant_ids:[],due_at:String(entry.completedOn||entry.completedAt||"").slice(0,10)||null,
+          priority:"normal",status:"done",origin:entry.source||"Historique",version:1,metadata:{},outcome:entry.summary||""
+        });
+      }
+      tasks=[...structuredTasks,...legacyTasks,...legacyHistoryTasks];
       knownRole=role();lastCardSignature="";render(); window.dispatchEvent(new Event("cc:phase9-sources-updated"));
       setSync(`${tasks.filter(t=>!isDone(t)&&!isCancelled(t)).length} tâche(s) active(s) · synchronisé`);
     }catch(error){console.error("Phase 3 task manager:",error);setSync("Synchronisation indisponible");setNotice("Les tâches partagées ne sont pas disponibles pour le moment. Aucune action n’a été considérée comme terminée.",true)}
@@ -131,7 +161,7 @@
     return values;
   }
   async function generateRecurrenceOccurrences(){
-    const roots=tasks.filter(task=>task.status!=="cancelled"&&task.recurrence_rule?.active&&task.recurrence_rule.frequency&&task.due_at);
+    const roots=structuredTasks.filter(task=>task.status!=="cancelled"&&task.recurrence_rule?.active&&task.recurrence_rule.frequency&&task.due_at);
     if(!roots.length)return false;
     const userId=String(profile().id||""),now=today(),rows=[];
     for(const root of roots){
