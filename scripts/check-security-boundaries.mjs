@@ -48,9 +48,9 @@ assert.match(syncMigration, /grant execute on function public\.crm_brokerlink_sy
 assert.match(brokerlinkSync, /crm_brokerlink_sync_claim/);
 assert.match(brokerlinkSync, /crm_brokerlink_sync_release/);
 assert.match(brokerlinkSync, /scheduledSyncLock/);
-assert.doesNotMatch(index, /data:image\\/png;base64,/i);
-assert.match(index, /\\.\\/assets\\/auth-visual\\.svg/);
-assert.match(index, /\\.\\/assets\\/brokerlink-logo\\.svg/);
-assert.match(authVisual, /data:image\\/webp;base64,/i);
-assert.match(brokerLogo, /data:image\\/webp;base64,/i);
 console.log("Security boundary, module wiring, and Brokerlink sync guards passed.");
+assert.ok(!index.includes("data:image/png;base64,"));
+assert.ok(index.includes("./assets/auth-visual.svg"));
+assert.ok(index.includes("./assets/brokerlink-logo.svg"));
+assert.ok(authVisual.includes("data:image/webp;base64,"));
+assert.ok(brokerLogo.includes("data:image/webp;base64,"));
