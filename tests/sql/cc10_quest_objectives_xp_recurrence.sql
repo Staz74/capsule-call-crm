@@ -5,6 +5,15 @@ do $$ begin create role anon; exception when duplicate_object then null; end $$;
 do $$ begin create role authenticated; exception when duplicate_object then null; end $$;
 create schema if not exists auth;
 create table auth.users(id uuid primary key);
+create schema if not exists storage;
+create table storage.buckets(
+  id text primary key,name text not null,public boolean not null default false,
+  file_size_limit bigint,allowed_mime_types text[]
+);
+create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text not null,name text not null);
+create or replace function storage.foldername(p_name text) returns text[]
+language sql immutable as $ select string_to_array(p_name,'/') $;
+create table public.crm_brokerlink_appointments(id uuid primary key default gen_random_uuid());
 create or replace function auth.uid() returns uuid
 language sql stable
 as $$ select nullif(coalesce(current_setting('request.jwt.claims',true)::jsonb->>'sub',current_setting('request.jwt.claim.sub',true)),'')::uuid $$;
@@ -19,7 +28,7 @@ create table public.crm_profiles(
   display_name text not null default '',
   username text not null default ''
 );
-create table public.crm_state(state_key text primary key,payload jsonb not null default '{}'::jsonb);
+create table public.crm_state(state_key text primary key,payload jsonb not null default '{}'::jsonb,updated_at timestamptz not null default now());
 insert into public.crm_state(state_key,payload) values('appPermissions','{}'::jsonb);
 create temporary table cc10_ctx(
   chef_id uuid,formation_id uuid,rh_id uuid,imperator_id uuid,main_id uuid,side_id uuid,root_task_id uuid
