@@ -35,10 +35,13 @@ Production inspection was performed on 2026-12-14. PostgreSQL statistics had bee
 - crm_merge_state: 322,802 calls since the statistics reset; the function itself returns without updating when the merged JSON is unchanged.
 - Reads of crm_state: 203,282 payload/version query executions and 47,673 version-only reads over that cumulative period.
 - Realtime internal list_changes: 2,477,392 calls since reset. This is an internal cumulative counter, not a count of CRM browser requests or distinct subscriptions.
+- The Brokerlink KPI archive had 16,738 rows and occupied about 12 MiB. Its cumulative table counters recorded 4,435 sequential scans and 74,122,084 rows read since reset. The sync function's lookup filters archived rows by linked email and date, so this was a matching-index opportunity.
 - The available 24-hour logs showed no HTTP 429 or 5xx in the inspected Edge/function request records. This window mostly preceded the current deployment and is not proof of post-change behavior.
 - Recruitment retention had zero eligible refused candidates at inspection time. The cron was active at */15 * * * *; its cadence and 72-hour rule are unchanged.
 - The project database was about 47 MiB and all inspected Storage buckets were private and empty. This is not the project’s egress total.
 - The connected Supabase tools do not expose organization Usage (exact egress, compute/IO budget, or monthly quota) or authenticated browser Network traces. No egress savings, 429-free current session, or scenario load result is claimed.
+
+A controlled EXPLAIN ANALYZE of the exact linked-email/date lookup returned 50 rows out of the 16,738-row archive. Before the index it used a sequential scan, discarded 16,688 rows, touched 1,488 shared buffers, and took 28.805 ms. After the composite email/date index it used an index-only scan, took 2.513 ms, and used 116 shared buffers (88 hits, 28 reads). This is a single-query plan comparison, not a measured total-project or billing reduction.
 
 To measure actual egress, open Supabase Dashboard → Organization → Usage and compare the project’s current billing period by service. For a controlled interactive check, record browser Network request count/bytes/status per scenario and compare the matching time interval in project Logs. The project Metrics API can provide database/runtime series but requires an authorized Management API token; none was available to this check, and no new monitoring service was added.
 
