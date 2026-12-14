@@ -2,17 +2,18 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const read = path => readFile(new URL(path, import.meta.url), "utf8");
-const [auth, recruitment, quests, reports, dashboard, migration, archiveIndex] = await Promise.all([
+const [auth, recruitment, quests, reports, dashboard, taskManager, migration, archiveIndex] = await Promise.all([
   read("../src/auth.js"),
   read("../src/recruitment.js"),
   read("../src/quest-journal.js"),
   read("../src/phase8-reporting.js"),
   read("../src/phase9-dashboard.js"),
+  read("../src/task-manager.js"),
   read("../supabase/migrations/20261214005000_phase11_recruitment_cleanup_guard.sql"),
   read("../supabase/migrations/20261214005200_phase11_archive_lookup_index.sql")
 ]);
 
-for (const [name, source] of Object.entries({auth,recruitment,quests,reports,dashboard})) {
+for (const [name, source] of Object.entries({auth,recruitment,quests,reports,dashboard,taskManager})) {
   assert.doesNotThrow(() => new Function(source), name + " must parse");
 }
 assert.equal((auth.match(/createClient\s*\(/g)||[]).length, 1, "reuse one Supabase client");
@@ -26,6 +27,9 @@ assert.match(reports, /select\("status"\)\.limit\(1000\)/, "dashboard preparatio
 assert.match(reports, /ccLoadPhase8DashboardSnapshot\s*=\s*loadDashboardSnapshot/, "dashboard retains meeting follow-up counts");
 assert.match(reports, /phase8ScreenVisible\(\)/, "reports Realtime is page-scoped");
 assert.match(reports, /removeChannel\(realtimeChannel\)/, "close hidden reports channel");
+assert.match(taskManager, /removeChannel\(channel\)/, "close hidden task channel");
+assert.match(taskManager, /if\(loading\)\{pendingTaskRefresh=true;return\}/, "deduplicate simultaneous task reads");
+assert.match(taskManager, /crypto\.randomUUID\(\)/, "task retries use request identifiers");
 assert.match(quests, /classList\.contains\("active"\).*crmCloudIsReady/, "quest Realtime requires active visible journal");
 assert.match(quests, /removeChannel\(channel\)/, "close hidden quest channel");
 assert.match(dashboard, /ccLoadPhase8DashboardSnapshot/, "dashboard requests compact meeting data");
