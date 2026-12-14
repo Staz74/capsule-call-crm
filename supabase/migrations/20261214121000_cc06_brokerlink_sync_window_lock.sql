@@ -4,11 +4,30 @@ create extension if not exists pg_cron;
 create extension if not exists pg_net with schema extensions;
 
 create table if not exists private.crm_brokerlink_sync_lock (
-  lock_key text primary key check (lock_key in ('recent','history')),
+  lock_key text primary key,
   token uuid not null,
   locked_until timestamptz not null,
   updated_at timestamptz not null default now()
 );
+
+-- Upgrade safely if an older single-lock table was created by a partial deployment.
+do $constraints$
+begin
+  if exists (
+    select 1 from private.crm_brokerlink_sync_lock
+    where lock_key = 'scheduled' and locked_until > now()
+  ) then
+    raise exception 'A legacy scheduled Brokerlink sync is still holding the lock; retry after its lease expires';
+  end if;
+  delete from private.crm_brokerlink_sync_lock where lock_key = 'scheduled';
+  alter table private.crm_brokerlink_sync_lock
+    drop constraint if exists crm_brokerlink_sync_lock_lock_key_check;
+  alter table private.crm_brokerlink_sync_lock
+    add constraint crm_brokerlink_sync_lock_lock_key_check
+    check (lock_key in ('recent','history'));
+end;
+$constraints$;
+
 alter table private.crm_brokerlink_sync_lock enable row level security;
 alter table private.crm_brokerlink_sync_lock force row level security;
 revoke all on table private.crm_brokerlink_sync_lock from public, anon, authenticated;
@@ -22,7 +41,7 @@ security definer
 set search_path = ''
 as $function$
 declare
-  v_token uuid := gen_random_uuid();
+  v_token uuid;
 begin
   if coalesce(auth.role(), '') <> 'service_role' then
     raise exception 'Service role required';
@@ -34,11 +53,12 @@ begin
     raise exception 'Invalid sync window';
   end if;
   insert into private.crm_brokerlink_sync_lock(lock_key, token, locked_until, updated_at)
-  values (p_lock_key, v_token, now() + make_interval(secs => p_lease_seconds), now())
+  values (p_lock_key, gen_random_uuid(), now() + make_interval(secs => p_lease_seconds), now())
   on conflict (lock_key) do update
     set token = excluded.token, locked_until = excluded.locked_until, updated_at = now()
     where private.crm_brokerlink_sync_lock.locked_until <= now()
   returning token into v_token;
+  if not found then return null; end if;
   return v_token;
 end;
 $function$;
