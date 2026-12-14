@@ -73,7 +73,7 @@ union all select formation_id,'responsable_formation',true,'Test formation','tes
 union all select rh_id,'rh',true,'Test RH','test-rh' from pg_temp.cc04_test_ctx;
 grant select,update on pg_temp.cc04_test_ctx to authenticated;
 -- Match the existing profile read grant required by Phase 8 RLS predicates.
-grant select on public.crm_profiles to authenticated;
+grant select on public.crm_profiles, public.crm_manager_tasks, public.crm_manager_task_events to authenticated;
 
 select set_config('request.jwt.claims',
   jsonb_build_object('sub',admin_id::text,'role','authenticated','app_metadata',jsonb_build_object('role','admin'))::text,true)
