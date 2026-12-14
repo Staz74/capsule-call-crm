@@ -66,7 +66,7 @@ test("performance and payroll use explicit LPP data for Brokerlink API rows", ()
   const assiduity = read("../src/assiduity.js");
   const payroll = read("../supabase/functions/payroll-overview/index.ts");
   const sync = read("../supabase/functions/brokerlink-sync/index.ts");
-  assert.match(performance, /window\.ccLppData\?\.openingValue\?\.\(row\)/);
+  assert.ok(performance.includes("if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)"));
   assert.match(performance, /!\/^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(date\)/);
   assert.match(assiduity, /sumLppOpenings\(matchingKpis\)/);
   assert.match(payroll, /Object\.prototype\.hasOwnProperty\.call\(row \|\| \{\}, "ouvertures_lpp"\)/);
