@@ -41,6 +41,11 @@ assert.match(payroll, /from\(["']crm_payroll_contract_terms["']\)/);
 
 assert.match(auth, /ensurePhase8ReportingModule/);
 assert.match(auth, /crmCanPage\?\.\(["']reports["']\)/);
+const menuPages = [...index.matchAll(/data-page=["']([^"']+)["']/g)].map(([, page]) => page);
+assert.ok(menuPages.length > 0, "the navigation menu must expose pages");
+for (const page of new Set(menuPages)) {
+  assert.ok(index.includes(`id="screen-${page}"`), `menu page ${page} must map to a screen`);
+}
 assert.match(phase8, /ccPhase8ReportingLoaded/);
 assert.match(syncMigration, /date - 29/);
 assert.match(syncMigration, /date - 9/);
