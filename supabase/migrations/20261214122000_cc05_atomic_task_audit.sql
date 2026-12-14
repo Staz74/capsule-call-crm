@@ -15,6 +15,10 @@ create unique index if not exists crm_manager_task_events_request_idx
   on public.crm_manager_task_events (request_id)
   where request_id is not null;
 
+create unique index if not exists crm_manager_task_events_checklist_item_idx
+  on public.crm_manager_task_events (task_id, (payload->>'appointment_id'))
+  where event_type = 'checklist' and payload ? 'appointment_id';
+
 alter table public.crm_manager_task_events
   drop constraint if exists crm_manager_task_events_event_type_check;
 alter table public.crm_manager_task_events
