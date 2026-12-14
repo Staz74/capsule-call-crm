@@ -22,7 +22,7 @@
   const attendees = new Map();
   let meetings = [], preparations = [], commitments = [], tasks = [], quests = [], selectedId = "", busy = false;
   const initializedPreparations = new Set();
-  let realtimeChannel=null,realtimeRenderTimer=0,dashboardSnapshotReady=false,dashboardSnapshotPromise=null;
+  let realtimeChannel=null,realtimeRenderTimer=0,phase8ActivationTimer=0,dashboardSnapshotReady=false,dashboardSnapshotPromise=null;
 
   function mountStyle() {
     if ($("#ccPhase8Style")) return;
@@ -81,10 +81,13 @@
       .subscribe();
   }
   function refreshVisiblePhase8(){
-    syncRealtime();
-    if(!window.crmCloudIsReady?.())return;
-    if($("#screen-reports.active"))void render();
-    else if($("#screen-dashboard.active")){dashboardSnapshotReady=false;void loadDashboardSnapshot().catch(e=>console.warn("Phase 8 dashboard snapshot:",e));}
+    clearTimeout(phase8ActivationTimer);
+    phase8ActivationTimer=window.setTimeout(()=>{
+      syncRealtime();
+      if(!window.crmCloudIsReady?.())return;
+      if($("#screen-reports.active"))void render();
+      else if($("#screen-dashboard.active")){dashboardSnapshotReady=false;void loadDashboardSnapshot().catch(e=>console.warn("Phase 8 dashboard snapshot:",e));}
+    },0);
   }
   function syncAgendaMirror(m) {
     const key = "capsule_meetings"; let rows=[];
@@ -239,7 +242,7 @@
     const host=reportHost();if(!host||!isPhase8Manager())return;
     if(["rh","responsable_formation"].includes(role())){ $(".report-actions-grid",$("#screen-reports"))?.setAttribute("hidden",""); $("#reportsHistory")?.closest(".panel")?.setAttribute("hidden",""); }
     mountStyle();
-    try{await loadAll();const meeting=meetings.find(m=>m.id===selectedId);await loadProfiles();kpiLive=meeting?.kpi_snapshot?.as_of?meeting.kpi_snapshot:await kpiSnapshot();
+    try{await loadAll();dashboardSnapshotReady=true;const meeting=meetings.find(m=>m.id===selectedId);await loadProfiles();kpiLive=meeting?.kpi_snapshot?.as_of?meeting.kpi_snapshot:await kpiSnapshot();
       const list=meetings.map(m=>'<button class="cc-p8-meeting '+(m.id===selectedId?'is-selected':'')+'" data-p8-select="'+esc(m.id)+'"><span><b>'+esc(meetingLabel(m))+'</b><br><small>'+esc(m.status==="cancelled"?"Annulée":m.status==="completed"?"Compte rendu enregistré":"Réunion de pilotage · hebdomadaire")+'</small></span><span class="cc-p8-pill">'+esc(m.occurrence_no>1?`Semaine ${m.occurrence_no}`:"Première réunion")+'</span></button>').join("");
       host.innerHTML='<div class="cc-p8-card"><div class="cc-p8-head"><div><div class="eyebrow">RÉUNION HEBDOMADAIRE</div><h2>Préparation, décisions et suivi</h2><small>Une seule source pour les préparations, les décisions et les actions liées.</small></div></div><div class="cc-p8-note">Le point quotidien Anna–Myriam est déjà géré dans Tâches & actions. Aucun deuxième compte rendu quotidien n’est créé.</div><div class="cc-p8-list">'+(list||'<div class="cc-p8-empty">Aucune réunion planifiée. La direction peut choisir la date de la première réunion ci-dessous.</div>')+'</div></div>'+agendaForm()+(meeting?meetingView(meeting):""); window.dispatchEvent(new Event("cc:phase9-sources-updated"));
     }catch(error){console.error("Phase 8 reporting:",error);host.innerHTML='<div class="cc-p8-card"><h2>Réunions et reportings</h2><p class="cc-p8-error">Chargement impossible : '+esc(error.message||"erreur de synchronisation")+'</p></div>';}
