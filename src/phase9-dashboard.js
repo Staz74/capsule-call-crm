@@ -181,6 +181,7 @@
   if(!allowed()||loading)return;loading=true;
   try{
    if(window.ccQuestDashboardSnapshotReady?.()===false&&typeof window.ccLoadQuestDashboardSnapshot==="function")try{await window.ccLoadQuestDashboardSnapshot()}catch(e){console.warn("Phase 9 quests:",e);}
+   if(typeof window.ccLoadPhase8DashboardSnapshot==="function")try{await window.ccLoadPhase8DashboardSnapshot()}catch(e){console.warn("Phase 9 reporting:",e);}
    snapshot=await snapshotData();
    if(isRh()){window.ccSetRecruitmentDashboardPeriod?.(period);if(!window.ccRecruitmentDashboardReady?.()&&!recruitmentStarted){recruitmentStarted=true;await window.ccLoadRecruitmentDashboard?.();}}
    draw();

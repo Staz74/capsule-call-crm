@@ -252,7 +252,14 @@
   window.ccRenderQuestJournal=()=>void load().catch(err=>{showError(err);const host=$("#ccQuestJournal");if(host)host.innerHTML=`<div class="qj-empty">Le journal n’a pas pu se charger. <button class="btn" data-q-retry>Réessayer</button><div>${esc(err?.message||"")}</div></div>`;host?.querySelector("[data-q-retry]")?.addEventListener("click",()=>window.ccRenderQuestJournal())});
   window.addEventListener("cc:crm-cloud-ready",()=>{if(window.crmCanPage?.("quests"))void load().catch(showError)});
   document.addEventListener("click",event=>{if(event.target.closest('[data-page="quests"]'))window.setTimeout(()=>window.ccRenderQuestJournal?.(),0)});
-  const setupRealtime=()=>{if(channel||!db()||!window.crmCloudIsReady?.())return;channel=db().channel("crm-quest-journal-live").on("postgres_changes",{event:"*",schema:"public",table:"crm_quests"},scheduleRefresh).on("postgres_changes",{event:"*",schema:"public",table:"crm_quest_events"},scheduleRefresh).on("postgres_changes",{event:"*",schema:"public",table:"crm_quest_links"},scheduleRefresh).on("postgres_changes",{event:"*",schema:"public",table:"crm_quest_taxonomy_links"},scheduleRefresh).subscribe()};
-  function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{if(document.querySelector("#screen-quests.active"))void load().catch(showError)},450)};
+  const setupRealtime=()=>{
+    const client=db(),screen=$("#screen-quests"),visible=!!screen?.classList.contains("active")&&document.visibilityState!=="hidden"&&window.crmCanPage?.("quests")&&window.crmCloudIsReady?.();
+    if(!visible){if(channel&&client?.removeChannel)void client.removeChannel(channel);channel=null;return}
+    if(channel||!client?.channel)return;
+    channel=client.channel("crm-quest-journal-live").on("postgres_changes",{event:"*",schema:"public",table:"crm_quests"},scheduleRefresh).on("postgres_changes",{event:"*",schema:"public",table:"crm_quest_events"},scheduleRefresh).on("postgres_changes",{event:"*",schema:"public",table:"crm_quest_links"},scheduleRefresh).on("postgres_changes",{event:"*",schema:"public",table:"crm_quest_taxonomy_links"},scheduleRefresh).subscribe();
+  };
+  const questScreen=$("#screen-quests");if(questScreen)new MutationObserver(setupRealtime).observe(questScreen,{attributes:true,attributeFilter:["class"]});
+  document.addEventListener("visibilitychange",setupRealtime);
   window.addEventListener("cc:crm-cloud-ready",setupRealtime);setupRealtime();
+  function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{if(document.querySelector("#screen-quests.active"))void load().catch(showError)},450)};
 })();
