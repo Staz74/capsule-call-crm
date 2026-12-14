@@ -261,6 +261,5 @@
   const questScreen=$("#screen-quests");if(questScreen)new MutationObserver(setupRealtime).observe(questScreen,{attributes:true,attributeFilter:["class"]});
   document.addEventListener("visibilitychange",setupRealtime);
   window.addEventListener("cc:crm-cloud-ready",setupRealtime);setupRealtime();
-  function scheduleRefresh{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{if(document.querySelector("#screen-quests.active"))void load().catch(showError)},450)};
-  window.addEventListener("cc:crm-cloud-ready",setupRealtime);setupRealtime();
+  function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{if(document.querySelector("#screen-quests.active"))void load().catch(showError)},450)};
 })();
