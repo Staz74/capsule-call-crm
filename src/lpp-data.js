@@ -17,10 +17,10 @@
   function openingValue(row) {
     if (!row || typeof row !== "object") return null;
     const brokerlink = String(row.source || "").toLowerCase() === "brokerlink-api";
-    if (brokerlink) return count(row.ouvertures_lpp);
-    return count(row.ouvertures_lpp ?? row.signatures_lpp ?? row.signatures_confirmees ??
-      row.signature_confirmee ?? row.signatures_validees ?? row.ouvertures_confirmees ??
-      row.ouverture_confirmee);
+    if (Object.prototype.hasOwnProperty.call(row, "ouvertures_lpp")) return count(row.ouvertures_lpp);
+    if (brokerlink || Object.prototype.hasOwnProperty.call(row, "signatures_lca")) return null;
+    return count(row.signatures_lpp ?? row.signatures_confirmees ?? row.signature_confirmee ??
+      row.signatures_validees ?? row.ouvertures_confirmees ?? row.ouverture_confirmee);
   }
 
   // This is a local cache partition key, never an authorization boundary.
