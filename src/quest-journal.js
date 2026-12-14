@@ -19,7 +19,7 @@
   const dateKey = d => new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit"}).format(d);
   const mainTitle = q => q.title || "Quête principale";
   const linkKind = t => ({task:"Tâche",quality_observation:"Écoute",training:"Formation",meeting:"Réunion",report:"Rapport",employee:"Collaborateur"}[t]||t);
-  let quests=[], mappings=[], links=[], events=[], objectives=[], sourceTasks=[], monthlyTargets=[], xpLedger=[], selectedMain="", sourceWarning="", busy=false, channel=null, refreshTimer=0, questDashboardReady=false, questDashboardLoadPromise=null;
+  let quests=[], mappings=[], links=[], events=[], objectives=[], sourceTasks=[], monthlyTargets=[], xpLedger=[], selectedMain="", sourceWarning="", busy=false, channel=null, refreshTimer=0, questDashboardReady=false, questDashboardLoadPromise=null, journalLoadPromise=null, questDashboardRetryAfter=0;
 
   function injectStyle(){
     if($("#ccQuestJournalCss"))return;
@@ -40,6 +40,9 @@
   }
   async function load(){
     if(!window.crmCanPage?.("quests")||!db())return;
+    if(journalLoadPromise)return journalLoadPromise;
+    journalLoadPromise=(async()=>{
+    if(!window.crmCanPage?.("quests")||!db())return;
     const [q,m,l,o,t,mt,xp]=await Promise.all([
       db().from("crm_quests").select("*").order("created_at",{ascending:false}).limit(1000),
       db().from("crm_quest_taxonomy_links").select("*"),
@@ -55,6 +58,8 @@
     const preferredScope=role()==="rh"?"recruitment":"operations";
     selectedMain=quests.find(x=>x.quest_type==="main"&&x.status==="active"&&x.scope===preferredScope)?.id||quests.find(x=>x.quest_type==="main"&&x.status==="active")?.id||"";
     await loadEvents();render();window.dispatchEvent(new Event("cc:phase9-sources-updated"));
+    })();
+    try{return await journalLoadPromise}finally{journalLoadPromise=null}
   }
   async function loadEvents(){
     if(!selectedMain){events=[];return}
@@ -230,13 +235,18 @@
   window.ccLoadQuestDashboardSnapshot=async()=>{
     if(questDashboardReady)return window.ccQuestDashboardSnapshot();
     if(!window.crmCanPage?.("quests")||!db())return null;
+    if(Date.now()<questDashboardRetryAfter)return null;
     if(!questDashboardLoadPromise)questDashboardLoadPromise=(async()=>{
+      // Let the CRM-ready listener start the full journal read first; reuse it instead of issuing a duplicate quest query.
+      await Promise.resolve();
+      if(questDashboardReady)return window.ccQuestDashboardSnapshot();
+      if(journalLoadPromise){await journalLoadPromise;return window.ccQuestDashboardSnapshot();}
       const {data,error}=await db().from("crm_quests").select("id,title,description,quest_type,scope,status,owner_profile_ids,participant_profile_ids,xp_total,due_at,result,success_evidence").eq("status","active").limit(1000);
       if(error)throw error;
       if(!questDashboardReady){quests=data||[];questDashboardReady=true;}
       window.dispatchEvent(new Event("cc:phase9-sources-updated"));
       return window.ccQuestDashboardSnapshot();
-    })().finally(()=>{questDashboardLoadPromise=null});
+    })().catch(error=>{questDashboardRetryAfter=Date.now()+30_000;throw error}).finally(()=>{questDashboardLoadPromise=null});
     return questDashboardLoadPromise;
   };
   window.ccRenderQuestJournal=()=>void load().catch(err=>{showError(err);const host=$("#ccQuestJournal");if(host)host.innerHTML=`<div class="qj-empty">Le journal n’a pas pu se charger. <button class="btn" data-q-retry>Réessayer</button><div>${esc(err?.message||"")}</div></div>`;host?.querySelector("[data-q-retry]")?.addEventListener("click",()=>window.ccRenderQuestJournal())});
