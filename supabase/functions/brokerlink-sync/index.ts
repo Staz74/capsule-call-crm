@@ -412,7 +412,7 @@ Deno.serve(async (request: Request) => {
         const rowRef = email + " / " + date;
         const lpp = asCount(row?.ouvertures_lpp, "ouvertures_lpp", rowRef);
         const lca = asCount(row?.signatures_lca, "signatures_lca", rowRef);
-        const signatures = lpp === null || lca === null ? null : lpp + lca;
+        const signatures = lpp;
         rows.push({
           source: "brokerlink-api",
           email,

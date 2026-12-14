@@ -14,7 +14,7 @@
     alerts: ["alertes", "alerts", "alert_count", "alerts_count", "alertes_plus_10min"],
     firstLogin: ["premiere_connexion", "first_login", "heure_premiere_connexion", "h_1ere_co", "first_connection"],
     email: ["brokerlink_email", "email_brokerlink", "agent_email", "caller_email", "user_email", "email", "courriel", "mail"],
-    signatures: ["signatures_confirmees", "signature_confirmee", "signatures_validees", "signature_validee", "ouvertures_confirmees", "ouverture_confirmee", "ouvertures_lpp", "signatures_lca", "validated_signatures", "confirmed_signatures", "validated_openings", "confirmed_openings", "signed_accounts", "signatures"]
+    signatures: ["signatures_confirmees", "signature_confirmee", "signatures_validees", "signature_validee", "ouvertures_confirmees", "ouverture_confirmee", "ouvertures_lpp", "signatures_lpp", "validated_signatures", "confirmed_signatures", "validated_openings", "confirmed_openings", "signed_accounts", "signatures"]
   };
   const field = (row, candidates) => {
     const keys = Object.keys(row || {}), match = keys.find((key) => candidates.includes(normalize(key)));
@@ -60,11 +60,7 @@
     rows.forEach((row) => { const value = getter(row); if (value !== null && value !== undefined) { found = true; result += value; } });
     return found ? result : null;
   };
-  const sumLppOpenings = (rows) => sumBy(rows, (row) =>
-    String(row?.source || "").toLowerCase() === "brokerlink-api"
-      ? number(row?.ouvertures_lpp)
-      : number(field(row, aliases.signatures))
-  );
+  const sumLppOpenings = (rows) => sumBy(rows, (row) => window.ccLppData?.openingValue?.(row) ?? null);
   const sumLcaSignatures = (rows) => sumBy(rows, (row) => number(row?.signatures_lca));
   const timeText = (value) => {
     if (!value) return "";
@@ -119,9 +115,10 @@
     }
 
     const apiRows = (Array.isArray(rows) ? rows : []).filter((row) => row?.source === "brokerlink-api");
+    const localState = window.crmGetLocalState?.() || {};
     const allEmployees = [
       ...(Array.isArray(context.employees) ? context.employees : employees),
-      ...(Array.isArray(context.archivedEmployees) ? context.archivedEmployees : []),
+      ...(Array.isArray(context.archivedEmployees) ? context.archivedEmployees : (Array.isArray(localState.archivedEmployees) ? localState.archivedEmployees : [])),
     ];
     const ownersByEmail = new Map();
     allEmployees.forEach((employee) => {
@@ -142,7 +139,7 @@
       const date = String(row?.date || "");
       if (!email) missingEmails++;
       else if (!emailSet.has(email)) unknownEmails++;
-      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || Number.isNaN(new Date(date + "T00:00:00.000Z").getTime()) || new Date(date + "T00:00:00.000Z").toISOString().slice(0, 10) !== date) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(new Date(date + "T00:00:00.000Z").getTime()) || new Date(date + "T00:00:00.000Z").toISOString().slice(0, 10) !== date) {
         malformedDates++;
       } else if (date > latestDate) latestDate = date;
       if (email && date) {
@@ -164,16 +161,18 @@
       const email = String(employee?.brokerlinkEmail || employee?.brokerlink_email || employee?.brokerlinkId || "").trim().toLowerCase();
       return email && !apiRows.some((row) => String(row?.brokerlink_email || row?.email || "").trim().toLowerCase() === email && inPeriod(row?.date, from, to));
     }).length;
-    const hardIssues = duplicateMappings + duplicateRows + malformedDates + missingEmails + unknownEmails + invalidMetrics;
+    const hardIssues = duplicateMappings + duplicateRows + malformedDates + missingEmails + invalidMetrics;
     const lastSync = window.crmKpiSyncUpdatedAt ? new Date(window.crmKpiSyncUpdatedAt) : null;
     const ageMinutes = lastSync && Number.isFinite(lastSync.getTime()) ? Math.max(0, (Date.now() - lastSync.getTime()) / 60000) : null;
     const stale = ageMinutes !== null && ageMinutes > 30;
     const pending = ageMinutes === null && !window.crmKpiSyncError;
-    const warning = Boolean(window.crmKpiSyncError) || stale || selectedWithoutLink > 0 || selectedWithoutRows > 0;
+    const warning = Boolean(window.crmKpiSyncError) || stale || selectedWithoutLink > 0 || selectedWithoutRows > 0 || unknownEmails > 0;
     const state = hardIssues ? "error" : pending ? "pending" : warning ? "warning" : "ok";
     const statusText = hardIssues
       ? hardIssues + " anomalie(s) structurelle(s) détectée(s)"
-      : window.crmKpiSyncError
+      : unknownEmails
+        ? unknownEmails + " ligne(s) sans fiche visible · rattachement à vérifier"
+        : window.crmKpiSyncError
         ? "Chargement indisponible : " + String(window.crmKpiSyncError).slice(0, 180)
         : pending
           ? "Chargement de la dernière synchronisation…"
@@ -196,10 +195,12 @@
           duplicateRows ? duplicateRows + " doublon(s) e-mail/date" : "",
           malformedDates ? malformedDates + " date(s) invalide(s)" : "",
           missingEmails ? missingEmails + " ligne(s) sans e-mail" : "",
-          unknownEmails ? unknownEmails + " e-mail(s) non relié(s)" : "",
+          unknownEmails ? unknownEmails + " ligne(s) sans fiche visible" : "",
           invalidMetrics ? invalidMetrics + " valeur(s) KPI invalide(s)" : "",
         ].filter(Boolean).join(" · ")
-      : "Une ligne absente reste « — » : elle n’est pas interprétée comme zéro. Les totaux quotidiens ne permettent pas de vérifier chaque rendez-vous individuellement.";
+      : unknownEmails
+        ? "Ces lignes ne correspondent à aucune fiche visible pour ce compte. Elles peuvent concerner des collaborateurs archivés ou hors de son périmètre ; la direction doit confirmer le rattachement avant toute conclusion."
+        : "Une ligne absente reste « — » : elle n’est pas interprétée comme zéro. Les totaux quotidiens ne permettent pas de vérifier chaque rendez-vous individuellement.";
     panel.className = "kpi-integrity kpi-integrity--" + state;
     panel.innerHTML =
       '<div class="kpi-integrity__top"><div><span class="kpi-integrity__eyebrow">Contrôle automatique</span><strong>' + esc(statusText) + '</strong></div><span class="kpi-integrity__badge">' + (state === "ok" ? "Vérifié" : state === "pending" ? "Chargement" : state === "warning" ? "À vérifier" : "Anomalie") + '</span></div>' +

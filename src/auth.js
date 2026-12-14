@@ -598,13 +598,58 @@
     return next;
   };
 
-  window.crmFlushState = async (key) => { if (cloudSaveQueued.has(key)) await flushCloudSave(key, true); await (queues.get(key) || Promise.resolve()); };
+  window.crmFlushState = async (key) => {
+    const flushed = cloudSaveQueued.has(key) ? await flushCloudSave(key, true) : true;
+    if (flushed === false) return false;
+    const inFlight = queues.get(key);
+    if (inFlight) await inFlight;
+    const pending = readPendingCloudWrites()[key];
+    return !cloudSaveQueued.has(key) && (!pending || pending.userId !== String(currentUser?.id || ""));
+  };
+
+  const kpiCacheScopeStorageKey = "capsule_kpiRowsCacheScope";
+  function currentKpiCacheScope() {
+    const state = window.crmGetLocalState?.() || {};
+    const linked = [
+      ...(Array.isArray(state.employees) ? state.employees : []),
+      ...(Array.isArray(state.archivedEmployees) ? state.archivedEmployees : [])
+    ].map(employee => String(employee?.brokerlinkEmail || employee?.brokerlink_email || employee?.brokerlinkId || "").trim().toLowerCase()).filter(Boolean);
+    return window.ccLppData?.cacheScope?.({
+      userId: currentUser?.id || "",
+      role: currentProfile?.role || "",
+      links: linked
+    }) || "";
+  }
+  function ensureKpiCacheScope(scope) {
+    if (!scope) return false;
+    let previous = "";
+    try { previous = localStorage.getItem(kpiCacheScopeStorageKey) || ""; } catch {}
+    if (previous !== scope) {
+      window.crmKpiRowsCache = [];
+      window.crmKpiRowsCacheScope = scope;
+      window.crmKpiSyncUpdatedAt = null;
+      cloudBase.set("kpiRows", []);
+      try {
+        storedOriginal.call(localStorage, "capsule_kpiRows", "[]");
+        storedOriginal.call(localStorage, "capsule_kpiRowsUpdatedAt", "");
+        storedOriginal.call(localStorage, kpiCacheScopeStorageKey, scope);
+        sessionStorage.removeItem("capsule_kpiRows");
+      } catch (error) {
+        console.warn("CRM KPI cache: l’ancien cache n’a pas pu être nettoyé.", error);
+      }
+      return true;
+    }
+    window.crmKpiRowsCacheScope = scope;
+    return false;
+  }
 
   let kpiRefreshRunning = false, kpiPollStarted = false, kpiLastCheckAt = 0;
   async function refreshRemoteKpiRows(force = false) {
     if (!currentUser || !cloudReady || kpiRefreshRunning) return false;
     const now = Date.now();
-    if (!force && now - kpiLastCheckAt < 120000) return true;
+    const cacheScope = currentKpiCacheScope();
+    const scopeChanged = ensureKpiCacheScope(cacheScope);
+    if (!force && !scopeChanged && now - kpiLastCheckAt < 120000) return true;
     kpiLastCheckAt = now;
     kpiRefreshRunning = true;
     try {
@@ -612,16 +657,26 @@
       if (metaError) throw metaError;
       if (!meta) {
         window.crmKpiRowsCache = [];
+        window.crmKpiRowsCacheScope = cacheScope;
+        cloudBase.set("kpiRows", []);
+        storedOriginal.call(localStorage, "capsule_kpiRows", "[]");
         storedOriginal.call(localStorage, "capsule_kpiRowsUpdatedAt", "");
+        storedOriginal.call(localStorage, kpiCacheScopeStorageKey, cacheScope);
+        try { sessionStorage.removeItem("capsule_kpiRows"); } catch {}
         window.crmKpiSyncUpdatedAt = null;
         window.crmKpiSyncError = "";
         window.dispatchEvent(new Event("cc:kpi-updated"));
         return true;
       }
-      if (!force && Array.isArray(window.crmKpiRowsCache) && meta.updated_at && meta.updated_at === window.crmKpiSyncUpdatedAt) return true;
+      if (!force && !scopeChanged && Array.isArray(window.crmKpiRowsCache) && meta.updated_at && meta.updated_at === window.crmKpiSyncUpdatedAt) return true;
       const { data: record, error } = await client.from("crm_state_secure").select("payload,updated_at").eq("state_key", "kpiRows").maybeSingle();
       if (error) throw error;
       const payload = Array.isArray(record?.payload) ? record.payload : [];
+      const latestScope = currentKpiCacheScope();
+      if (latestScope !== cacheScope) {
+        ensureKpiCacheScope(latestScope);
+        return false;
+      }
       const state = window.crmGetLocalState?.() || {};
       const linked = new Set([
         ...(Array.isArray(state.employees) ? state.employees : []),
@@ -633,10 +688,12 @@
         return email && linked.has(email) && String(row?.date || "") >= "2026-09-01";
       });
       window.crmKpiRowsCache = filtered;
+      window.crmKpiRowsCacheScope = cacheScope;
       window.crmKpiSyncUpdatedAt = record?.updated_at || meta.updated_at || null;
       storedOriginal.call(localStorage, "capsule_kpiRowsUpdatedAt", window.crmKpiSyncUpdatedAt || "");
+      storedOriginal.call(localStorage, kpiCacheScopeStorageKey, cacheScope);
       window.crmKpiSyncError = "";
-      cloudBase.set("kpiRows", payload);
+      cloudBase.set("kpiRows", filtered);
       try {
         storedOriginal.call(localStorage, "capsule_kpiRows", JSON.stringify(filtered));
         try { sessionStorage.removeItem("capsule_kpiRows"); } catch {}
@@ -786,11 +843,13 @@
     }
     const nextVersions = Object.fromEntries(rows.map(row => [row.state_key, row.updated_at || null]));
     storedOriginal.call(localStorage, stateVersionsStorageKey, JSON.stringify(nextVersions));
+    const bootKpiScope = currentKpiCacheScope();
+    const bootKpiScopeChanged = ensureKpiCacheScope(bootKpiScope);
     if (!Array.isArray(window.crmKpiRowsCache)) {
-      let cachedRows = Array.isArray(local.kpiRows) ? local.kpiRows : null;
+      let cachedRows = !bootKpiScopeChanged && Array.isArray(local.kpiRows) ? local.kpiRows : null;
       if (!cachedRows?.length) {
         try {
-          const raw = localStorage.getItem("capsule_kpiRows") || sessionStorage.getItem("capsule_kpiRows") || "";
+          const raw = !bootKpiScopeChanged ? (localStorage.getItem("capsule_kpiRows") || sessionStorage.getItem("capsule_kpiRows") || "") : "";
           const parsed = raw ? JSON.parse(raw) : null;
           if (Array.isArray(parsed) && parsed.length) cachedRows = parsed;
         } catch {}
@@ -2687,13 +2746,21 @@ function setupTaskBoardEnhancements() {
         button.disabled=true;if(status)status.textContent="Enregistrement du lien…";
         try{
           let currentEmployees=[];try{currentEmployees=JSON.parse(localStorage.getItem("capsule_employees")||"[]")}catch{}
-          const selectedId=Number(window.crmSelectedProfileEmployeeId),selected=currentEmployees.find(item=>Number(item.id)===selectedId);
-          if(!selected)throw new Error("Fiche collaborateur introuvable. Rouvre la fiche et réessaie.");
-          const duplicate=currentEmployees.find(item=>Number(item.id)!==selectedId&&String(item.brokerlinkEmail||"").trim().toLowerCase()===email);
+          const selectedId=Number(form.dataset.employeeId),selected=currentEmployees.find(item=>Number(item.id)===selectedId);
+          if(!selected)throw new Error("Fiche collaborateur introuvable. Rouvre-la puis réessaie.");
+          let archivedEmployees=[];try{archivedEmployees=JSON.parse(localStorage.getItem("capsule_archivedEmployees")||"[]")}catch{}
+          const duplicate=[...currentEmployees,...(Array.isArray(archivedEmployees)?archivedEmployees:[])].find(item=>Number(item?.id)!==selectedId&&String(item?.brokerlinkEmail||item?.brokerlink_email||"").trim().toLowerCase()===email);
           if(duplicate)throw new Error("Cette adresse Brokerlink est déjà liée à une autre fiche. Vérifie le compte.");
           selected.brokerlinkEmail=email;
           localStorage.setItem("capsule_employees",JSON.stringify(currentEmployees));
-          const pending=queues.get("employees");if(pending)await pending;
+          if(typeof window.crmFlushState!=="function")throw new Error("La synchronisation CRM n’est pas disponible. Réessaie après rechargement.");
+          const synced=await window.crmFlushState("employees");
+          if(synced!==true)throw new Error("L’adresse n’a pas été confirmée par Supabase. Vérifie la connexion et réessaie.");
+          const cloudEmployees=cloudBase.get("employees"),cloudSaved=Array.isArray(cloudEmployees)?cloudEmployees.find(item=>Number(item?.id)===selectedId):null;
+          if(String(cloudSaved?.brokerlinkEmail||cloudSaved?.brokerlink_email||"").trim().toLowerCase()!==email)throw new Error("Supabase n’a pas confirmé l’adresse sur cette fiche. Vérifie tes droits puis réessaie.");
+          let savedEmployees=[];try{savedEmployees=JSON.parse(localStorage.getItem("capsule_employees")||"[]")}catch{}
+          const saved=savedEmployees.find(item=>Number(item?.id)===selectedId);
+          if(String(saved?.brokerlinkEmail||"").trim().toLowerCase()!==email)throw new Error("La fiche a changé pendant l’enregistrement. Rouvre-la puis réessaie.");
           if(status)status.textContent="E-mail Brokerlink enregistré et synchronisé.";
           card.dataset.signature="";
           renderBrokerlinkEmailCard();
@@ -2706,7 +2773,7 @@ function setupTaskBoardEnhancements() {
     if(card.dataset.signature===signature)return;
     card.dataset.signature=signature;
     const warning=email?"":'<div class="cc-brokerlink-warning" role="alert">E-mail Brokerlink manquant : les KPI, signatures et premières connexions ne pourront pas être associés à cette fiche.</div>';
-    card.innerHTML='<div class="panel-head"><div><div class="panel-title">Lien avec Brokerlink</div><div class="panel-desc">L’adresse e-mail Brokerlink sert à rapprocher les KPI et la première connexion de cette fiche.</div></div></div><div class="cc-brokerlink-body">'+warning+'<form id="ccBrokerlinkEmailForm"><label for="ccBrokerlinkEmailInput">E-mail Brokerlink</label><div class="cc-brokerlink-row"><input id="ccBrokerlinkEmailInput" name="brokerlinkEmail" type="email" autocomplete="email" maxlength="254" required value="'+escapeHtml(email)+'" placeholder="prenom.nom@brokerlink…"><button class="btn primary" type="submit">Enregistrer</button></div><small class="cc-brokerlink-status" aria-live="polite">'+(email?"Adresse liée à cette fiche.":"À renseigner pour activer le rapprochement des données.")+'</small></form></div>';
+    card.innerHTML='<div class="panel-head"><div><div class="panel-title">Lien avec Brokerlink</div><div class="panel-desc">L’adresse e-mail Brokerlink sert à rapprocher les KPI et la première connexion de cette fiche.</div></div></div><div class="cc-brokerlink-body">'+warning+'<form id="ccBrokerlinkEmailForm" data-employee-id="'+employeeId+'"><label for="ccBrokerlinkEmailInput">E-mail Brokerlink</label><div class="cc-brokerlink-row"><input id="ccBrokerlinkEmailInput" name="brokerlinkEmail" type="email" autocomplete="email" maxlength="254" required value="'+escapeHtml(email)+'" placeholder="prenom.nom@brokerlink…"><button class="btn primary" type="submit">Enregistrer</button></div><small class="cc-brokerlink-status" aria-live="polite">'+(email?"Adresse liée à cette fiche.":"À renseigner pour activer le rapprochement des données.")+'</small></form></div>';
   }
   const scheduleCss=document.createElement("style");scheduleCss.textContent=".cc-employee-schedule{grid-column:1/-1!important;background:#211d1d!important;border:1px solid #493d3c!important;color:#f3ecea!important}.cc-employee-schedule .panel-head{margin-bottom:12px}.cc-schedule-form{display:grid;grid-template-columns:minmax(180px,320px) 1fr auto;gap:12px;align-items:end}.cc-schedule-select-label,.cc-schedule-field{display:grid;gap:6px;font-size:10px;font-weight:700;color:#cbbbbb}.cc-schedule-select-label select,.cc-schedule-field input{width:100%;padding:10px;border:1px solid #493d3c;border-radius:8px;background:#292323!important;color:#f3ecea!important;color-scheme:dark;font:inherit}.cc-schedule-select-label option{background:#211d1d!important;color:#f3ecea!important}.cc-schedule-status{font-size:10px;line-height:1.5;color:#cbbbbb}.cc-schedule-dialog-shade{position:fixed;inset:0;z-index:1600;display:grid;place-items:center;padding:18px;background:#000b}.cc-schedule-dialog{width:min(520px,100%);padding:22px;border:1px solid #493d3c;border-radius:16px;background:#211d1d;color:#f3ecea;box-shadow:0 24px 70px #0009}.cc-schedule-dialog h2{margin:0 0 6px;font-size:19px}.cc-schedule-dialog p{margin:0 0 16px;color:#cbbbbb;font-size:11px;line-height:1.5}.cc-schedule-modal-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.cc-schedule-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}.cc-custom-schedule-error{display:block;color:#e59aa3;font-size:10px;margin-top:10px}@media(max-width:760px){.cc-schedule-form{grid-template-columns:1fr}.cc-schedule-form button{width:100%}}";document.head.appendChild(scheduleCss);
   function renderEmployeeScheduleCard() {
