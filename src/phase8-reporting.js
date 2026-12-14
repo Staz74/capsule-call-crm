@@ -22,7 +22,7 @@
   const attendees = new Map();
   let meetings = [], preparations = [], commitments = [], tasks = [], quests = [], selectedId = "", busy = false;
   const initializedPreparations = new Set();
-  let realtimeChannel=null,realtimeRenderTimer=0,phase8ActivationTimer=0,dashboardSnapshotReady=false,dashboardSnapshotPromise=null;
+  let realtimeChannel=null,realtimeRenderTimer=0,phase8ActivationTimer=0,dashboardSnapshotReady=false,dashboardSnapshotPromise=null,lastFullReportLoadAt=0,lastDashboardSnapshotAt=0;
 
   function mountStyle() {
     if ($("#ccPhase8Style")) return;
@@ -57,7 +57,7 @@
         db().from("crm_phase8_commitments").select("id,decision_snapshot,owner_name_snapshot,due_on,status_at_decision,result_at_decision").order("created_at",{ascending:false}).limit(1000)
       ]);
       if(p.error)throw p.error;if(c.error)throw c.error;
-      preparations=p.data||[];commitments=c.data||[];dashboardSnapshotReady=true;
+      preparations=p.data||[];commitments=c.data||[];dashboardSnapshotReady=true;lastDashboardSnapshotAt=Date.now();
       window.dispatchEvent(new Event("cc:phase9-sources-updated"));
       return window.ccPhase8DashboardSnapshot();
     })().finally(()=>{dashboardSnapshotPromise=null});
@@ -80,13 +80,13 @@
       .on("postgres_changes",{event:"*",schema:"public",table:"crm_phase8_commitments"},queueRealtimeRender)
       .subscribe();
   }
-  function refreshVisiblePhase8(){
+  function refreshVisiblePhase8(force=false){
     clearTimeout(phase8ActivationTimer);
     phase8ActivationTimer=window.setTimeout(()=>{
       syncRealtime();
       if(!window.crmCloudIsReady?.())return;
-      if($("#screen-reports.active"))void render();
-      else if($("#screen-dashboard.active")){dashboardSnapshotReady=false;void loadDashboardSnapshot().catch(e=>console.warn("Phase 8 dashboard snapshot:",e));}
+      if($("#screen-reports.active")){if(force||Date.now()-lastFullReportLoadAt>120000)void render();}
+      else if($("#screen-dashboard.active")&&(!dashboardSnapshotReady||Date.now()-lastDashboardSnapshotAt>120000)){dashboardSnapshotReady=false;void loadDashboardSnapshot().catch(e=>console.warn("Phase 8 dashboard snapshot:",e));}
     },0);
   }
   function syncAgendaMirror(m) {
@@ -242,7 +242,7 @@
     const host=reportHost();if(!host||!isPhase8Manager())return;
     if(["rh","responsable_formation"].includes(role())){ $(".report-actions-grid",$("#screen-reports"))?.setAttribute("hidden",""); $("#reportsHistory")?.closest(".panel")?.setAttribute("hidden",""); }
     mountStyle();
-    try{await loadAll();dashboardSnapshotReady=true;const meeting=meetings.find(m=>m.id===selectedId);await loadProfiles();kpiLive=meeting?.kpi_snapshot?.as_of?meeting.kpi_snapshot:await kpiSnapshot();
+    try{await loadAll();dashboardSnapshotReady=true;lastFullReportLoadAt=Date.now();lastDashboardSnapshotAt=lastFullReportLoadAt;const meeting=meetings.find(m=>m.id===selectedId);await loadProfiles();kpiLive=meeting?.kpi_snapshot?.as_of?meeting.kpi_snapshot:await kpiSnapshot();
       const list=meetings.map(m=>'<button class="cc-p8-meeting '+(m.id===selectedId?'is-selected':'')+'" data-p8-select="'+esc(m.id)+'"><span><b>'+esc(meetingLabel(m))+'</b><br><small>'+esc(m.status==="cancelled"?"Annulée":m.status==="completed"?"Compte rendu enregistré":"Réunion de pilotage · hebdomadaire")+'</small></span><span class="cc-p8-pill">'+esc(m.occurrence_no>1?`Semaine ${m.occurrence_no}`:"Première réunion")+'</span></button>').join("");
       host.innerHTML='<div class="cc-p8-card"><div class="cc-p8-head"><div><div class="eyebrow">RÉUNION HEBDOMADAIRE</div><h2>Préparation, décisions et suivi</h2><small>Une seule source pour les préparations, les décisions et les actions liées.</small></div></div><div class="cc-p8-note">Le point quotidien Anna–Myriam est déjà géré dans Tâches & actions. Aucun deuxième compte rendu quotidien n’est créé.</div><div class="cc-p8-list">'+(list||'<div class="cc-p8-empty">Aucune réunion planifiée. La direction peut choisir la date de la première réunion ci-dessous.</div>')+'</div></div>'+agendaForm()+(meeting?meetingView(meeting):""); window.dispatchEvent(new Event("cc:phase9-sources-updated"));
     }catch(error){console.error("Phase 8 reporting:",error);host.innerHTML='<div class="cc-p8-card"><h2>Réunions et reportings</h2><p class="cc-p8-error">Chargement impossible : '+esc(error.message||"erreur de synchronisation")+'</p></div>';}
@@ -304,7 +304,7 @@
   window.ccLoadPhase8DashboardSnapshot = loadDashboardSnapshot;
   function init() {
     const screen=$("#screen-reports");if(!screen||!relevant())return;
-    window.ccOpenPhase8Meeting=(id)=>{selectedId=String(id||"");document.querySelector('#nav [data-page="reports"]')?.click();void render();};
+    window.ccOpenPhase8Meeting=(id)=>{selectedId=String(id||"");document.querySelector('#nav [data-page="reports"]')?.click();};
     document.addEventListener("click",event=>{const item=event.target.closest("[data-agenda-detail]");if(!item)return;const agendaId=item.getAttribute("data-agenda-detail"),meeting=meetings.find(m=>String(m.id)===agendaId||String(m.agenda_event_id)===agendaId||`phase8:${m.series_key}:${m.occurrence_no}`===agendaId);if(!meeting)return;event.preventDefault();event.stopImmediatePropagation();window.ccOpenPhase8Meeting(meeting.id);},true);
     if(["rh","responsable_formation"].includes(role())){$(".report-actions-grid",screen)?.setAttribute("hidden","");$("#reportsHistory")?.closest(".panel")?.setAttribute("hidden","");}
     screen.addEventListener("submit",e=>{handleSubmit(e).catch(err=>{console.error(err);window.crmToast?.(err.message||"Échec de l’enregistrement.");});});
@@ -314,7 +314,7 @@
     reportsScreen&&routeObserver.observe(reportsScreen,{attributes:true,attributeFilter:["class"]});
     dashboardScreen&&routeObserver.observe(dashboardScreen,{attributes:true,attributeFilter:["class"]});
     document.addEventListener("visibilitychange",refreshVisiblePhase8);
-    document.addEventListener("click",event=>{if(event.target.closest('#nav [data-page="reports"]'))window.setTimeout(refreshVisiblePhase8,0)});
+    document.addEventListener("click",event=>{if(event.target.closest('#nav [data-page="reports"]'))window.setTimeout(()=>refreshVisiblePhase8(true),0)});
     window.addEventListener("cc:crm-cloud-ready",refreshVisiblePhase8);
     window.addEventListener("cc:kpi-updated",()=>{if(selectedId)void kpiSnapshot().then(s=>{kpiLive=s;});});
     if(window.crmCloudIsReady?.())refreshVisiblePhase8();
