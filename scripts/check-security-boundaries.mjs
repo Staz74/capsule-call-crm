@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
-const [migration, payroll, auth, phase8, syncMigration, brokerlinkSync] = await Promise.all([
+const [migration, payroll, auth, phase8, syncMigration, brokerlinkSync, index, authVisual, brokerLogo] = await Promise.all([
   read("../supabase/migrations/20261214120000_cc03_module_permission_guards.sql"),
   read("../supabase/functions/payroll-overview/index.ts"),
   read("../src/auth.js"),
   read("../src/phase8-reporting.js"),
   read("../supabase/migrations/20261214121000_cc06_brokerlink_sync_window_lock.sql"),
-  read("../supabase/functions/brokerlink-sync/index.ts")
+  read("../supabase/functions/brokerlink-sync/index.ts"),
+  read("../index.html"),
+  read("../assets/auth-visual.svg"),
+  read("../assets/brokerlink-logo.svg")
 ]);
 
 for (const table of [
@@ -45,4 +48,9 @@ assert.match(syncMigration, /grant execute on function public\.crm_brokerlink_sy
 assert.match(brokerlinkSync, /crm_brokerlink_sync_claim/);
 assert.match(brokerlinkSync, /crm_brokerlink_sync_release/);
 assert.match(brokerlinkSync, /scheduledSyncLock/);
+assert.doesNotMatch(index, /data:image\\/png;base64,/i);
+assert.match(index, /\\.\\/assets\\/auth-visual\\.svg/);
+assert.match(index, /\\.\\/assets\\/brokerlink-logo\\.svg/);
+assert.match(authVisual, /data:image\\/webp;base64,/i);
+assert.match(brokerLogo, /data:image\\/webp;base64,/i);
 console.log("Security boundary, module wiring, and Brokerlink sync guards passed.");
