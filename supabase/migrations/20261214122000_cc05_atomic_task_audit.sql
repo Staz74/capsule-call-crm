@@ -40,8 +40,10 @@ declare
   event_body text;
   changed_fields text[] := array[]::text[];
 begin
-  -- Phase 8 routines already create their event in the same transaction.
-  if new.related_entity_type = 'meeting_preparation' then
+  -- Phase 8 completion writes its own descriptive event after this task update.
+  -- Other preparation-task changes still use the generic atomic audit event.
+  if new.related_entity_type = 'meeting_preparation'
+     and old.status is distinct from new.status and new.status = 'done' then
     return new;
   end if;
 
