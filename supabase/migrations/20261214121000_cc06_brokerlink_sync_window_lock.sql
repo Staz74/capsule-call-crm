@@ -144,7 +144,7 @@ begin
     raise exception 'Brokerlink cron credentials are not configured in Vault';
   end if;
 end;
-$;
+$$;
 
 do $phase11$
 declare
