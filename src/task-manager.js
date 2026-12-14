@@ -25,7 +25,8 @@
   const isCancelled = task => task.status === "cancelled";
   const taskStatuses = {todo:"À faire",in_progress:"En cours",done:"Terminée",cancelled:"Annulée"};
   const priorities = {low:"Basse",normal:"Normale",high:"Haute",urgent:"Urgente"};
-  let tasks=[], structuredTasks=[], assignees=[], selectedFilter="mine", activeTaskId="", loading=false, channel=null, knownRole="", pendingTaskRefresh=false, feedbackRefreshAt=0, feedbackRefreshPromise=null, refreshTimer=0, taskRefreshTimer=0;\n  const pendingMutationIds=new Map();
+  let tasks=[], structuredTasks=[], assignees=[], selectedFilter="mine", activeTaskId="", loading=false, channel=null, knownRole="", pendingTaskRefresh=false, feedbackRefreshAt=0, feedbackRefreshPromise=null, refreshTimer=0, taskRefreshTimer=0;
+  const pendingMutationIds=new Map();
   let uiBound=false, lastCardSignature="";
 
   function setNotice(message="", bad=false) {
@@ -75,7 +76,8 @@
     const signature=list.map(item=>`${item.id}:${item.version}:${item.status}:${item.due_at}:${item.priority}`).join("|");
     if(signature===lastCardSignature)return;
     lastCardSignature=signature;
-    board.querySelectorAll("[data-manager-task]").forEach(node=>node.remove());\n    board.querySelectorAll(".task:not(.cc-manager-task-card)").forEach(node=>node.remove());
+    board.querySelectorAll("[data-manager-task]").forEach(node=>node.remove());
+    board.querySelectorAll(".task:not(.cc-manager-task-card)").forEach(node=>node.remove());
     for(const task of list){
       const lane=laneFor(task); if(!lane)continue;
       const host=lane.querySelector(".cc-task-list")||lane;
@@ -145,33 +147,19 @@
     }catch(error){console.error("Phase 3 task manager:",error);setSync("Synchronisation indisponible");setNotice("Les tâches partagées ne sont pas disponibles pour le moment. Aucune action n’a été considérée comme terminée.",true)}
     finally{loading=false;if(pendingTaskRefresh){pendingTaskRefresh=false;window.setTimeout(()=>void fetchTasks(),250)}}
   }
-  function dateRangeFrom(start,end,rule){
-    const values=[];let day=new Date(`${start}T12:00:00Z`),last=new Date(`${end}T12:00:00Z`),guard=0;
-    const weekdays=Array.isArray(rule.weekdays)?rule.weekdays.map(Number):[1,2,3,4,5];
-    while(day<=last&&guard++<370){
-      const iso=day.toISOString().slice(0,10),weekday=day.getUTCDay();
-      const offset=(Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate())-Date.UTC(new Date(`${start}T12:00:00Z`).getUTCFullYear(),new Date(`${start}T12:00:00Z`).getUTCMonth(),new Date(`${start}T12:00:00Z`).getUTCDate()))/86400000;
-      let due=false;
-      if(rule.frequency==="daily")due=weekdays.includes(weekday);
-      else if(rule.frequency==="weekly")due=weekdays.includes(weekday);
-      else if(rule.frequency==="monthly")due=day.getUTCDate()===Math.min(Math.max(1,Number(rule.month_day)||1),new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth()+1,0)).getUTCDate());
-      if(due&&(offset>0||rule.includeStart))values.push(iso);
-      day.setUTCDate(day.getUTCDate()+1);
-    }
-    return values;
-  }
+
   async function generateRecurrenceOccurrences(){
+    const recurrence=window.ccTaskRecurrence;if(!recurrence)throw new Error("Le calendrier de récurrence n’est pas chargé.");
     const roots=structuredTasks.filter(task=>task.status!=="cancelled"&&task.recurrence_rule?.active&&task.recurrence_rule.frequency&&task.due_at);
     if(!roots.length)return false;
     const userId=String(profile().id||""),now=today(),rows=[];
     for(const root of roots){
       const schedule=root.recurrence_rule;
-      const dates=dateRangeFrom(root.due_at,now,{...schedule,includeStart:false});
+      const dates=recurrence.dateRangeFrom(root.due_at,now,{...schedule,includeStart:false});
       const {data:existingOccurrences,error:occurrenceError}=await supabase().from("crm_manager_tasks").select("due_at").eq("recurrence_root_id",root.id).gte("due_at",root.due_at).lte("due_at",now).limit(370);
       if(occurrenceError)throw occurrenceError;
-      const existingDates=new Set((existingOccurrences||[]).map(item=>item.due_at));
-      for(const due of dates){
-        if(existingDates.has(due))continue;
+      const missingDates=recurrence.missingDates(dates,existingOccurrences||[]);
+      for(const due of missingDates){
         const {recurrence_template,...rootMetadata}=root.metadata||{};
         rows.push({task_type:root.task_type,title:root.title,description:root.description,creator_id:userId,assigned_to_profile_id:root.assigned_to_profile_id,assigned_to_role:root.assigned_to_role,participant_ids:root.participant_ids||[],due_at:due,priority:root.priority,status:"todo",origin:"récurrence",employee_id:root.employee_id,related_entity_type:root.related_entity_type,related_entity_id:root.related_entity_id,source_key:`recurrence:${root.id}:${due}`,recurrence_rule:null,recurrence_root_id:root.id,metadata:{...rootMetadata,recurrence_parent_id:root.id}});
       }

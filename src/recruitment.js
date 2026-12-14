@@ -158,8 +158,26 @@
   async function saveIntake(form){const fd=new FormData(form);const data={intake_date:fd.get("intake_date"),platform:String(fd.get("platform")||"").trim(),campaign_id:fd.get("campaign_id")||null,job_title:String(fd.get("job_title")||"").trim(),applications_received:Number(fd.get("applications_received")),entered_by:profile().id};let result;if(data.campaign_id)result=await db().from("crm_recruitment_intake_daily").upsert(data,{onConflict:"intake_date,platform,campaign_id,job_title"});else{const match=await db().from("crm_recruitment_intake_daily").select("id").eq("intake_date",data.intake_date).eq("platform",data.platform).is("campaign_id",null).eq("job_title",data.job_title).maybeSingle();if(match.error)throw match.error;result=match.data?await db().from("crm_recruitment_intake_daily").update({...data,entered_by:profile().id}).eq("id",match.data.id):await db().from("crm_recruitment_intake_daily").insert(data)}if(result.error)throw result.error;closeDialog();await loadAll();toast("Volume d’acquisition enregistré.")}
   async function createTask(form){const fd=new FormData(form);const who=String(fd.get("assignee")||profile().id),assignee=reviewers.find(x=>String(x.profile_id)===who);if(!assignee)throw new Error("Le responsable choisi n’a plus accès au recrutement.");const participantIds=[...form.elements.participants.selectedOptions].map(x=>x.value);const result=await db().from("crm_manager_tasks").insert({task_type:"recruitment",title:String(fd.get("title")||"").trim(),description:String(fd.get("description")||"").trim(),creator_id:profile().id,assigned_to_profile_id:who,assigned_to_role:assignee.role,participant_ids:participantIds,due_at:fd.get("due_at")||null,priority:"normal",status:"todo",origin:"recruitment",quest_id:fd.get("quest_id")||null,related_entity_type:null,related_entity_id:null,metadata:{}});if(result.error)throw result.error;closeDialog();toast("Action ajoutée au gestionnaire de tâches partagé.");}
   async function viewCv(id){const c=getById(candidates,id);if(!c?.cv_storage_path)return;const result=await db().storage.from("crm-recruitment-private").createSignedUrl(c.cv_storage_path,120);if(result.error)throw result.error;window.open(result.data.signedUrl,"_blank","noopener,noreferrer");}
-  async function handoff(id){const c=getById(candidates,id);if(!c||c.status!=="retained")return;const state=window.crmGetLocalState?.();if(!state||typeof window.crmSetSharedState!=="function"||typeof window.crmFlushState!=="function")throw new Error("La synchronisation du parcours collaborateur n’est pas disponible.");const existing=Array.isArray(state.candidates)?[...state.candidates]:[];const already=existing.find(x=>String(x.sourceCandidateId||"")===String(id));const nextId=Math.max(Date.now(),existing.reduce((n,x)=>Math.max(n,Number(x.id)||0),0)+1);const legacyId=Number(c.legacy_candidate_id)||Number(already?.id)||nextId;if(!already){const name=[c.last_name,c.first_name].filter(Boolean).join(" ").trim();existing.unshift({id:legacyId,sourceCandidateId:id,name,lastName:c.last_name,firstName:c.first_name,email:c.email||"",phone:c.phone||"",whatsapp:"",plannedDate:new Date().toISOString().slice(0,10),discordJoined:"Non renseigné",manager:"À attribuer",initials:name.split(/\s+/).map(x=>x[0]).join("").slice(0,2).toUpperCase(),color:"#40383A",status:"En attente",notes:c.notes||"",role:c.job_title||"Téléprospecteur",createdAt:new Date().toISOString()});window.crmSetSharedState("candidates",existing);await window.crmFlushState("candidates");}const write=await db().from("crm_recruitment_candidates").update({legacy_candidate_id:legacyId}).eq("id",id).select("*").single();if(write.error)throw write.error;
-    closeDialog();toast("Candidat transmis au parcours existant. Anna le retrouve dans Candidats validés.");await loadAll();
+  async function handoff(id){
+    const candidate=getById(candidates,id);
+    if(!candidate||candidate.status!=="retained")return;
+    const state=window.crmGetLocalState?.();
+    if(!state||typeof window.crmSetSharedState!=="function"||typeof window.crmFlushState!=="function")throw new Error("La synchronisation du parcours collaborateur n’est pas disponible.");
+    const handoffHelper=window.ccRecruitmentHandoff;
+    if(!handoffHelper?.transfer)throw new Error("Le raccordement recrutement/onboarding n’est pas chargé.");
+    await handoffHelper.transfer({
+      candidate,
+      legacyCandidates:state.candidates||[],
+      now:Date.now(),
+      persistCandidates:async nextCandidates=>{
+        window.crmSetSharedState("candidates",nextCandidates);
+        await window.crmFlushState("candidates");
+      },
+      saveLink:async legacyId=>{
+        const write=await db().from("crm_recruitment_candidates").update({legacy_candidate_id:legacyId}).eq("id",id).select("*").single();
+        if(write.error)throw write.error;
+      }
+    });
   }
   async function changeStatus(id,status){let q=await db().from("crm_recruitment_candidates").update({status}).eq("id",id);if(q.error)throw q.error;await loadAll();if(status==="retained")await handoff(id);else toast(`Statut : ${statusNames[status]}.`)}
   async function changeInterview(id,status){const i=getById(interviews,id);if(!i)return;let q=await db().from("crm_recruitment_interviews").update({status}).eq("id",id).select("*").single();if(q.error)throw q.error;updateSharedAgenda(q.data);await window.crmFlushState?.("meetings");if(status==="completed"||["no_show","postponed","cancelled"].includes(status)){const nextStatus=status==="completed"?"interview_done":"preselected";const candidate=await db().from("crm_recruitment_candidates").update({status:nextStatus}).eq("id",i.candidate_id).eq("status","interview_scheduled");if(candidate.error)throw candidate.error}closeDialog();await loadAll()}
