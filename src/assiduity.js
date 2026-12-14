@@ -17,7 +17,7 @@
     calls: ["appels", "calls", "nb_appels", "nb_call", "total_calls", "total"],
     responded: ["contacts", "contacts_joints", "repondues", "fiches_repondues", "answered", "leads_answered", "appels_repondus"],
     appointments: ["rdv_pris", "rendez_vous", "appointments", "appts", "appointment_count"],
-    validated: ["valides", "validated", "fiches_valides", "leads_valides", "signatures_confirmees", "signatures_lca", "ouvertures_lpp"],
+    validated: ["valides", "validated", "fiches_valides", "leads_valides", "signatures_confirmees", "ouvertures_lpp", "signatures_lpp"],
     attended: ["rdv_honores", "rendez_vous_honores", "appointments_attended", "honored_appts"],
     noShowCount: ["no_show_count", "noshow_count", "no_shows", "absences_rdv"],
     noShowRate: ["no_show", "no_show_rate", "taux_no_show", "noshow_rate", "no_show_percent"],
@@ -63,6 +63,14 @@
     rows.forEach((row) => {
       const value = numeric(field(row, candidates));
       if (value !== null) { found = true; sum += value; }
+    });
+    return found ? sum : null;
+  };
+  const sumLppOpenings = (rows) => {
+    let found = false, sum = 0;
+    rows.forEach((row) => {
+      const value = window.ccLppData?.openingValue?.(row);
+      if (value !== null && value !== undefined) { found = true; sum += value; }
     });
     return found ? sum : null;
   };
@@ -141,7 +149,7 @@
       loginCandidates.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || a.time.localeCompare(b.time));
       const calls = sumField(matchingKpis, aliases.calls);
       const responded = sumField(matchingKpis, aliases.responded);
-      const validated = sumField(matchingKpis, aliases.validated);
+      const validated = sumLppOpenings(matchingKpis);
       const appointments = sumField(matchingKpis, aliases.appointments);
       const attended = sumField(matchingKpis, aliases.attended);
       const noShowCount = sumField(matchingKpis, aliases.noShowCount);
