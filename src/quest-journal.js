@@ -20,6 +20,8 @@
   const mainTitle = q => q.title || "Quête principale";
   const linkKind = t => ({task:"Tâche",quality_observation:"Écoute",training:"Formation",meeting:"Réunion",report:"Rapport",employee:"Collaborateur"}[t]||t);
   let quests=[], mappings=[], links=[], events=[], objectives=[], sourceTasks=[], monthlyTargets=[], xpLedger=[], selectedMain="", sourceWarning="", busy=false, channel=null, refreshTimer=0, questDashboardReady=false, questDashboardLoadPromise=null, journalLoadPromise=null, questDashboardRetryAfter=0;
+  let operationalSources=null,operationalSourcesAt=0,operationalSourcesMonth="",operationalLoadPromise=null,operationalSourcesVersion=0;
+  const operationalLoader=window.ccQuestOperationalProgress?.createLoader({ttlMs:60000});
 
   function injectStyle(){
     if($("#ccQuestJournalCss"))return;
@@ -30,7 +32,7 @@
       .qj-main-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:11px;margin:12px 0 18px}
       .qj-main{background:linear-gradient(145deg,#302a29,#252220);border:1px solid var(--q-line);border-radius:13px;padding:14px;cursor:pointer;transition:border-color .15s,transform .15s;min-width:0}
       .qj-main:hover,.qj-main.selected{border-color:#c18d9a;transform:translateY(-1px)}.qj-main-head{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.qj-main h3{font-size:14px;line-height:1.35;margin:0;color:#f2e9e5}.qj-main p{font-size:10px;line-height:1.55;color:var(--q-muted);margin:8px 0}
-      .qj-kpi{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:9px 0}.qj-kpi>div{background:#211f1d;border:1px solid #3f3935;border-radius:9px;padding:8px}.qj-kpi small{display:block;font-size:9px;color:var(--q-muted);margin-bottom:4px}.qj-kpi b{font-size:11px;color:#f1e7e3}
+      .qj-kpi{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:9px 0}.qj-kpi>div{background:#211f1d;border:1px solid #3f3935;border-radius:9px;padding:8px}.qj-kpi small{display:block;font-size:9px;color:var(--q-muted);margin-bottom:4px}.qj-kpi b{font-size:11px;color:#f1e7e3}.qj-kpi .qj-op-detail{margin:5px 0 0;font-size:9px;line-height:1.35}.qj-kpi .qj-op-loading{color:#e4c38d}.qj-kpi .qj-op-unavailable{color:#e0b7bd}.qj-kpi .qj-op-available,.qj-kpi .qj-op-partial{color:#b7d5c0}
       .qj-xp-line{display:flex;align-items:center;gap:9px;margin:10px 0 4px}.qj-xp-line span{font-size:9px;color:var(--q-muted);white-space:nowrap}.qj-bar{height:6px;border-radius:999px;background:#49413d;overflow:hidden;flex:1}.qj-bar i{display:block;height:100%;background:linear-gradient(90deg,#a87482,#efc3cc);border-radius:999px}
       .qj-panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--q-line)}.qj-panel-head h2{font-size:14px;color:#f4ece7;margin:0}.qj-filters{display:flex;gap:8px;flex-wrap:wrap;padding:11px 15px;border-bottom:1px solid var(--q-line)}.qj-filters select{background:#302c29;color:#eee5df;border:1px solid #514943;border-radius:8px;padding:8px;font:inherit;font-size:10px}
       .qj-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:9px;padding:12px}.qj-side{background:#292624;border:1px solid #49413c;border-radius:11px;padding:11px 12px;cursor:pointer}.qj-side:hover{border-color:#bb8794}.qj-side h3{font-size:12px;color:#f1e8e3;margin:7px 0}.qj-side p{font-size:10px;color:var(--q-muted);line-height:1.45;margin:5px 0}.qj-side-meta{display:flex;gap:7px;flex-wrap:wrap;font-size:9px;color:var(--q-muted)}
@@ -78,12 +80,84 @@
   }
   function mainProgress(q){const xp=Number(q.xp_total)||0,level=levelAt(xp),start=levelStart(level),next=levelStart(level+1);return {xp,level,start,next,percent:Math.max(0,Math.min(100,(xp-start)/(next-start)*100))}}
   function monthlyXp(q){const month=dateKey(new Date()),target=monthlyTargets.find(x=>x.quest_id===q.id&&x.target_month===month+"-01"),earned=xpLedger.filter(x=>x.parent_quest_id===q.id&&dateKey(new Date(x.awarded_at))===month).reduce((sum,x)=>sum+(Number(x.awarded_xp)||0),0);return {month,target:Number(target?.target_xp)||0,earned}}
+  function invalidateOperationalSources(){
+    operationalSourcesVersion++;
+    operationalLoader?.invalidate(dateKey(new Date()));
+    window.ccPhase8DashboardSources?.invalidateAppointmentPeriod?.();
+    operationalSources=null;operationalSourcesAt=0;
+  }
+  function operationalTarget(rows,metric){return rows.find(item=>item.metric_key===metric)||null;}
+  function currentKpiPeriod(){
+    const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+    const context=window.crmPerformanceContext?.()||{},state=window.crmGetLocalState?.()||{};
+    const rows=(Array.isArray(window.crmKpiRowsCache)?window.crmKpiRowsCache:Array.isArray(state.kpiRows)?state.kpiRows:Array.isArray(context.kpiRows)?context.kpiRows:[])
+      .filter(item=>item?.source==="brokerlink-api"&&/^\d{4}-\d{2}-\d{2}$/.test(String(item.date||""))&&String(item.date)<today);
+    const stamp=window.crmKpiSyncUpdatedAt?new Date(window.crmKpiSyncUpdatedAt):null;
+    const fresh=stamp&&Number.isFinite(stamp.getTime())&&Date.now()-stamp.getTime()<30*60*1000;
+    const latest=rows.map(item=>String(item.date)).sort().at(-1)||"";
+    return {today,start:today.slice(0,7)+"-01",end:fresh&&latest.startsWith(today.slice(0,7))?latest:"",context};
+  }
+  async function fetchOperationalSources(monthKey){
+    const period=currentKpiPeriod(),api=window.ccPhase8DashboardSources;
+    const base={periodKey:monthKey,period:period.start+" → "+(period.end||"dernier jour travaillé confirmé"),rates:{},stability:null};
+    try{base.stability=window.ccPhase9QuestStabilitySnapshot?.()||null}catch{}
+    if(!api?.appointmentPeriod||!api?.appointmentTotals||!api?.activeCallersForPeriod){
+      base.error="La source partagée des rendez-vous n’est pas chargée.";
+      return base;
+    }
+    if(!period.end){
+      base.error="Aucune dernière journée du mois confirmée par une synchronisation récente.";
+      return base;
+    }
+    try{
+      const employees=api.activeCallersForPeriod(period.context,period.start,period.end);
+      const data=await api.appointmentPeriod(period.start,period.end);
+      const totals=api.appointmentTotals(data,employees,period.start,period.end);
+      base.rates={
+        presence:{complete:totals.complete,value:totals.presence_rate,reason:totals.reason},
+        transformation:{complete:totals.complete,value:totals.signature_rate,reason:totals.reason}
+      };
+      if(!totals.complete)base.error=totals.reason||"Les données rendez-vous sont incomplètes.";
+    }catch(error){base.error="Lecture des KPI rendez-vous impossible : "+String(error?.message||error).slice(0,140)}
+    return base;
+  }
+  function ensureOperationalSources(){
+    const screen=$("#screen-quests");
+    if(!operationalLoader||!opsRoles.includes(role())||!screen?.classList.contains("active")||document.visibilityState==="hidden")return;
+    const monthKey=dateKey(new Date());
+    if(operationalSources&&operationalSourcesMonth===monthKey&&Date.now()-operationalSourcesAt<60000)return;
+    if(operationalLoadPromise)return;
+    const requestVersion=operationalSourcesVersion;
+    operationalLoadPromise=operationalLoader.load(monthKey,()=>fetchOperationalSources(monthKey)).then(value=>{
+      if(requestVersion!==operationalSourcesVersion)return;
+      operationalSources=value;operationalSourcesMonth=monthKey;operationalSourcesAt=Date.now();
+      if($("#ccQuestJournal")&&window.crmCanPage?.("quests"))render();
+    }).catch(error=>{
+      if(requestVersion!==operationalSourcesVersion)return;
+      operationalSources={periodKey:monthKey,error:"Lecture des KPI impossible : "+String(error?.message||error).slice(0,140)};
+      operationalSourcesMonth=monthKey;operationalSourcesAt=Date.now();
+      if($("#ccQuestJournal")&&window.crmCanPage?.("quests"))render();
+    }).finally(()=>{operationalLoadPromise=null;if(requestVersion!==operationalSourcesVersion)ensureOperationalSources()});
+  }
+  function questOperationalDisplay(q,objectiveRows){
+    const helper=window.ccQuestOperationalProgress;
+    if(!helper?.forQuest)return {status:"unavailable",value:"Indisponible",detail:"Le calcul opérationnel n’est pas chargé."};
+    const transformation=operationalTarget(objectiveRows,"transformation_rate");
+    const targets={
+      presence:operationalTarget(objectiveRows,"presence_rate"),
+      transformation:transformation?{...transformation,target_note:transformation.target_note||q.objective}:{target_note:q.objective},
+      master:operationalTarget(objectiveRows,"master_team")
+    };
+    const sources=operationalSources?{...operationalSources,targets}:{loading:opsRoles.includes(role()),targets};
+    return helper.forQuest(q.stable_key,sources);
+  }
   function scopeLabel(scope){return scope==="recruitment"?"Recrutement":"Opérations"}
   function mainCard(q){
     const children=quests.filter(x=>x.parent_quest_id===q.id),active=children.filter(x=>x.status==="active").length,late=children.filter(x=>x.status==="active"&&x.due_at&&new Date(x.due_at)<new Date()).length,p=mainProgress(q),objectiveRows=objectivesFor(q);
     const targets=objectiveRows.length?objectiveRows.map(o=>`${esc(o.title)} : ${o.target_value==null?"cible non chiffrée":`${esc(o.target_value)} ${esc(o.unit||"")}`}`).join(" · "):esc(q.objective||"Critère en cours de définition");
     const monthly=monthlyXp(q),monthlyText=monthly.target?`${monthly.earned.toLocaleString("fr-FR")} / ${monthly.target.toLocaleString("fr-FR")} XP · ${monthly.month}`:`Non défini · ${monthly.month}`;
-    return `<article class="qj-main ${q.id===selectedMain?"selected":""}" data-q-main="${q.id}"><div class="qj-main-head"><div><h3>${esc(mainTitle(q))}</h3><span class="qj-muted">${scopeLabel(q.scope)}</span></div><span class="qj-tag">Niveau ${p.level}</span></div><p>${esc(q.objective||q.description||"")}</p><div class="qj-kpi"><div><small>Objectif et cible</small><b>${targets}</b></div><div><small>Résultat opérationnel actuel</small><b>${objectiveRows.length?"Cible définie · résultat courant non calculé dans le Journal":"Aucune source opérationnelle reliée · résultat non calculé"}</b></div><div><small>Quêtes annexes actives</small><b>${active}${late?` · <span class="qj-overdue">${late} en retard</span>`:""}</b></div><div><small>XP cumulés</small><b>${p.xp.toLocaleString("fr-FR")} XP</b></div><div><small>Objectif XP du mois</small><b>${monthlyText}</b></div></div><div class="qj-xp-line"><span>${p.xp-startLabel(p.start)} / ${p.next-p.start} XP vers niveau ${p.level+1}</span><div class="qj-bar"><i style="width:${p.percent}%"></i></div><span>${Math.round(p.percent)}%</span></div><small class="qj-muted">Les KPI et les XP sont deux mesures distinctes.</small></article>`;
+    const op=questOperationalDisplay(q,objectiveRows);
+    return `<article class="qj-main ${q.id===selectedMain?"selected":""}" data-q-main="${q.id}"><div class="qj-main-head"><div><h3>${esc(mainTitle(q))}</h3><span class="qj-muted">${scopeLabel(q.scope)}</span></div><span class="qj-tag">Niveau ${p.level}</span></div><p>${esc(q.objective||q.description||"")}</p><div class="qj-kpi"><div><small>Objectif et cible</small><b>${targets}</b></div><div><small>Résultat opérationnel actuel</small><b class="qj-op-value qj-op-${op.status}">${esc(op.value)}</b><small class="qj-op-detail">${esc(op.detail)}</small></div><div><small>Quêtes annexes actives</small><b>${active}${late?` · <span class="qj-overdue">${late} en retard</span>`:""}</b></div><div><small>XP cumulés</small><b>${p.xp.toLocaleString("fr-FR")} XP</b></div><div><small>Objectif XP du mois</small><b>${monthlyText}</b></div></div><div class="qj-xp-line"><span>${p.xp-startLabel(p.start)} / ${p.next-p.start} XP vers niveau ${p.level+1}</span><div class="qj-bar"><i style="width:${p.percent}%"></i></div><span>${Math.round(p.percent)}%</span></div><small class="qj-muted">Les KPI et les XP sont deux mesures distinctes.</small></article>`;
   }
   function startLabel(v){return v.toLocaleString("fr-FR")}
   function sideCard(q){
@@ -91,6 +165,7 @@
     return `<article class="qj-side" data-q-side="${q.id}"><div class="qj-side-meta"><span class="qj-tag ${late||soon?"orange":""}">${esc(categoryNames[q.category]||"Initiative")}</span><span>${esc(originNames[q.origin]||q.origin)}</span><span>${esc(statusNames[q.status]||q.status)}</span></div><h3>${esc(q.title)}</h3><p>${esc(q.description||q.objective||"")}</p><div class="qj-side-meta"><span>↗ ${esc(m?.title||"Sans parent")}</span><span>Échéance : ${q.due_at?localDate(q.due_at):"Non définie"}</span><span>${n} lien${n===1?"":"s"}</span>${late?`<b class="qj-overdue">En retard</b>`:soon?`<b class="qj-overdue">Échéance sous 48 h</b>`:""}<span>${Number(q.xp_reward)||0} XP possibles</span></div>${group?`<p class="qj-muted">Catégorie d’écoute : ${esc(group)}</p>`:""}</article>`;
   }
   function render(){
+    ensureOperationalSources();
     injectStyle();const host=$("#ccQuestJournal");if(!host)return;
     if(!window.crmCanPage?.("quests")){host.innerHTML="<div class='qj-empty'>Tu n’as pas accès au Journal de quêtes.</div>";return}
     const visible=quests.filter(q=>q.quest_type==="side"&&(q.parent_quest_id===selectedMain||!selectedMain));
@@ -110,7 +185,7 @@
       <section class="panel" style="margin-top:13px"><div class="qj-panel-head"><h2>Historique des validations et actions</h2><span class="qj-muted">Conservé par quête · aucune tâche quotidienne ne donne d’XP</span></div><div class="qj-list">${events.length?events.map(e=>`<div class="qj-block"><h4>${esc(e.event_type.replaceAll("_"," "))} · ${localDate(e.created_at)}</h4><div class="qj-muted">${esc(e.body||"")}</div></div>`).join(""):`<div class="qj-empty">L’historique apparaîtra ici dès qu’une action sera enregistrée.</div>`}</div></section>`;
     host.querySelectorAll("[data-q-main]").forEach(el=>el.onclick=()=>void openMain(el.dataset.qMain));
     host.querySelectorAll("[data-q-side]").forEach(el=>el.onclick=()=>void openQuest(el.dataset.qSide));
-    host.querySelector("[data-q-refresh]")?.addEventListener("click",()=>void load().catch(showError));
+    host.querySelector("[data-q-refresh]")?.addEventListener("click",()=>{invalidateOperationalSources();void load().catch(showError)});
     host.querySelector("[data-q-create]")?.addEventListener("click",()=>void createSideForm());
     host.querySelector("[data-q-main-create]")?.addEventListener("click",()=>void createMainForm());
     host.querySelectorAll("[data-q-map]").forEach(select=>select.addEventListener("change",()=>void saveMapping(select)));
@@ -251,6 +326,7 @@
   };
   window.ccRenderQuestJournal=()=>void load().catch(err=>{showError(err);const host=$("#ccQuestJournal");if(host)host.innerHTML=`<div class="qj-empty">Le journal n’a pas pu se charger. <button class="btn" data-q-retry>Réessayer</button><div>${esc(err?.message||"")}</div></div>`;host?.querySelector("[data-q-retry]")?.addEventListener("click",()=>window.ccRenderQuestJournal())});
   window.addEventListener("cc:crm-cloud-ready",()=>{if(window.crmCanPage?.("quests"))void load().catch(showError)});
+  window.addEventListener("cc:kpi-updated",()=>{invalidateOperationalSources();if($("#screen-quests.active")&&window.crmCanPage?.("quests"))render();});
   document.addEventListener("click",event=>{if(event.target.closest('[data-page="quests"]'))window.setTimeout(()=>window.ccRenderQuestJournal?.(),0)});
   const setupRealtime=()=>{
     const client=db(),screen=$("#screen-quests"),visible=!!screen?.classList.contains("active")&&document.visibilityState!=="hidden"&&window.crmCanPage?.("quests")&&window.crmCloudIsReady?.();
