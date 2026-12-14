@@ -37,7 +37,7 @@ begin
     where private.crm_brokerlink_sync_lock.locked_until <= now()
   returning token into v_token;
   return v_token;
-end
+end;
 $function$;
 
 create or replace function public.crm_brokerlink_sync_release(p_token uuid)
@@ -57,7 +57,7 @@ begin
    where lock_key = 'scheduled' and token = p_token;
   released := found;
   return released;
-end
+end;
 $function$;
 revoke all on function public.crm_brokerlink_sync_claim(integer) from public, anon, authenticated;
 revoke all on function public.crm_brokerlink_sync_release(uuid) from public, anon, authenticated;
@@ -71,8 +71,8 @@ begin
      or not exists (select 1 from vault.secrets where name = 'capsule_brokerlink_publishable_key') then
     raise exception 'Brokerlink cron credentials are not configured in Vault';
   end if;
-end
-$$;
+end;
+$;
 
 do $phase11$
 declare
@@ -100,5 +100,5 @@ begin
       );
     $job$
   );
-end
+end;
 $phase11$;
