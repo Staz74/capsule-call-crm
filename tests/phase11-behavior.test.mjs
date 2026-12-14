@@ -21,31 +21,71 @@ test("replaying recurrence generation skips dates that already exist",()=>{
   assert.deepEqual(recurrence.missingDates(dates,dates),[]);
 });
 
-test("retained candidate handoff creates one onboarding record",()=>{
+test("retained candidate handoff persists onboarding before linking",async()=>{
   const candidate={id:"candidate-fixture-1",status:"retained",first_name:"Test",last_name:"Candidate",job_title:"Téléprospecteur"};
-  const first=handoff.prepare(candidate,[],Date.parse("2026-12-14T12:00:00Z"));
-  assert.equal(first.created,true);
-  assert.equal(first.candidates.length,1);
-  assert.equal(first.candidate.sourceCandidateId,candidate.id);
-  assert.equal(first.candidate.status,"En attente");
+  const calls=[];
+  const saved=await handoff.transfer({
+    candidate,legacyCandidates:[],now:Date.parse("2026-12-14T12:00:00Z"),
+    persistCandidates:async rows=>{calls.push("persist");assert.equal(rows.length,1)},
+    saveLink:async id=>{calls.push("link");assert.ok(id>0)}
+  });
+  assert.equal(saved.created,true);
+  assert.equal(saved.candidate.sourceCandidateId,candidate.id);
+  assert.deepEqual(calls,["persist","link"]);
 });
 
-test("handoff retry after state save reuses the same onboarding row and id",()=>{
+test("handoff retries after a link failure without duplicating the onboarding record",async()=>{
   const candidate={id:"candidate-fixture-2",status:"retained",first_name:"Test",last_name:"Retry"};
   const now=Date.parse("2026-12-14T12:00:00Z");
-  const first=handoff.prepare(candidate,[],now);
-  const retry=handoff.prepare(candidate,first.candidates,now+5000);
+  let candidates=[],persistCount=0,linkCount=0;
+  await assert.rejects(handoff.transfer({
+    candidate,legacyCandidates:candidates,now,
+    persistCandidates:async rows=>{persistCount++;candidates=rows},
+    saveLink:async()=>{linkCount++;throw new Error("simulated network failure")}
+  }),/simulated network failure/);
+  const retry=await handoff.transfer({
+    candidate,legacyCandidates:candidates,now:now+5000,
+    persistCandidates:async rows=>{persistCount++;candidates=rows},
+    saveLink:async id=>{linkCount++;assert.equal(id,candidates[0].id)}
+  });
   assert.equal(retry.created,false);
-  assert.equal(retry.legacyId,first.legacyId);
   assert.equal(retry.candidates.length,1);
+  assert.equal(persistCount,1);
+  assert.equal(linkCount,2);
 });
 
-test("handoff links an existing onboarding row without duplicating it",()=>{
-  const candidate={id:"candidate-fixture-3",status:"retained",legacy_candidate_id:42};
+test("failed onboarding persistence never writes a dangling candidate link",async()=>{
+  const candidate={id:"candidate-fixture-3",status:"retained",first_name:"Test",last_name:"Failure"};
+  let linkCount=0;
+  await assert.rejects(handoff.transfer({
+    candidate,legacyCandidates:[],persistCandidates:async()=>{throw new Error("state flush failed")},
+    saveLink:async()=>{linkCount++}
+  }),/state flush failed/);
+  assert.equal(linkCount,0);
+});
+
+test("handoff links an existing onboarding row without duplicating it",async()=>{
+  const candidate={id:"candidate-fixture-4",status:"retained",legacy_candidate_id:42};
   const existing=[{id:42,sourceCandidateId:candidate.id,name:"Fixture"}];
-  const result=handoff.prepare(candidate,existing,Date.parse("2026-12-14T12:00:00Z"));
+  let persistCount=0,linkedId=0;
+  const result=await handoff.transfer({
+    candidate,legacyCandidates:existing,now:Date.parse("2026-12-14T12:00:00Z"),
+    persistCandidates:async()=>{persistCount++},saveLink:async id=>{linkedId=id}
+  });
   assert.equal(result.created,false);
   assert.equal(result.legacyId,42);
   assert.equal(result.candidates.length,1);
   assert.equal(result.candidate,existing[0]);
+  assert.equal(persistCount,0);
+  assert.equal(linkedId,42);
+});
+
+test("a non-retained candidate is not transferred",async()=>{
+  let called=false;
+  const result=await handoff.transfer({
+    candidate:{id:"candidate-fixture-5",status:"interview"},legacyCandidates:[],
+    persistCandidates:async()=>{},saveLink:async()=>{called=true}
+  });
+  assert.equal(result,null);
+  assert.equal(called,false);
 });
