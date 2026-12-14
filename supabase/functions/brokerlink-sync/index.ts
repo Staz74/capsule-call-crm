@@ -362,7 +362,8 @@ Deno.serve(async (request: Request) => {
         ok: true, coveredFrom: syncMetadata?.covered_from || from, coveredTo: syncMetadata?.covered_to || to,
         sourceRows: appointmentStats.sourceRows, lppRows: records.length,
         changedRows: changedRecords.length, otherCampaignRows: appointmentStats.otherCampaignRows,
-        unmappedCallers: appointmentStats.unmapped_callers, unmappedCounselors: syncMetadata?.unmapped_counselors,
+        unmappedCallers: appointmentStats.missingCaller + appointmentStats.unmappedCaller,
+        unmappedCounselors: appointmentStats.missingCounselor + appointmentStats.unmappedCounselor,
       };
     } catch (appointmentError) {
       const message = appointmentError instanceof Error ? appointmentError.message : "Erreur de synchronisation appointments.";
