@@ -97,6 +97,18 @@ begin
   where e.task_id = v_task_id and e.request_id = update_request and e.event_type = 'completed';
   if event_count <> 1 then raise exception 'Completion event missing or duplicated'; end if;
 
+  failed := false;
+  begin
+    update public.crm_manager_tasks
+    set title='duplicate retry', version=version+1, audit_request_id=update_request
+    where id=v_task_id;
+  exception when unique_violation then
+    failed := true;
+  end;
+  if not failed then raise exception 'A repeated task mutation was not stopped by its request id'; end if;
+  select title into current_title from public.crm_manager_tasks where id=v_task_id;
+  if current_title <> 'fixture task' then raise exception 'Repeated task mutation changed state twice'; end if;
+
   update public.crm_manager_tasks
   set title='stale write', version=version+1, audit_request_id=gen_random_uuid()
   where id=v_task_id and version=1;
