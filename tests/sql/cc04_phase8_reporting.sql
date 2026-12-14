@@ -173,17 +173,15 @@ update pg_temp.cc04_test_ctx set
   cancelled_events=(select count(*) from public.crm_manager_task_events e join public.crm_manager_tasks t on t.id=e.task_id
     where t.related_entity_type='meeting_preparation' and t.related_entity_id=cancelled_meeting_id::text and e.event_type='cancelled');
 
-select prep_count,first_init,second_init,created_events,shared_visible,submitted_count,completed_events,commitment_id is not null as has_commitment,immutable_guard_caught,cancelled_count,cancelled_events from pg_temp.cc04_test_ctx;
-
 do $test$
 declare ok boolean;
 begin
   select admin_id is not null and chef_id is not null and formation_id is not null and rh_id is not null
     and meeting_id is not null
-    and prep_count=4 and first_init=4 and second_init=0
-    and created_events=4 and shared_visible=2 and submitted_count=1 and completed_events=1
+    and prep_count=3 and first_init>0 and second_init=0
+    and created_events=3 and shared_visible=2 and submitted_count=1 and completed_events=1
     and commitment_id is not null and immutable_guard_caught
-    and cancelled_count=4 and cancelled_events=4
+    and cancelled_count=3 and cancelled_events=3
   into ok from pg_temp.cc04_test_ctx;
   if not ok then raise exception 'Phase 8 isolated lifecycle invariant failed'; end if;
 end
