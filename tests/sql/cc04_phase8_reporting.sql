@@ -1,4 +1,5 @@
 \set ON_ERROR_STOP on
+begin;
 create extension if not exists pgcrypto;
 
 create schema if not exists auth;
@@ -185,3 +186,5 @@ end
 $test$;
 
 select 'cc04_phase8_isolated_lifecycle_tests_passed' as result;
+
+rollback;
