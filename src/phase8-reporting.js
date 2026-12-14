@@ -299,7 +299,8 @@
     if(button.hasAttribute("data-p8-cancel")){if(!confirm("Annuler cette séance ? L’historique et les décisions seront conservés."))return;const {error}=await db().from("crm_phase8_meetings").update({status:"cancelled",updated_by:profile().id}).eq("id",selectedId);if(error)throw error;await render();return;}
     if(button.hasAttribute("data-p8-reschedule")){const m=meetings.find(x=>x.id===selectedId),zone=m?.time_zone||"Europe/Zurich",parts=localParts(new Date(m.scheduled_at),zone),defDate=`${parts.year}-${String(parts.month).padStart(2,"0")}-${String(parts.day).padStart(2,"0")}`,defTime=`${String(parts.hour).padStart(2,"0")}:${String(parts.minute).padStart(2,"0")}`;const date=prompt("Nouvelle date de la réunion (AAAA-MM-JJ)",defDate);if(!date)return;const time=prompt("Nouvelle heure (HH:MM)",defTime);if(!time)return;const [y,mo,d]=date.split("-").map(Number),[h,mi]=time.split(":").map(Number),at=instantInZone(y,mo,d,h,mi,zone);if(Number.isNaN(at.getTime()))return;const {error}=await db().from("crm_phase8_meetings").update({scheduled_at:at.toISOString(),status:"rescheduled",updated_by:profile().id}).eq("id",selectedId);if(error)throw error;syncAgendaMirror({...m,scheduled_at:at.toISOString(),status:"rescheduled"});await render();return;}
   }
-  window.ccPhase8DashboardSources = { dailyTotals, appointmentPeriod, appointmentTotals, officialTargets, activeCallersForPeriod };
+  function invalidateAppointmentPeriod(start,end){if(start&&end)appointmentPeriodCache.delete(start+"|"+end);else appointmentPeriodCache.clear();}
+  window.ccPhase8DashboardSources = { dailyTotals, appointmentPeriod, appointmentTotals, officialTargets, activeCallersForPeriod, invalidateAppointmentPeriod };
   window.ccPhase8DashboardSnapshot = () => ({ meetings, preparations, commitments });
   window.ccLoadPhase8DashboardSnapshot = loadDashboardSnapshot;
   function init() {
