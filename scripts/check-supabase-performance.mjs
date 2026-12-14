@@ -33,5 +33,5 @@ assert.match(migration, /return null;/, "empty retention schedule skips the Edge
 assert.match(migration, /interval '72 hours'/, "retention eligibility remains 72 hours");
 assert.doesNotMatch(migration, /\b(delete|truncate|drop)\b/i, "migration must not delete data or schema");
 assert.match(archiveIndex, /create index if not exists brokerlink_kpi_archive_email_date_idx/i, "archive lookup index is included");
-assert.match(archiveIndex, /on private\\.brokerlink_kpi_archive \\(brokerlink_email, stat_date\\)/i, "archive index matches the linked-email/date filter");
+assert.ok(archiveIndex.includes("on private.brokerlink_kpi_archive (brokerlink_email, stat_date)"), "archive index matches the linked-email/date filter");
 console.log("Phase 11 static guardrails: passed");
