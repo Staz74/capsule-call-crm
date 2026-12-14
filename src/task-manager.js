@@ -184,7 +184,7 @@
   }
   async function addEvent(taskId,eventType,body="",payload={}){
     const {error}=await supabase().from("crm_manager_task_events").insert({task_id:taskId,actor_id:profile().id,event_type:eventType,body:String(body||""),payload});
-    if(error)throw error;
+    if(error&&!(eventType==="checklist"&&error.code==="23505"))throw error;
   }
   function modalShell(title,body,buttons=""){
     let modal=$("#ccTaskManagerModal");
@@ -308,7 +308,7 @@
     const participantNames=(task.participant_ids||[]).map(id=>assignees.find(person=>String(person.profile_id)===String(id))?.display_name||"Participant").join(", ");
     const files=Array.isArray(task.metadata?.attachments)?task.metadata.attachments:[];
     const fileRows=files.map((file,index)=>`<div class="cc-manager-file"><span>${esc(file.name)}</span><button type="button" data-task-file="${index}">Ouvrir</button></div>`).join("");
-    const history=events.map(item=>`<div class="cc-manager-event"><b>${esc(item.event_type==="comment"?"Commentaire":item.event_type)}</b><span>${esc(item.body||"")}</span><small>${esc(new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Zurich",dateStyle:"short",timeStyle:"short"}).format(new Date(item.created_at)))}</small></div>`).join("");
+    const eventLabels={comment:"Commentaire",created:"Création",transferred:"Transfert",status:"Statut",due_date:"Échéance",priority:"Priorité",completed:"Terminée",reopened:"Réouverte",cancelled:"Annulée",checklist:"Contrôle",attachment:"Pièce jointe",updated:"Modification"};const history=events.map(item=>`<div class="cc-manager-event"><b>${esc(eventLabels[item.event_type]||item.event_type)}</b><span>${esc(item.body||"")}</span><small>${esc(new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Zurich",dateStyle:"short",timeStyle:"short"}).format(new Date(item.created_at)))}</small></div>`).join("");
     const recurrence=task.recurrence_rule?.frequency?`<p class="cc-manager-muted">Récurrence ${task.recurrence_rule.active?"active":"en pause"} : ${esc(task.recurrence_rule.frequency)}. Les occurrences déjà échues restent dans l’historique, même si elles ne sont pas terminées.</p>`:"";
     let brokerlinkMarkup="";
     if(task.origin==="Brokerlink"&&["brokerlink_appointment_group","brokerlink_suspect_group"].includes(task.related_entity_type)){
