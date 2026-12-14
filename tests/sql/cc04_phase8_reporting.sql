@@ -173,6 +173,8 @@ update pg_temp.cc04_test_ctx set
   cancelled_events=(select count(*) from public.crm_manager_task_events e join public.crm_manager_tasks t on t.id=e.task_id
     where t.related_entity_type='meeting_preparation' and t.related_entity_id=cancelled_meeting_id::text and e.event_type='cancelled');
 
+select prep_count,first_init,second_init,created_events,shared_visible,submitted_count,completed_events,commitment_id is not null as has_commitment,immutable_guard_caught,cancelled_count,cancelled_events from pg_temp.cc04_test_ctx;
+
 do $test$
 declare ok boolean;
 begin
