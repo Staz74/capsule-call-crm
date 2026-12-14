@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const read = path => readFile(new URL(path, import.meta.url), "utf8");
-const [auth, recruitment, quests, reports, dashboard, migration] = await Promise.all([
+const [auth, recruitment, quests, reports, dashboard, migration, archiveIndex] = await Promise.all([
   read("../src/auth.js"),
   read("../src/recruitment.js"),
   read("../src/quest-journal.js"),
   read("../src/phase8-reporting.js"),
   read("../src/phase9-dashboard.js"),
-  read("../supabase/migrations/20261214005000_phase11_recruitment_cleanup_guard.sql")
+  read("../supabase/migrations/20261214005000_phase11_recruitment_cleanup_guard.sql"),
+  read("../supabase/migrations/20261214005200_phase11_archive_lookup_index.sql")
 ]);
 
 for (const [name, source] of Object.entries({auth,recruitment,quests,reports,dashboard})) {
