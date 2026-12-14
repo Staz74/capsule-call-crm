@@ -53,6 +53,10 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/capsule_test
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/cc10_quest_objectives_xp_recurrence.sql
+      - name: Test recruitment counters, retry safety and agenda permissions
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/capsule_test
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/cc12_recruitment_calendar.sql
       - name: Check security boundaries and module wiring
         run: node scripts/check-security-boundaries.mjs
       - name: Configure GitHub Pages
