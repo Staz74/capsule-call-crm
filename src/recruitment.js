@@ -71,7 +71,10 @@
     const routeObserver=new MutationObserver(syncRecruitmentRealtime);
     recruitmentScreen&&routeObserver.observe(recruitmentScreen,{attributes:true,attributeFilter:["class"]});
     dashboardScreen&&routeObserver.observe(dashboardScreen,{attributes:true,attributeFilter:["class"]});
-    document.addEventListener("visibilitychange",syncRecruitmentRealtime);
+    document.addEventListener("visibilitychange",()=>{
+      syncRecruitmentRealtime();
+      if(document.visibilityState!=="hidden"&&recruitmentRelevantVisible()&&(!loaded||Date.now()-lastLoadedAt>60000))void loadAll();
+    });
     window.addEventListener("cc:crm-cloud-ready",syncRecruitmentRealtime);
     syncRecruitmentRealtime();
     void loadAll();
