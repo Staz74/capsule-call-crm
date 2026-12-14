@@ -164,16 +164,20 @@
     const state=window.crmGetLocalState?.();
     if(!state||typeof window.crmSetSharedState!=="function"||typeof window.crmFlushState!=="function")throw new Error("La synchronisation du parcours collaborateur n’est pas disponible.");
     const handoffHelper=window.ccRecruitmentHandoff;
-    if(!handoffHelper?.prepare)throw new Error("Le raccordement recrutement/onboarding n’est pas chargé.");
-    const prepared=handoffHelper.prepare(candidate,state.candidates||[],Date.now());
-    if(!prepared)return;
-    const legacyId=prepared.legacyId;
-    if(prepared.created){
-      window.crmSetSharedState("candidates",prepared.candidates);
-      await window.crmFlushState("candidates");
-    }
-    const write=await db().from("crm_recruitment_candidates").update({legacy_candidate_id:legacyId}).eq("id",id).select("*").single();
-    if(write.error)throw write.error;
+    if(!handoffHelper?.transfer)throw new Error("Le raccordement recrutement/onboarding n’est pas chargé.");
+    await handoffHelper.transfer({
+      candidate,
+      legacyCandidates:state.candidates||[],
+      now:Date.now(),
+      persistCandidates:async nextCandidates=>{
+        window.crmSetSharedState("candidates",nextCandidates);
+        await window.crmFlushState("candidates");
+      },
+      saveLink:async legacyId=>{
+        const write=await db().from("crm_recruitment_candidates").update({legacy_candidate_id:legacyId}).eq("id",id).select("*").single();
+        if(write.error)throw write.error;
+      }
+    });
   }
   async function changeStatus(id,status){let q=await db().from("crm_recruitment_candidates").update({status}).eq("id",id);if(q.error)throw q.error;await loadAll();if(status==="retained")await handoff(id);else toast(`Statut : ${statusNames[status]}.`)}
   async function changeInterview(id,status){const i=getById(interviews,id);if(!i)return;let q=await db().from("crm_recruitment_interviews").update({status}).eq("id",id).select("*").single();if(q.error)throw q.error;updateSharedAgenda(q.data);await window.crmFlushState?.("meetings");if(status==="completed"||["no_show","postponed","cancelled"].includes(status)){const nextStatus=status==="completed"?"interview_done":"preselected";const candidate=await db().from("crm_recruitment_candidates").update({status:nextStatus}).eq("id",i.candidate_id).eq("status","interview_scheduled");if(candidate.error)throw candidate.error}closeDialog();await loadAll()}
