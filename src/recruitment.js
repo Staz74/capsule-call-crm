@@ -9,7 +9,7 @@
   const statusNames={preselected:"Présélectionné",interview_scheduled:"Entretien planifié",interview_done:"Entretien réalisé",awaiting_decision:"En attente de décision",retained:"Retenu",refused:"Refusé"};
   const statusColors={preselected:"#d4a04e",interview_scheduled:"#61a0d1",interview_done:"#7f9bd7",awaiting_decision:"#ad8bc8",retained:"#53a979",refused:"#c96067"};
   const scoreDefault=[{key:"french",label:"Maîtrise du français",max:25},{key:"clarity",label:"Fluidité et intelligibilité",max:20},{key:"sales",label:"Expérience commerciale",max:20},{key:"argument",label:"Argumentation et persuasion",max:15},{key:"relation",label:"Qualités relationnelles",max:10},{key:"motivation",label:"Motivation et sérieux",max:10}];
-  let candidates=[],campaigns=[],intakes=[],interviews=[],evaluations=[],metrics=[],quests=[],reviewers=[],scoreCriteria=scoreDefault.map(x=>({...x})),activeTab="overview",filter={status:"",source:"",job:"",period:"last_day"},busy=false,channel=null,loaded=false;
+  let candidates=[],campaigns=[],intakes=[],interviews=[],evaluations=[],metrics=[],quests=[],reviewers=[],scoreCriteria=scoreDefault.map(x=>({...x})),activeTab="overview",filter={status:"",source:"",job:"",period:"last_day"},busy=false,channel=null,loaded=false,shellInitialized=false,realtimePending=false,realtimeRefreshTimer=0,lastLoadedAt=0;
   function toast(msg,bad=false){window.crmToast?.(msg);if(bad)console.error("Recruitment:",msg)}
   function dateLabel(v){if(!v)return "—";return new Intl.DateTimeFormat("fr-FR",{dateStyle:"medium",timeZone:"Europe/Zurich"}).format(new Date(v))}
   function dateTime(v){if(!v)return "—";return new Intl.DateTimeFormat("fr-FR",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Zurich"}).format(new Date(v))}
@@ -20,7 +20,7 @@
   function setNotice(msg,bad=false){const n=$("#ccRecruitmentNotice");if(n){n.hidden=!msg;n.textContent=msg;n.classList.toggle("error",bad)}}
   async function loadAll(){
     if(!allowed()||!db()||!window.crmCloudIsReady?.())return;
-    if(busy)return;busy=true;setNotice("");
+    if(busy){realtimePending=true;return;}busy=true;setNotice("");
     try{
       const results=await Promise.all([
         db().from("crm_recruitment_candidates").select("*").order("created_at",{ascending:false}),
@@ -37,19 +37,43 @@
       [candidates,campaigns,intakes,interviews,evaluations,metrics,quests]=results.slice(0,7).map(x=>x.data||[]);
       scoreCriteria=results[7].data?.length?results[7].data.map(x=>({key:x.criterion_key,label:x.label,max:Number(x.max_points)})):scoreDefault.map(x=>({...x}));
       reviewers=results[8].data||[];
+      loaded=true;lastLoadedAt=Date.now();
       render();
     }catch(e){console.error("Recruitment load",e);setNotice("Les données du recrutement n’ont pas pu être chargées. Vérifie les droits et la connexion, puis actualise.",true)}
-    finally{busy=false}
+    finally{busy=false;if(realtimePending){realtimePending=false;window.setTimeout(()=>void loadAll(),250)}}
+  }
+  function recruitmentRelevantVisible(){return document.visibilityState!=="hidden"&&(!!$("#screen-recruitment.active")||(role()==="rh"&&!!$("#screen-dashboard.active")))}
+  function syncRecruitmentRealtime(){
+    const client=db(),visible=recruitmentRelevantVisible()&&window.crmCloudIsReady?.();
+    if(!visible){if(channel&&client?.removeChannel)void client.removeChannel(channel);channel=null;return}
+    if(channel||!client?.channel)return;
+    const refresh=()=>{clearTimeout(realtimeRefreshTimer);realtimeRefreshTimer=window.setTimeout(()=>{if(recruitmentRelevantVisible())void loadAll();else realtimePending=true},400)};
+    channel=client.channel("phase6-recruitment")
+      .on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_candidates"},refresh)
+      .on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_campaigns"},refresh)
+      .on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_intake_daily"},refresh)
+      .on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_interviews"},refresh)
+      .on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_evaluations"},refresh)
+      .on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_score_criteria"},refresh)
+      .subscribe();
   }
   function shell(){
     const host=$("#ccRecruitmentRoot");if(!host||!allowed())return;
+    if(shellInitialized){syncRecruitmentRealtime();if(!loaded||Date.now()-lastLoadedAt>60000)void loadAll();else render();return;}
+    shellInitialized=true;
     host.innerHTML=`<div class="cc-rec-head"><div><div class="eyebrow">ÉQUIPE · ACQUISITION ET SÉLECTION</div><h1>Recrutement</h1><p>Suivre les sources, les entretiens et l’intégration des profils retenus.</p></div><div class="cc-rec-actions">${leaders()?'<button class="btn" data-rec-action="score-config">Barème d’évaluation</button>':''}<button class="btn" data-rec-action="intake">＋ Candidatures reçues</button><button class="btn primary" data-rec-action="candidate">＋ Profil présélectionné</button></div></div>
       <div id="ccRecruitmentNotice" class="cc-rec-notice" hidden></div>
       <div class="cc-rec-tabs" role="tablist"><button data-rec-tab="overview">Vue d’ensemble</button><button data-rec-tab="candidates">Candidatures & entretiens</button><button data-rec-tab="acquisition">Campagnes & sources</button><button data-rec-tab="calendar">Agenda partagé</button><button data-rec-tab="tasks">Actions & objectifs</button></div>
       <div id="ccRecruitmentContent"></div><dialog class="cc-rec-dialog" id="ccRecruitmentDialog"></dialog>`;
     host.querySelectorAll("[data-rec-tab]").forEach(b=>b.addEventListener("click",()=>{activeTab=b.dataset.recTab;render()}));
     host.addEventListener("click",onClick);host.addEventListener("submit",onSubmit);host.addEventListener("change",onChange);
-    if(!channel&&db())channel=db().channel("phase6-recruitment").on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_candidates"},()=>void loadAll()).on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_campaigns"},()=>void loadAll()).on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_intake_daily"},()=>void loadAll()).on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_interviews"},()=>void loadAll()).on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_evaluations"},()=>void loadAll()).on("postgres_changes",{event:"*",schema:"public",table:"crm_recruitment_score_criteria"},()=>void loadAll()).subscribe();
+    const recruitmentScreen=$("#screen-recruitment"),dashboardScreen=$("#screen-dashboard");
+    const routeObserver=new MutationObserver(syncRecruitmentRealtime);
+    recruitmentScreen&&routeObserver.observe(recruitmentScreen,{attributes:true,attributeFilter:["class"]});
+    dashboardScreen&&routeObserver.observe(dashboardScreen,{attributes:true,attributeFilter:["class"]});
+    document.addEventListener("visibilitychange",syncRecruitmentRealtime);
+    window.addEventListener("cc:crm-cloud-ready",syncRecruitmentRealtime);
+    syncRecruitmentRealtime();
     void loadAll();
   }
   function commonFilters(){return `<div class="cc-rec-filters"><label>Période<select data-rec-filter="period">${[["last_day","Dernier jour travaillé terminé"],["today","Aujourd’hui · provisoire"],["week","7 derniers jours"],["month","Mois en cours"],["all","Tout l’historique"]].map(([k,v])=>`<option value="${k}" ${filter.period===k?"selected":""}>${v}</option>`).join("")}</select></label><label>Source<select data-rec-filter="source"><option value="">Toutes les sources</option>${[...new Set([...campaigns.map(c=>c.platform),...candidates.map(c=>c.source_platform)].filter(Boolean))].map(x=>`<option ${filter.source===x?"selected":""}>${esc(x)}</option>`).join("")}</select></label><label>Poste<select data-rec-filter="job"><option value="">Tous les postes</option>${[...new Set([...campaigns.map(c=>c.job_title),...candidates.map(c=>c.job_title)].filter(Boolean))].map(x=>`<option ${filter.job===x?"selected":""}>${esc(x)}</option>`).join("")}</select></label></div>`}
@@ -143,7 +167,6 @@
   window.ccRecruitmentDashboardReady=()=>loaded;
   window.ccSetRecruitmentDashboardPeriod=value=>{if(["last_day","today","week","month","all"].includes(value)){filter.period=value;render();}return value;};
   window.ccRecruitmentDashboardSummary=()=>{const current=new Date(),todayKey=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(current),included=x=>dateInPeriod(x,filter.period||"last_day"),statuses={};for(const key of Object.keys(statusNames))statuses[statusNames[key]]=candidates.filter(x=>x.status===key).length;const upcoming=interviews.filter(x=>x.status==="scheduled"&&new Date(x.starts_at)>=current).sort((a,b)=>String(a.starts_at).localeCompare(String(b.starts_at))).slice(0,5);const activeEmployees=(window.crmGetLocalState?.()?.employees||[]).filter(x=>!x.archivedAt);const intakeRows=intakes.filter(x=>included(x.intake_date));const rows=metrics.filter(x=>included(x.cohort_date));const bySource=new Map();for(const x of rows){const key=String(x.source_platform||"Source non renseignée")+" · "+String(x.metric_key||"Mesure");bySource.set(key,(bySource.get(key)||0)+Number(x.value||0));}return {loaded,period:filter.period,periodLabel:filter.period==="last_day"?"Dernier jour de recrutement avec données":filter.period==="today"?"Aujourd’hui · provisoire":filter.period==="week"?"7 derniers jours":filter.period==="month"?"Mois en cours":"Tout l’historique",statuses,interviewsUpcoming:upcoming.length,interviewsDone:interviews.filter(x=>x.status==="completed"&&included(x.updated_at)).length,inTraining:activeEmployees.filter(x=>String(x.status||"").toLowerCase().includes("onboarding")).length,inProduction:activeEmployees.filter(x=>["débutant","autonome"].includes(String(x.status||"").toLowerCase())).length,autonomous:activeEmployees.filter(x=>String(x.status||"").toLowerCase().includes("autonom")).length,activeCampaigns:campaigns.filter(x=>x.status==="active").length,intake:intakeRows.reduce((n,x)=>n+Number(x.applications_received||0),0),metrics:[...bySource].map(([key,value])=>({source:key.split(" · ")[0],metric:key.split(" · ")[1],value})),nextInterviews:upcoming.map(x=>({label:"Entretien planifié",date:dateTime(x.starts_at)}))};};
-  window.ccLoadRecruitmentDashboard=()=>{if(!$("#ccRecruitmentRoot"))shell();return loadAll();};
+  window.ccLoadRecruitmentDashboard=()=>{shell();if(!loaded||Date.now()-lastLoadedAt>60000)return loadAll();return Promise.resolve();};
   window.ccInitRecruitment=shell;window.ccRefreshRecruitment=loadAll;
-  document.addEventListener("DOMContentLoaded",()=>{if($("#ccRecruitmentRoot"))shell()});
 })();
