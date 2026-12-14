@@ -25,7 +25,8 @@
   const isCancelled = task => task.status === "cancelled";
   const taskStatuses = {todo:"À faire",in_progress:"En cours",done:"Terminée",cancelled:"Annulée"};
   const priorities = {low:"Basse",normal:"Normale",high:"Haute",urgent:"Urgente"};
-  let tasks=[], structuredTasks=[], assignees=[], selectedFilter="mine", activeTaskId="", loading=false, channel=null, knownRole="", pendingTaskRefresh=false, feedbackRefreshAt=0, feedbackRefreshPromise=null, refreshTimer=0, taskRefreshTimer=0;\n  const pendingMutationIds=new Map();
+  let tasks=[], structuredTasks=[], assignees=[], selectedFilter="mine", activeTaskId="", loading=false, channel=null, knownRole="", pendingTaskRefresh=false, feedbackRefreshAt=0, feedbackRefreshPromise=null, refreshTimer=0, taskRefreshTimer=0;
+  const pendingMutationIds=new Map();
   let uiBound=false, lastCardSignature="";
 
   function setNotice(message="", bad=false) {
@@ -75,7 +76,8 @@
     const signature=list.map(item=>`${item.id}:${item.version}:${item.status}:${item.due_at}:${item.priority}`).join("|");
     if(signature===lastCardSignature)return;
     lastCardSignature=signature;
-    board.querySelectorAll("[data-manager-task]").forEach(node=>node.remove());\n    board.querySelectorAll(".task:not(.cc-manager-task-card)").forEach(node=>node.remove());
+    board.querySelectorAll("[data-manager-task]").forEach(node=>node.remove());
+    board.querySelectorAll(".task:not(.cc-manager-task-card)").forEach(node=>node.remove());
     for(const task of list){
       const lane=laneFor(task); if(!lane)continue;
       const host=lane.querySelector(".cc-task-list")||lane;
