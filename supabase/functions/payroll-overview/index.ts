@@ -580,11 +580,22 @@ Deno.serve(async (request: Request) => {
         departureDate: dateOf(employee.archivedAt)
       };
     }).sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
-    const managementPayroll = month === "2026-11" ? [
-      { id: "manager-anna-2026-11", name: "Rakotoarison Antsa Zo Anna", role: "Cheffe de plateau", category: "Encadrement", salary: 2100000, baseSalary: 1500000, bonus: 600000, malus: 0, currency: "MGA", note: "Forfait 1 500 000 Ar + prime palier 68 ouvertures." },
-      { id: "caller-rivo-2026-11", name: "Rivohery Manantsoa Razafindrajery", role: "Caller 3P", category: "Caller 3P", salary: 1326667, baseSalary: 1026667, bonus: 300000, malus: 0, note: "Forfait de 1 100 000 Ar proratisé du 3 au 30 novembre (28/30) + 300 000 Ar de primes." },
-      { id: "rh-sahra-2026-11", name: "ANDRIANJAKAHARIVELO Rado Ialinoro Sahra", role: "Responsable RH", category: "Ressources humaines", salary: 1428571, baseSalary: 2000000, bonus: 0, malus: 571429, note: "2 000 000 Ar moins 6 jours d’absence, prorata sur 21 jours ouvrés." }
-    ] : [];
+    const managementPayroll = month === "2026-11" ? contractTerms
+      .filter((term: any) => term.category === "cc_historical_management" && term.details?.source_id)
+      .map((term: any) => ({
+        id: String(term.details.source_id),
+        employeeId: term.employee_id,
+        name: String(term.person_name || ""),
+        role: String(term.details.role || ""),
+        category: String(term.details.display_category || "historical_management"),
+        salary: Number(term.details.salary ?? term.monthly_amount),
+        baseSalary: Number(term.details.base_salary ?? term.monthly_amount),
+        bonus: Number(term.details.bonus || 0),
+        malus: Number(term.details.malus || 0),
+        ...(term.details.currency ? { currency: String(term.details.currency) } : {}),
+        note: String(term.details.note || "")
+      }))
+      : [];
     const myriamTerm = contractTerms.find((term: any) => String(term.profile_id ?? "") === "0f470d76-a3dc-42fe-af49-5b8315974b5a" && String(term.effective_from) <= monthEndDate && (!term.effective_to || String(term.effective_to) >= payMonthStart));
     if (myriamTerm) managementPayroll.push({
       id: "management:0f470d76-a3dc-42fe-af49-5b8315974b5a", employeeId: "0f470d76-a3dc-42fe-af49-5b8315974b5a",
