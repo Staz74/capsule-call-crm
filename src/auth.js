@@ -2756,6 +2756,8 @@ function setupTaskBoardEnhancements() {
           if(typeof window.crmFlushState!=="function")throw new Error("La synchronisation CRM n’est pas disponible. Réessaie après rechargement.");
           const synced=await window.crmFlushState("employees");
           if(synced!==true)throw new Error("L’adresse n’a pas été confirmée par Supabase. Vérifie la connexion et réessaie.");
+          const cloudEmployees=cloudBase.get("employees"),cloudSaved=Array.isArray(cloudEmployees)?cloudEmployees.find(item=>Number(item?.id)===selectedId):null;
+          if(String(cloudSaved?.brokerlinkEmail||cloudSaved?.brokerlink_email||"").trim().toLowerCase()!==email)throw new Error("Supabase n’a pas confirmé l’adresse sur cette fiche. Vérifie tes droits puis réessaie.");
           let savedEmployees=[];try{savedEmployees=JSON.parse(localStorage.getItem("capsule_employees")||"[]")}catch{}
           const saved=savedEmployees.find(item=>Number(item?.id)===selectedId);
           if(String(saved?.brokerlinkEmail||"").trim().toLowerCase()!==email)throw new Error("La fiche a changé pendant l’enregistrement. Rouvre-la puis réessaie.");
