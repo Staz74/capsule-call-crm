@@ -12,7 +12,7 @@ create table storage.buckets(
 );
 create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text not null,name text not null);
 create or replace function storage.foldername(p_name text) returns text[]
-language sql immutable as $ select string_to_array(p_name,'/') $;
+language sql immutable as $fn$ select string_to_array(p_name,'/') $fn$;
 create table public.crm_brokerlink_appointments(id uuid primary key default gen_random_uuid());
 create or replace function auth.uid() returns uuid
 language sql stable
