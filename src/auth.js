@@ -1371,7 +1371,7 @@
       document.head.append(style);
     }
     if (!pane.dataset.ready) {
-      pane.innerHTML = '<section class="cc-bl-panel"><h2>Changer un mot de passe Brokerlink</h2><p>Saisis l’adresse e-mail Brokerlink du collaborateur. Le site générera un mot de passe temporaire et demandera son remplacement à Brokerlink. Le mot de passe actuel ne peut pas être consulté et aucun e-mail ne sera envoyé : transmets le nouveau mot de passe au collaborateur en privé. Les sessions Brokerlink déjà ouvertes seront fermées.</p><form class="cc-bl-form" id="brokerlinkPasswordForm"><label for="brokerlinkAgentEmail">E-mail Brokerlink du collaborateur<input id="brokerlinkAgentEmail" name="agent" type="email" autocomplete="off" maxlength="254" required placeholder="nom@brokerlink.ch"></label><button class="btn primary" type="submit">Générer et changer</button></form><div class="cc-bl-result" id="brokerlinkPasswordResult" hidden><b>Nouveau mot de passe</b><code class="cc-bl-password" id="brokerlinkGeneratedPassword"></code><div class="cc-bl-actions"><button type="button" class="btn" data-copy-brokerlink-password>Copier</button><button type="button" class="btn" data-hide-brokerlink-password>Masquer</button></div></div><small class="cc-bl-status" id="brokerlinkPasswordStatus" role="status" aria-live="polite"></small></section>';
+      pane.innerHTML = '<section class="cc-bl-panel"><h2>Changer un mot de passe Brokerlink</h2><p>Saisis l’adresse e-mail Brokerlink du collaborateur. Le site générera un mot de passe temporaire et demandera son remplacement à Brokerlink. Le mot de passe actuel ne peut pas être consulté et aucun e-mail ne sera envoyé : transmets le nouveau mot de passe au collaborateur en privé. Les sessions Brokerlink déjà ouvertes seront fermées.</p><form class="cc-bl-form" id="brokerlinkPasswordForm"><label for="brokerlinkAgentEmail">E-mail Brokerlink du collaborateur<input id="brokerlinkAgentEmail" name="agent" type="email" autocomplete="off" maxlength="254" required placeholder="prenom.nom@example.com"></label><button class="btn primary" type="submit">Générer et changer</button></form><div class="cc-bl-result" id="brokerlinkPasswordResult" hidden><b>Nouveau mot de passe</b><code class="cc-bl-password" id="brokerlinkGeneratedPassword"></code><div class="cc-bl-actions"><button type="button" class="btn" data-copy-brokerlink-password>Copier</button><button type="button" class="btn" data-hide-brokerlink-password>Masquer</button></div></div><small class="cc-bl-status" id="brokerlinkPasswordStatus" role="status" aria-live="polite"></small></section>';
       pane.dataset.ready = "true";
     }
   }
@@ -1818,6 +1818,7 @@
         (!completed&&canComplete?'<span class="cc-pipeline-cta">Ouvrir les détails →</span>':!completed?'<span class="cc-pipeline-cta">À traiter par la cheffe de plateau</span>':task.historyEntryId?'<span class="cc-pipeline-cta">Voir le compte rendu →</span>':'')+'</div></article>';
     }
     function renderPipeline(){
+      if(window.ccPhase3TaskManagerLoaded){window.ccRefreshPhase3Tasks?.();return;}
       generateDailyTasks();
       const board=$("taskBoard"),state=window.crmGetLocalState?.();
       if(!board||!state)return;

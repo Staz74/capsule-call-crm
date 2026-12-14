@@ -80,6 +80,9 @@ Deno.serve(async (request: Request) => {
 
   let scheduledSyncLock: { client: any; token: string } | null = null;
   try {
+    let body: Record<string, unknown> = {};
+    try { body = await request.json(); } catch {}
+
     const authorization = request.headers.get("Authorization") || "";
     const token = authorization.replace(/^Bearer\s+/i, "").trim();
     const cronSecret = request.headers.get("x-brokerlink-sync-secret") || "";
@@ -103,9 +106,24 @@ Deno.serve(async (request: Request) => {
       const { data: validSecret, error: secretError } = await storageClient.rpc("validate_brokerlink_sync_cron_secret", { p_candidate: cronSecret });
       if (secretError || validSecret !== true) return reply({ error: "Authentification de synchronisation invalide." }, 401);
       scheduledRun = true;
-      const { data: claimedToken, error: claimError } = await storageClient.rpc("crm_brokerlink_sync_claim", { p_lease_seconds: 1200 });
+      const syncCutoff = "2026-09-01";
+      const scheduledFromInput = parseDate(body.from);
+      const scheduledTo = parseDate(body.to);
+      const scheduledFrom = scheduledFromInput && scheduledFromInput < syncCutoff ? syncCutoff : scheduledFromInput;
+      const scheduledSpan = scheduledFrom && scheduledTo
+        ? (Date.parse(scheduledTo + "T12:00:00Z") - Date.parse(scheduledFrom + "T12:00:00Z")) / 86400000 + 1
+        : NaN;
+      if (!scheduledFrom || !scheduledTo || !Number.isFinite(scheduledSpan) ||
+          scheduledSpan < 1 || scheduledSpan > 92 || scheduledTo > currentZurichDate()) {
+        return reply({ error: "Plage de synchronisation planifiée invalide." }, 422);
+      }
+      const lockKey = scheduledSpan <= 10 ? "recent" : "history";
+      const { data: claimedToken, error: claimError } = await storageClient.rpc("crm_brokerlink_sync_claim", {
+        p_lease_seconds: 1200,
+        p_lock_key: lockKey,
+      });
       if (claimError) throw claimError;
-      if (!claimedToken) return reply({ ok: true, skipped: "Une synchronisation planifiée est déjà en cours." }, 202);
+      if (!claimedToken) return reply({ ok: true, skipped: "Une synchronisation planifiée de cette fenêtre est déjà en cours." }, 202);
       scheduledSyncLock = { client: storageClient, token: String(claimedToken) };
     } else {
       if (!supabase) return reply({ error: "Session CRM invalide." }, 401);
@@ -122,9 +140,6 @@ Deno.serve(async (request: Request) => {
         return reply({ error: "Ce rôle n’est pas autorisé à synchroniser les données de performance." }, 403);
       }
     }
-
-    let body: Record<string, unknown> = {};
-    try { body = await request.json(); } catch {}
 
     // Legacy browser tabs may keep calling this endpoint until the page is reloaded.
     // Serve the shared Supabase snapshot to authenticated users instead of syncing Brokerlink again.
@@ -333,35 +348,22 @@ Deno.serve(async (request: Request) => {
         const { error } = await storageClient.from("crm_brokerlink_appointments").upsert(changedRecords.slice(offset, offset + 100), { onConflict: "brokerlink_appointment_id" });
         if (error) throw error;
       }
-      const { data: previousSync, error: previousSyncError } = await storageClient
-        .from("crm_brokerlink_appointment_sync")
-        .select("covered_from,covered_to")
-        .eq("scope", "LPP")
-        .maybeSingle();
-      if (previousSyncError) throw previousSyncError;
-      const syncMetadata = {
-        scope: "LPP",
-        covered_from: previousSync?.covered_from && previousSync.covered_from < from ? previousSync.covered_from : from,
-        covered_to: previousSync?.covered_to && previousSync.covered_to > to ? previousSync.covered_to : to,
-        last_success_at: new Date().toISOString(),
-        last_attempt_at: new Date().toISOString(),
-        last_failure_at: null,
-        last_failure_code: null,
-        appointment_count: records.length,
-        mapped_callers: appointmentStats.mappedCallers,
-        unmapped_callers: appointmentStats.missingCaller + appointmentStats.unmappedCaller,
-        mapped_counselors: appointmentStats.mappedCounselors,
-        unmapped_counselors: appointmentStats.missingCounselor + appointmentStats.unmappedCounselor,
-      };
-      const { error: syncStatusError } = await storageClient
-        .from("crm_brokerlink_appointment_sync")
-        .upsert(syncMetadata, { onConflict: "scope" });
+      const { data: syncMetadata, error: syncStatusError } = await storageClient.rpc("crm_brokerlink_appointment_sync_merge", {
+        p_from: from,
+        p_to: to,
+        p_appointment_count: records.length,
+        p_mapped_callers: appointmentStats.mappedCallers,
+        p_unmapped_callers: appointmentStats.missingCaller + appointmentStats.unmappedCaller,
+        p_mapped_counselors: appointmentStats.mappedCounselors,
+        p_unmapped_counselors: appointmentStats.missingCounselor + appointmentStats.unmappedCounselor,
+      });
       if (syncStatusError) throw syncStatusError;
       appointmentsSync = {
-        ok: true, coveredFrom: syncMetadata.covered_from, coveredTo: syncMetadata.covered_to,
+        ok: true, coveredFrom: syncMetadata?.covered_from || from, coveredTo: syncMetadata?.covered_to || to,
         sourceRows: appointmentStats.sourceRows, lppRows: records.length,
         changedRows: changedRecords.length, otherCampaignRows: appointmentStats.otherCampaignRows,
-        unmappedCallers: syncMetadata.unmapped_callers, unmappedCounselors: syncMetadata.unmapped_counselors,
+        unmappedCallers: appointmentStats.missingCaller + appointmentStats.unmappedCaller,
+        unmappedCounselors: appointmentStats.missingCounselor + appointmentStats.unmappedCounselor,
       };
     } catch (appointmentError) {
       const message = appointmentError instanceof Error ? appointmentError.message : "Erreur de synchronisation appointments.";

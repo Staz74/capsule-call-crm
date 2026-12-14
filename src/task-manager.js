@@ -25,7 +25,7 @@
   const isCancelled = task => task.status === "cancelled";
   const taskStatuses = {todo:"À faire",in_progress:"En cours",done:"Terminée",cancelled:"Annulée"};
   const priorities = {low:"Basse",normal:"Normale",high:"Haute",urgent:"Urgente"};
-  let tasks=[], assignees=[], selectedFilter="mine", activeTaskId="", loading=false, channel=null, knownRole="", pendingTaskRefresh=false, feedbackRefreshAt=0, feedbackRefreshPromise=null, refreshTimer=0, taskRefreshTimer=0;
+  let tasks=[], structuredTasks=[], assignees=[], selectedFilter="mine", activeTaskId="", loading=false, channel=null, knownRole="", pendingTaskRefresh=false, feedbackRefreshAt=0, feedbackRefreshPromise=null, refreshTimer=0, taskRefreshTimer=0;\n  const pendingMutationIds=new Map();
   let uiBound=false, lastCardSignature="";
 
   function setNotice(message="", bad=false) {
@@ -36,7 +36,7 @@
   function taskLabel(task) { return task.task_type === "recruitment" ? "Recrutement" : (task.origin||"Opérationnel"); }
   function visibleTasks() {
     const current=String(profile().id||"");
-    const mine=task=>String(task.assigned_to_profile_id||"")===current || String(task.creator_id||"")===current || (task.participant_ids||[]).map(String).includes(current);
+    const mine=task=>task.legacyOriginalId?([task.assigned_to_role,task.owner].some(value=>String(value||"").toLocaleLowerCase("fr")===String(profile().username||profile().display_name||role()).toLocaleLowerCase("fr"))||String(task.assigned_to_role||"")===role()):(String(task.assigned_to_profile_id||"")===current || String(task.creator_id||"")===current || (task.participant_ids||[]).map(String).includes(current));
     const todayKey=today();
     return tasks.filter(task=>{
       if(task.metadata?.recurrence_template)return false;
@@ -75,7 +75,7 @@
     const signature=list.map(item=>`${item.id}:${item.version}:${item.status}:${item.due_at}:${item.priority}`).join("|");
     if(signature===lastCardSignature)return;
     lastCardSignature=signature;
-    board.querySelectorAll("[data-manager-task]").forEach(node=>node.remove());
+    board.querySelectorAll("[data-manager-task]").forEach(node=>node.remove());\n    board.querySelectorAll(".task:not(.cc-manager-task-card)").forEach(node=>node.remove());
     for(const task of list){
       const lane=laneFor(task); if(!lane)continue;
       const host=lane.querySelector(".cc-task-list")||lane;
@@ -107,10 +107,40 @@
     if(!supabase()||!window.crmCloudIsReady?.()||!canUse())return;
     if(loading){pendingTaskRefresh=true;return}loading=true;setSync("Synchronisation…");
     try{
-      tasks=await readVisibleTasks();
+      structuredTasks=await readVisibleTasks();
       const generated=await generateRecurrenceOccurrences();
-      if(generated)tasks=await readVisibleTasks();
-      knownRole=role();lastCardSignature="";render(); window.dispatchEvent(new Event("cc:phase9-sources-updated"));
+      if(generated)structuredTasks=await readVisibleTasks();
+      const state=window.crmGetLocalState?.()||{};
+      const allowedLegacy=role()!=="rh"&&window.crmCanPage?.("tasks");
+      const legacySource=allowedLegacy&&Array.isArray(state.tasks)?(window.ccVisibleTasksForRole?.(state.tasks)||state.tasks):[];
+      const legacyHistory=allowedLegacy&&Array.isArray(state.taskHistory)?state.taskHistory:[];
+      const historyIds=new Set(legacyHistory.map(entry=>String(entry.taskId||"")).filter(Boolean));
+      const normalizeLegacyStatus=value=>{
+        const normalized=String(value||"").normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase();
+        return /annul|cancel/.test(normalized)?"cancelled":/termin|done|complete/.test(normalized)?"done":/cours|progress/.test(normalized)?"in_progress":"todo";
+      };
+      const legacyTasks=legacySource.filter(item=>!item.historyEntryId).filter(item=>!(normalizeLegacyStatus(item.status)==="done"&&historyIds.has(String(item.id)))).map(item=>({
+        id:"legacy:"+String(item.id),legacyOriginalId:item.id,legacyTask:item,legacyTaskSource:true,task_type:"operations",
+        title:item.title||item.action||"Tâche historique",description:item.desc||item.description||"",creator_id:null,
+        assigned_to_profile_id:null,assigned_to_role:item.assignedRole||item.assigned_to_role||null,owner:item.owner||"",
+        participant_ids:[],due_at:String(item.due||item.due_at||"").slice(0,10)||null,
+        priority:["low","normal","high","urgent"].includes(item.priority)?item.priority:"normal",
+        status:normalizeLegacyStatus(item.status),origin:item.source||"Historique",version:Number(item.version)||1,
+        metadata:{},outcome:item.summary||"",cancelled_reason:item.cancelled_reason||item.cancelledReason||""
+      }));
+      const seenHistory=new Set(),legacyHistoryTasks=[];
+      for(const entry of [...legacyHistory].sort((a,b)=>String(b.completedAt||b.completedOn||"").localeCompare(String(a.completedAt||a.completedOn||"")))){
+        const key=String(entry.id||("entry:"+entry.completedAt+":"+entry.title));if(seenHistory.has(key))continue;seenHistory.add(key);
+        legacyHistoryTasks.push({
+          id:"legacy-history:"+String(entry.id),legacyHistoryEntry:entry,task_type:"operations",
+          title:entry.title||entry.summary||"Action historique",description:entry.summary||entry.details?.summary||"",
+          creator_id:null,assigned_to_profile_id:null,assigned_to_role:entry.owner||null,owner:entry.owner||"",
+          participant_ids:[],due_at:String(entry.completedOn||entry.completedAt||"").slice(0,10)||null,
+          priority:"normal",status:"done",origin:entry.source||"Historique",version:1,metadata:{},outcome:entry.summary||""
+        });
+      }
+      tasks=[...structuredTasks,...legacyTasks];
+      knownRole=role();lastCardSignature="";render();window.renderTaskHistory?.();window.dispatchEvent(new Event("cc:phase9-sources-updated"));
       setSync(`${tasks.filter(t=>!isDone(t)&&!isCancelled(t)).length} tâche(s) active(s) · synchronisé`);
     }catch(error){console.error("Phase 3 task manager:",error);setSync("Synchronisation indisponible");setNotice("Les tâches partagées ne sont pas disponibles pour le moment. Aucune action n’a été considérée comme terminée.",true)}
     finally{loading=false;if(pendingTaskRefresh){pendingTaskRefresh=false;window.setTimeout(()=>void fetchTasks(),250)}}
@@ -131,7 +161,7 @@
     return values;
   }
   async function generateRecurrenceOccurrences(){
-    const roots=tasks.filter(task=>task.status!=="cancelled"&&task.recurrence_rule?.active&&task.recurrence_rule.frequency&&task.due_at);
+    const roots=structuredTasks.filter(task=>task.status!=="cancelled"&&task.recurrence_rule?.active&&task.recurrence_rule.frequency&&task.due_at);
     if(!roots.length)return false;
     const userId=String(profile().id||""),now=today(),rows=[];
     for(const root of roots){
@@ -152,9 +182,11 @@
     }
     return rows.length>0;
   }
-  async function addEvent(taskId,eventType,body="",payload={}){
-    const {error}=await supabase().from("crm_manager_task_events").insert({task_id:taskId,actor_id:profile().id,event_type:eventType,body:String(body||""),payload});
-    if(error)throw error;
+  async function addEvent(taskId,eventType,body="",payload={},requestId=null){
+    const row={task_id:taskId,actor_id:profile().id,event_type:eventType,body:String(body||""),payload};
+    if(requestId)row.request_id=requestId;
+    const {error}=await supabase().from("crm_manager_task_events").insert(row);
+    if(error&&!(error.code==="23505"&&(eventType==="checklist"||requestId)))throw error;
   }
   function modalShell(title,body,buttons=""){
     let modal=$("#ccTaskManagerModal");
@@ -186,7 +218,7 @@
     let taskType=role()==="rh"?"recruitment":"operations";
     try{await loadAssignees(taskType)}catch(error){setNotice(error.message||"Impossible de charger les responsables.",true);return}
     const canChooseType=leadership();
-     const modal=modalShell(questId?"Créer une tâche pour cette quête":"Créer une tâche",`<form id="ccManagerTaskForm" class="cc-manager-form"><input type="hidden" name="quest_id" value="${esc(questId)}">${canChooseType?`<label>Périmètre<select name="task_type"><option value="operations">Opérationnel</option><option value="recruitment">Recrutement</option></select></label>`:`<input type="hidden" name="task_type" value="${taskType}">`}<label>Titre *<input name="title" maxlength="200" required></label><label>Description<textarea name="description" rows="3"></textarea></label><label>Associer à un élément existant (facultatif)<select name="related_link">${taskLinks(taskType)}</select><small>Le CRM conserve le lien vers l’élément d’origine, sans le recopier.</small></label><div class="cc-manager-form-row"><label>Responsable<select name="assigned_to_profile_id"></select></label><label>Échéance<input type="date" name="due_at"></label></div><div class="cc-manager-form-row"><label>Priorité<select name="priority"><option value="normal">Normale</option><option value="high">Haute</option><option value="urgent">Urgente</option><option value="low">Basse</option></select></label><label>Fréquence<select name="frequency"><option value="">Aucune</option><option value="daily">Chaque jour travaillé</option><option value="weekly">Chaque semaine</option><option value="monthly">Chaque mois</option></select></label></div><label>Participants (facultatif)<select name="participants" multiple size="3"></select><small>Les tâches partagées restent visibles dans leurs comptes.</small></label><div class="cc-manager-weekdays" hidden>${[1,2,3,4,5,6,0].map(day=>`<label><input type="checkbox" name="weekday" value="${day}" ${day>0&&day<6?"checked":""}>${["D","L","M","M","J","V","S"][day]}</label>`).join("")}</div></form>`,`<button type="button" class="btn" data-task-close>Annuler</button><button type="submit" form="ccManagerTaskForm" class="btn primary">Créer la tâche</button>`);
+     const modal=modalShell(questId?"Créer une tâche pour cette quête":"Créer une tâche",`<form id="ccManagerTaskForm" class="cc-manager-form"><input type="hidden" name="request_id" value="${esc(crypto.randomUUID())}"><input type="hidden" name="quest_id" value="${esc(questId)}">${canChooseType?`<label>Périmètre<select name="task_type"><option value="operations">Opérationnel</option><option value="recruitment">Recrutement</option></select></label>`:`<input type="hidden" name="task_type" value="${taskType}">`}<label>Titre *<input name="title" maxlength="200" required></label><label>Description<textarea name="description" rows="3"></textarea></label><label>Associer à un élément existant (facultatif)<select name="related_link">${taskLinks(taskType)}</select><small>Le CRM conserve le lien vers l’élément d’origine, sans le recopier.</small></label><div class="cc-manager-form-row"><label>Responsable<select name="assigned_to_profile_id"></select></label><label>Échéance<input type="date" name="due_at"></label></div><div class="cc-manager-form-row"><label>Priorité<select name="priority"><option value="normal">Normale</option><option value="high">Haute</option><option value="urgent">Urgente</option><option value="low">Basse</option></select></label><label>Fréquence<select name="frequency"><option value="">Aucune</option><option value="daily">Chaque jour travaillé</option><option value="weekly">Chaque semaine</option><option value="monthly">Chaque mois</option></select></label></div><label>Participants (facultatif)<select name="participants" multiple size="3"></select><small>Les tâches partagées restent visibles dans leurs comptes.</small></label><div class="cc-manager-weekdays" hidden>${[1,2,3,4,5,6,0].map(day=>`<label><input type="checkbox" name="weekday" value="${day}" ${day>0&&day<6?"checked":""}>${["D","L","M","M","J","V","S"][day]}</label>`).join("")}</div></form>`,`<button type="button" class="btn" data-task-close>Annuler</button><button type="submit" form="ccManagerTaskForm" class="btn primary">Créer la tâche</button>`);
     const form=$("#ccManagerTaskForm",modal),frequency=$("[name=frequency]",form),days=$(".cc-manager-weekdays",form);
     const assigneeSelect=$("[name=assigned_to_profile_id]",form),participantSelect=$("[name=participants]",form);
     const populateAssignees=()=>{
@@ -199,26 +231,52 @@
       try{await loadAssignees(nextType);taskType=nextType;populateAssignees();$('[name="related_link"]',form).innerHTML=taskLinks(nextType)}catch(error){setNotice(error.message||"Impossible de charger les responsables.",true)}
     });
     frequency.addEventListener("change",()=>{days.hidden=!frequency.value||frequency.value==="monthly"});
+    let submitting=false;
     form.addEventListener("submit",async event=>{
-      event.preventDefault();const values=Object.fromEntries(new FormData(form).entries()),due=values.due_at||null;
+      event.preventDefault();if(submitting)return;const values=Object.fromEntries(new FormData(form).entries()),due=values.due_at||null;
       if(!String(values.title||"").trim())return;
       if(values.frequency&&!due){setNotice("Indique une première échéance pour créer une récurrence.",true);return}
+      submitting=true;const submitButton=modal.querySelector('button[form="ccManagerTaskForm"]');if(submitButton)submitButton.disabled=true;
       const recurrence=values.frequency?{active:true,frequency:values.frequency,weekdays:[...form.querySelectorAll('[name="weekday"]:checked')].map(input=>Number(input.value)),month_day:due?Number(due.slice(8,10)):1}:null;
       taskType=String(values.task_type||taskType);
       const assigned=assignees.find(person=>String(person.profile_id)===String(values.assigned_to_profile_id));
       const participantIds=[...$("[name=participants]",form).selectedOptions].map(option=>option.value);
-       const link=parseTaskLink(values.related_link),payload={task_type:taskType,title:String(values.title).trim(),description:String(values.description||"").trim(),creator_id:profile().id,assigned_to_profile_id:values.assigned_to_profile_id||null,assigned_to_role:assigned?.role||null,participant_ids:participantIds,due_at:due,priority:values.priority||"normal",status:"todo",origin:"manual",employee_id:link.type==="employee"&&/^\d+$/.test(link.id)?Number(link.id):null,related_entity_type:link.type,related_entity_id:link.id,recurrence_rule:recurrence,quest_id:values.quest_id||null,metadata:{}};
-      try{const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("*").single();if(error)throw error;await addEvent(data.id,"created","Tâche créée.");tasks.unshift(data);lastCardSignature="";render();modal.style.display="none";setNotice("Tâche créée et synchronisée.")}catch(error){console.error(error);setNotice(error.message||"La tâche n’a pas pu être enregistrée.",true)}
+       const link=parseTaskLink(values.related_link),payload={task_type:taskType,title:String(values.title).trim(),description:String(values.description||"").trim(),creator_id:profile().id,client_request_id:values.request_id,assigned_to_profile_id:values.assigned_to_profile_id||null,assigned_to_role:assigned?.role||null,participant_ids:participantIds,due_at:due,priority:values.priority||"normal",status:"todo",origin:"manual",employee_id:link.type==="employee"&&/^\d+$/.test(link.id)?Number(link.id):null,related_entity_type:link.type,related_entity_id:link.id,recurrence_rule:recurrence,quest_id:values.quest_id||null,metadata:{}};
+      try{
+        let {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("*").single();
+        if(error?.code==="23505"&&payload.client_request_id){
+          const retry=await supabase().from("crm_manager_tasks").select("*").eq("client_request_id",payload.client_request_id).maybeSingle();
+          if(retry.error)throw retry.error;
+          if(retry.data){data=retry.data;error=null}
+        }
+        if(error)throw error;
+        structuredTasks=structuredTasks.filter(item=>String(item.id)!==String(data.id));
+        structuredTasks.unshift(data);tasks=[...tasks.filter(item=>String(item.id)!==String(data.id)),data];
+        lastCardSignature="";render();modal.style.display="none";setNotice("Tâche créée et synchronisée.")
+      }catch(error){console.error(error);setNotice(error.message||"La tâche n’a pas pu être enregistrée.",true)}
+      finally{submitting=false;if(submitButton)submitButton.disabled=false}
     });
   }
   async function updateTask(task,patch,eventType,body){
     const next={...patch};
     if(next.status==="done"){next.completed_at=new Date().toISOString();next.completed_by=profile().id}
     if(next.status==="todo"||next.status==="in_progress"){next.completed_at=null;next.completed_by=null}
+    const signature=JSON.stringify([task.id,task.version,next,eventType,body||""]);
+    let requestId=pendingMutationIds.get(signature);
+    if(!requestId){requestId=crypto.randomUUID();pendingMutationIds.set(signature,requestId)}
+    next.audit_request_id=requestId;
     const {data,error}=await supabase().from("crm_manager_tasks").update(next).eq("id",task.id).eq("version",task.version).select("*").maybeSingle();
+    if(error&&error.code==="23505"){
+      const replay=await supabase().from("crm_manager_task_events").select("task_id").eq("request_id",requestId).maybeSingle();
+      if(replay.data?.task_id===task.id){pendingMutationIds.delete(signature);const current=await supabase().from("crm_manager_tasks").select("*").eq("id",task.id).single();if(current.error)throw current.error;await fetchTasks();return current.data}
+    }
     if(error)throw error;
-    if(!data)throw new Error("Cette tâche a été modifiée par quelqu’un d’autre. Actualise la liste avant de réessayer.");
-    await addEvent(task.id,eventType,body||`Statut mis à jour : ${taskStatuses[data.status]||data.status}.`,{previous_version:task.version,next_version:data.version,previous_status:task.status,next_status:data.status,previous_due_at:task.due_at,next_due_at:data.due_at,previous_assignee:task.assigned_to_profile_id,next_assignee:data.assigned_to_profile_id});
+    if(!data){
+      const replay=await supabase().from("crm_manager_task_events").select("task_id").eq("request_id",requestId).maybeSingle();
+      if(replay.data?.task_id===task.id){pendingMutationIds.delete(signature);const current=await supabase().from("crm_manager_tasks").select("*").eq("id",task.id).single();if(current.error)throw current.error;await fetchTasks();return current.data}
+      throw new Error("Cette tâche a été modifiée par quelqu’un d’autre. Actualise la liste avant de réessayer.");
+    }
+    pendingMutationIds.delete(signature);
     await fetchTasks();return data;
   }
   async function readChecklistIds(taskId){
@@ -231,8 +289,18 @@
     }
     throw new Error("L’historique de vérification est trop volumineux pour être confirmé en une seule fois.");
   }
+  function openLegacyHistoryDetail(task){
+    const entry=task.legacyHistoryEntry||{},details=entry.details&&typeof entry.details==="object"?entry.details:{};
+    const fields=[];
+    const add=(label,value)=>{if(value===undefined||value===null||String(value).trim()==="")return;fields.push('<div class="cc-manager-event"><b>'+esc(label)+'</b><span>'+esc(typeof value==="object"?JSON.stringify(value):value)+'</span></div>')};
+    add("Date",entry.completedOn||entry.completedAt);add("Responsable",entry.owner);add("Collaborateur",entry.employee);add("Résumé",entry.summary);
+    for(const [key,value] of Object.entries(details)){if(["employee","owner","summary"].includes(key)||value==null)continue;add(key,value)}
+    modalShell(entry.title||"Action historique",'<p class="cc-manager-muted">Historique conservé dans le stockage précédent. Cette entrée est consultable ici en lecture seule.</p><div class="cc-manager-events">'+(fields.join("")||'<div class="cc-manager-muted">Aucun détail supplémentaire enregistré.</div>')+'</div>','<button type="button" class="btn" data-task-close>Fermer</button>');
+  }
   async function openTaskDetail(id){
     const task=tasks.find(item=>String(item.id)===String(id));if(!task)return;
+    if(task.legacyHistoryEntry){openLegacyHistoryDetail(task);return}
+    if(task.legacyOriginalId){window.openTaskAction?.(task.legacyOriginalId);return}
     activeTaskId=String(id);
     try{await loadAssignees(task.task_type)}catch{}
     const isChecklistTask=task.origin==="Brokerlink"&&["brokerlink_appointment_group","brokerlink_suspect_group"].includes(task.related_entity_type);
@@ -242,7 +310,7 @@
     const participantNames=(task.participant_ids||[]).map(id=>assignees.find(person=>String(person.profile_id)===String(id))?.display_name||"Participant").join(", ");
     const files=Array.isArray(task.metadata?.attachments)?task.metadata.attachments:[];
     const fileRows=files.map((file,index)=>`<div class="cc-manager-file"><span>${esc(file.name)}</span><button type="button" data-task-file="${index}">Ouvrir</button></div>`).join("");
-    const history=events.map(item=>`<div class="cc-manager-event"><b>${esc(item.event_type==="comment"?"Commentaire":item.event_type)}</b><span>${esc(item.body||"")}</span><small>${esc(new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Zurich",dateStyle:"short",timeStyle:"short"}).format(new Date(item.created_at)))}</small></div>`).join("");
+    const eventLabels={comment:"Commentaire",created:"Création",transferred:"Transfert",status:"Statut",due_date:"Échéance",priority:"Priorité",completed:"Terminée",reopened:"Réouverte",cancelled:"Annulée",checklist:"Contrôle",attachment:"Pièce jointe",updated:"Modification"};const history=events.map(item=>`<div class="cc-manager-event"><b>${esc(eventLabels[item.event_type]||item.event_type)}</b><span>${esc(item.body||"")}</span><small>${esc(new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Zurich",dateStyle:"short",timeStyle:"short"}).format(new Date(item.created_at)))}</small></div>`).join("");
     const recurrence=task.recurrence_rule?.frequency?`<p class="cc-manager-muted">Récurrence ${task.recurrence_rule.active?"active":"en pause"} : ${esc(task.recurrence_rule.frequency)}. Les occurrences déjà échues restent dans l’historique, même si elles ne sont pas terminées.</p>`:"";
     let brokerlinkMarkup="";
     if(task.origin==="Brokerlink"&&["brokerlink_appointment_group","brokerlink_suspect_group"].includes(task.related_entity_type)){
@@ -327,7 +395,7 @@
       const payload={task_type:"operations",title:`Analyser l’écoute · ${record.employee||"Collaborateur"}`,description:"Analyse du compte rendu transmis par Anna. Le compte rendu reste la source de référence; utilise les commentaires de cette tâche pour les suites à donner.",creator_id:profile().id,assigned_to_profile_id:myriam?.profile_id||null,assigned_to_role:"responsable_formation",participant_ids:[],due_at:record.date||today(),priority:"normal",status:"todo",origin:"Qualité",related_entity_type:"quality_listen",related_entity_id:String(record.id),quest_id:questLink?.quest_id||null,source_key:sourceKey,metadata:{listen_type:record.listenType||"progression"}};
       const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();
       if(createError)throw createError;
-      taskId=created.id;await addEvent(taskId,"created","Compte rendu d’écoute transmis à Myriam.");
+      taskId=created.id;
     }
     if(file instanceof File&&file.size){
       if(file.size>52428800)throw new Error("L’enregistrement dépasse la limite de 50 Mo.");
@@ -339,7 +407,7 @@
       const attachments=[...(Array.isArray(task.metadata?.attachments)?task.metadata.attachments:[]),{name:file.name,path,size:file.size,type:file.type||"audio/mpeg"}];
       const {error:updateError}=await supabase().from("crm_manager_tasks").update({metadata:{...(task.metadata||{}),attachments}}).eq("id",taskId).eq("version",task.version);
       if(updateError)throw updateError;
-      await addEvent(taskId,"attachment","Enregistrement 3CX privé joint au compte rendu.");
+      
     }
     await fetchTasks();return taskId;
   }
@@ -353,7 +421,7 @@
     const current=profile(),payload={task_type:"operations",title:`Vérifier l’efficacité du coaching · ${record.employee||"Collaborateur"}`,description:"Vérifier à cette date si la compétence travaillée a progressé. Le coaching réalisé ne signifie pas que la problématique est résolue.",creator_id:current.id,assigned_to_profile_id:current.id,assigned_to_role:role(),participant_ids:[],due_at:dueDate,priority:"normal",status:"todo",origin:"Coaching",related_entity_type:"coaching",related_entity_id:String(record.id),source_key:sourceKey,metadata:{}};
     const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();
     if(createError)throw createError;
-    await addEvent(created.id,"created","Vérification ultérieure planifiée à partir du coaching lié.");await fetchTasks();return created.id;
+    await fetchTasks();return created.id;
   }
   window.ccTransmitQualityListen=transmitQualityListen;
   async function createTrainingPreparationTask(session){
@@ -361,7 +429,7 @@
     const sourceKey=`training-session:${session.id}`;
     const {data:existing,error:readError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(readError)throw readError;if(existing?.id)return existing.id;
     const current=profile(),payload={task_type:"operations",title:`Préparer la formation · ${session.title||"Séance"}`,description:`Séance du ${session.date||"date à préciser"}. Consulte les participants et le support dans l’agenda des formations.`,creator_id:current.id,assigned_to_profile_id:current.id,assigned_to_role:role(),participant_ids:[],due_at:session.date||null,priority:"normal",status:"todo",origin:"Formation",related_entity_type:"training",related_entity_id:String(session.id),quest_id:session.questId||null,source_key:sourceKey,metadata:{library_id:session.libraryId||null,problem_key:session.problemKey||null}};
-    const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();if(error){if(error.code==="23505"){const {data:retry}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(retry?.id)return retry.id}throw error}await addEvent(data.id,"created","Préparation liée à une séance unique de l’agenda.");await fetchTasks();return data.id;
+    const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();if(error){if(error.code==="23505"){const {data:retry}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(retry?.id)return retry.id}throw error}await fetchTasks();return data.id;
   }
   async function completeTrainingPreparationTask(sessionId){
     if(!supabase())return;const sourceKey=`training-session:${sessionId}`;const {data:task,error}=await supabase().from("crm_manager_tasks").select("*").eq("source_key",sourceKey).maybeSingle();if(error)throw error;if(!task||task.status==="done")return;
@@ -371,7 +439,7 @@
     if(!session?.id||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(dueDate||"")))throw new Error("Choisis une date valide pour vérifier l’efficacité.");
     const sourceKey=`training-effectiveness:${session.id}`,current=profile();const {data:existing,error:readError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(readError)throw readError;if(existing?.id)return existing.id;
     const payload={task_type:"operations",title:`Vérifier l’efficacité · ${session.title||"Formation"}`,description:"Écouter les participants après la séance et confirmer les corrections uniquement si elles sont appliquées.",creator_id:current.id,assigned_to_profile_id:current.id,assigned_to_role:role(),participant_ids:[],due_at:dueDate,priority:"normal",status:"todo",origin:"Formation",related_entity_type:"training",related_entity_id:String(session.id),quest_id:session.questId||null,source_key:sourceKey,metadata:{case_ids:session.caseIds||[],problem_key:session.problemKey||null}};
-    const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();if(error){if(error.code==="23505"){const {data:retry}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(retry?.id)return retry.id}throw error}await addEvent(data.id,"created","Vérification d’efficacité planifiée après la formation.");await fetchTasks();return data.id;
+    const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();if(error){if(error.code==="23505"){const {data:retry}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(retry?.id)return retry.id}throw error}await fetchTasks();return data.id;
   }
   window.ccCreateTrainingPreparationTask=createTrainingPreparationTask;
   window.ccCompleteTrainingPreparationTask=completeTrainingPreparationTask;
@@ -392,11 +460,27 @@
       const priorEvents=new Set(existing?.metadata?.sourceEventIds||[]),newItems=items.filter(item=>!priorEvents.has(item.id));if(!newItems.length)continue;
       const appointmentIds=[...new Set([...(existing?.metadata?.appointmentIds||[]),...items.map(item=>String(item.payload.appointment_id))])];
       const sourceEventIds=[...new Set([...(existing?.metadata?.sourceEventIds||[]),...items.map(item=>item.id)])];
-      const taskData={task_type:"operations",title:"Analyser les débriefings signalés",description:"Groupe des rendez-vous dont le débriefing a été signalé comme suspect ou incohérent. Examiner les informations Brokerlink et les commentaires liés avant de conclure.",creator_id:existing?.creator_id||profile().id,assigned_to_profile_id:myriam.profile_id,assigned_to_role:myriam.role,participant_ids:[],due_at:day,priority:"high",status:"todo",origin:"Brokerlink",related_entity_type:"brokerlink_suspect_group",related_entity_id:day,source_key:sourceKey,metadata:{source:"incoherent_debrief",appointmentIds,sourceEventIds}};
-      let taskId=existing?.id;
-      if(existing){const {data:updated,error:updateError}=await supabase().from("crm_manager_tasks").update({...taskData,version:existing.version,completed_at:null,completed_by:null}).eq("id",existing.id).eq("version",existing.version).select("id").maybeSingle();if(updateError)throw updateError;if(!updated)throw new Error("La tâche de vérification a été modifiée par quelqu’un d’autre. Actualise avant de recommencer.");}
-      else{const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(taskData).select("id").single();if(createError)throw createError;taskId=created.id;await addEvent(taskId,"created","Un lot de débriefings suspects a été transmis à Myriam.")}
-      for(const event of newItems)await addEvent(taskId,"comment",`Signalé par Anna · RDV ${event.payload.appointment_id} : ${event.body}`,{appointment_id:String(event.payload.appointment_id),source_event_id:event.id,flag:"incoherent_debrief"});
+      const taskData={task_type:"operations",title:"Analyser les débriefings signalés",description:"Groupe des rendez-vous dont le débriefing a été signalé comme suspect ou incohérent. Examiner les informations Brokerlink et les commentaires liés avant de conclure.",creator_id:existing?.creator_id||profile().id,assigned_to_profile_id:myriam.profile_id,assigned_to_role:myriam.role,participant_ids:[],due_at:day,priority:"high",status:"todo",origin:"Brokerlink",related_entity_type:"brokerlink_suspect_group",related_entity_id:day,source_key:sourceKey,metadata:{source:"incoherent_debrief",appointmentIds:existing?appointmentIds:[],sourceEventIds:existing?sourceEventIds:[]}};
+      let taskBase=existing,taskId=existing?.id;
+      if(!taskBase){
+        const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(taskData).select("*").single();
+        if(createError?.code==="23505"){
+          const retry=await supabase().from("crm_manager_tasks").select("*").eq("source_key",sourceKey).maybeSingle();
+          if(retry.error)throw retry.error;
+          taskBase=retry.data||null;taskId=taskBase?.id;
+        }else if(createError)throw createError;
+        else{taskBase=created;taskId=created.id}
+        if(!taskBase)throw createError||new Error("La tâche de vérification existe déjà mais ne peut pas être retrouvée.");
+      }
+      for(const event of newItems)await addEvent(taskId,"comment",`Signalé par Anna · RDV ${event.payload.appointment_id} : ${event.body}`,{appointment_id:String(event.payload.appointment_id),source_event_id:event.id,flag:"incoherent_debrief"},event.id);
+      const nextVersion=Number(taskBase.version||0)+1;
+      const {data:updated,error:updateError}=await supabase().from("crm_manager_tasks").update({
+        ...taskData,metadata:{source:"incoherent_debrief",appointmentIds,sourceEventIds},
+        version:nextVersion,audit_request_id:crypto.randomUUID(),
+        completed_at:null,completed_by:null,
+      }).eq("id",taskId).eq("version",taskBase.version).select("id").maybeSingle();
+      if(updateError)throw updateError;
+      if(!updated)throw new Error("La tâche de vérification a été modifiée par quelqu’un d’autre. Actualise avant de recommencer.");
     }
   }
   async function loadFeedbackQueue(){
@@ -442,9 +526,9 @@
     if(existing){
       const metadataChanged=JSON.stringify(existing.metadata||{})!==JSON.stringify(taskData.metadata||{});
       const changed=metadataChanged||existing.status!==taskData.status||existing.completed_at!==taskData.completed_at||existing.completed_by!==taskData.completed_by||existing.title!==taskData.title||existing.description!==taskData.description;
-      if(changed){const {error:updateError}=await supabase().from("crm_manager_tasks").update({...taskData,creator_id:existing.creator_id,version:existing.version}).eq("id",existing.id).eq("version",existing.version);if(updateError)throw updateError;if(existing.status!==taskData.status)await addEvent(existing.id,taskData.status==="done"?"completed":"reopened",taskData.status==="done"?"Tous les enregistrements du lot ont été consultés.":"De nouveaux enregistrements nécessitent une consultation.");}
+      if(changed){const {error:updateError}=await supabase().from("crm_manager_tasks").update({...taskData,creator_id:existing.creator_id,version:existing.version}).eq("id",existing.id).eq("version",existing.version);if(updateError)throw updateError;}
     }
-    else{const {data:newTask,error:insertError}=await supabase().from("crm_manager_tasks").insert(taskData).select("id").single();if(insertError)throw insertError;await addEvent(newTask.id,"created",`${appointments.length} enregistrement(s) Brokerlink à consulter.`)}
+    else{const {data:newTask,error:insertError}=await supabase().from("crm_manager_tasks").insert(taskData).select("id").single();if(insertError)throw insertError;}
   }
   async function ensureDailyCoordinationPoint(){
     if(![1,2,3,4,5].includes(new Date(`${today()}T12:00:00Z`).getUTCDay())||!supabase())return;
@@ -458,7 +542,7 @@
     if(existingError)throw existingError;if(existing)return;
     const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert({task_type:"operations",title:"Point quotidien Anna / Myriam",description:"Analyser le dernier jour travaillé, les difficultés, les priorités, les retards et les formations. Les décisions peuvent être transformées directement en tâches. Aucun compte rendu formel n’est attendu.",creator_id:profile().id,assigned_to_profile_id:anna.profile_id,assigned_to_role:anna.role,participant_ids:[myriam.profile_id],due_at:day,priority:"normal",status:"todo",origin:"Coordination",related_entity_type:"daily_point",related_entity_id:day,source_key:sourceKey,metadata:{}}).select("id").single();
     if(createError){if(createError.code==="23505")return;throw createError;}
-    await addEvent(created.id,"created","Point quotidien partagé entre Anna et Myriam.");
+    
   }
   function ensureToolbar(){
     if(uiBound)return;uiBound=true;
