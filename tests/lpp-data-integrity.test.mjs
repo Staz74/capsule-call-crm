@@ -33,6 +33,7 @@ test("LPP opening extraction never substitutes LCA or combined Brokerlink signat
   assert.equal(lppData.openingValue({ source: "brokerlink-api", ouvertures_lpp: null, signatures_lca: 2 }), null);
   assert.equal(lppData.openingValue({ source: "legacy", ouvertures_lpp: 2, signatures_lca: 9 }), 2);
   assert.equal(lppData.openingValue({ source: "legacy", signatures_lca: 9 }), null);
+  assert.equal(lppData.openingValue({ source: "legacy", signatures_confirmees: 9, signatures_lca: 2 }), null);
 });
 
 test("KPI cache scope separates users, roles and link sets without storing addresses", () => {
@@ -55,6 +56,7 @@ test("application wires the verified email save and scoped cache", () => {
   assert.match(auth, /data-employee-id="'\+employeeId\+'/);
   assert.match(auth, /Number\(form\.dataset\.employeeId\)/);
   assert.match(auth, /await window\.crmFlushState\("employees"\)/);
+  assert.match(auth, /cloudBase\.get\("employees"\)/);
   assert.match(auth, /currentKpiCacheScope\(\)/);
   assert.match(auth, /cloudBase\.set\("kpiRows", filtered\)/);
 });
@@ -67,7 +69,8 @@ test("performance and payroll use explicit LPP data for Brokerlink API rows", ()
   assert.match(performance, /window\.ccLppData\?\.openingValue\?\.\(row\)/);
   assert.match(performance, /!\/^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(date\)/);
   assert.match(assiduity, /sumLppOpenings\(matchingKpis\)/);
-  assert.match(payroll, /const lppOpeningValue = \(row: Record<string, unknown>\) =>\s*String\(row\?\.source \|\| ""\)\.toLowerCase\(\) === "brokerlink-api"\s*\? numeric\(row\?\.ouvertures_lpp\)/);
+  assert.match(payroll, /Object\.prototype\.hasOwnProperty\.call\(row \|\| \{\}, "ouvertures_lpp"\)/);
+  assert.match(payroll, /Object\.prototype\.hasOwnProperty\.call\(row \|\| \{\}, "signatures_lca"\)/);
   const payrollAliases = payroll.match(/const openingAliases = \[([^\]]+)\]/)?.[1] || "";
   assert.doesNotMatch(payrollAliases, /signatures_lca/);
   assert.match(sync, /const signatures = lpp;/);
