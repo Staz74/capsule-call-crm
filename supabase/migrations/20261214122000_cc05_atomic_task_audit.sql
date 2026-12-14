@@ -42,9 +42,11 @@ declare
 begin
   -- Phase 8 completion writes its own descriptive event after this task update.
   -- Other preparation-task changes still use the generic atomic audit event.
-  if new.related_entity_type = 'meeting_preparation'
-     and old.status is distinct from new.status and new.status = 'done' then
-    return new;
+  if tg_op = 'UPDATE' then
+    if new.related_entity_type = 'meeting_preparation'
+       and old.status is distinct from new.status and new.status = 'done' then
+      return new;
+    end if;
   end if;
 
   actor_id := coalesce((select auth.uid()), new.creator_id);
