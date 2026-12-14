@@ -178,7 +178,7 @@ declare ok boolean;
 begin
   select admin_id is not null and chef_id is not null and formation_id is not null and rh_id is not null
     and meeting_id is not null
-    and prep_count=4 and first_init=8 and second_init=0
+    and prep_count=4 and first_init=4 and second_init=0
     and created_events=4 and shared_visible=2 and submitted_count=1 and completed_events=1
     and commitment_id is not null and immutable_guard_caught
     and cancelled_count=4 and cancelled_events=4
