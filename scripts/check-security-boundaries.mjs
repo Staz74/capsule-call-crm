@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
-const [migration, payroll, auth, phase8, syncMigration, brokerlinkSync, index, authVisual, brokerLogo] = await Promise.all([
+const [migration, payroll, auth, phase8, syncMigration, brokerlinkSync, taskAuditMigration, taskManager, index, authVisual, brokerLogo] = await Promise.all([
   read("../supabase/migrations/20261214120000_cc03_module_permission_guards.sql"),
   read("../supabase/functions/payroll-overview/index.ts"),
   read("../src/auth.js"),
   read("../src/phase8-reporting.js"),
   read("../supabase/migrations/20261214121000_cc06_brokerlink_sync_window_lock.sql"),
   read("../supabase/functions/brokerlink-sync/index.ts"),
+  read("../supabase/migrations/20261214122000_cc05_atomic_task_audit.sql"),
+  read("../src/task-manager.js"),
   read("../index.html"),
   read("../assets/auth-visual.svg"),
   read("../assets/brokerlink-logo.svg")
@@ -43,11 +45,25 @@ assert.match(phase8, /ccPhase8ReportingLoaded/);
 assert.match(syncMigration, /date - 29/);
 assert.match(syncMigration, /date - 9/);
 assert.match(syncMigration, /enable row level security/i);
-assert.match(syncMigration, /grant execute on function public\.crm_brokerlink_sync_claim\(integer\) to service_role/i);
+assert.match(syncMigration, /grant execute on function public\.crm_brokerlink_sync_claim\(integer,text\) to service_role/i);
+assert.match(syncMigration, /lock_key in \('recent','history'\)/i);
+assert.match(syncMigration, /crm_brokerlink_appointment_sync_merge/);
+assert.match(brokerlinkSync, /p_lock_key: lockKey/);
+assert.match(brokerlinkSync, /crm_brokerlink_appointment_sync_merge/);
 assert.match(syncMigration, /grant execute on function public\.crm_brokerlink_sync_release\(uuid\) to service_role/i);
 assert.match(brokerlinkSync, /crm_brokerlink_sync_claim/);
 assert.match(brokerlinkSync, /crm_brokerlink_sync_release/);
 assert.match(brokerlinkSync, /scheduledSyncLock/);
+
+assert.match(taskAuditMigration, /client_request_id uuid/);
+assert.match(taskAuditMigration, /unique index if not exists crm_manager_task_events_request_idx/);
+assert.match(taskAuditMigration, /after insert or update on public\.crm_manager_tasks/i);
+assert.match(taskAuditMigration, /security definer[\s\S]*set search_path = ''/i);
+assert.match(taskManager, /if\(submitting\)return/);
+assert.match(taskManager, /client_request_id:values\.request_id/);
+assert.match(taskManager, /audit_request_id=requestId/);
+assert.match(taskManager, /legacyHistoryTasks/);
+assert.match(taskManager, /tasks=\[\.\.\.structuredTasks,\.\.\.legacyTasks,\.\.\.legacyHistoryTasks\]/);
 console.log("Security boundary, module wiring, and Brokerlink sync guards passed.");
 assert.ok(!index.includes("data:image/png;base64,"));
 assert.ok(index.includes("./assets/auth-visual.svg"));
