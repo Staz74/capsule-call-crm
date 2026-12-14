@@ -23,5 +23,13 @@
     };
     return {legacyId,candidates:[row,...current],created:true,candidate:row};
   }
-  return {prepare};
+  async function transfer({candidate,legacyCandidates,persistCandidates,saveLink,now=Date.now()}){
+    const prepared=prepare(candidate,legacyCandidates,now);
+    if(!prepared)return null;
+    if(typeof persistCandidates!=="function"||typeof saveLink!=="function")throw new TypeError("Handoff requires persistence and link callbacks.");
+    if(prepared.created)await persistCandidates(prepared.candidates);
+    await saveLink(prepared.legacyId);
+    return prepared;
+  }
+  return {prepare,transfer};
 });
