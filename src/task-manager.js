@@ -261,8 +261,18 @@
     }
     throw new Error("L’historique de vérification est trop volumineux pour être confirmé en une seule fois.");
   }
+  function openLegacyHistoryDetail(task){
+    const entry=task.legacyHistoryEntry||{},details=entry.details&&typeof entry.details==="object"?entry.details:{};
+    const fields=[];
+    const add=(label,value)=>{if(value===undefined||value===null||String(value).trim()==="")return;fields.push('<div class="cc-manager-event"><b>'+esc(label)+'</b><span>'+esc(typeof value==="object"?JSON.stringify(value):value)+'</span></div>')};
+    add("Date",entry.completedOn||entry.completedAt);add("Responsable",entry.owner);add("Collaborateur",entry.employee);add("Résumé",entry.summary);
+    for(const [key,value] of Object.entries(details)){if(["employee","owner","summary"].includes(key)||value==null)continue;add(key,value)}
+    modalShell(entry.title||"Action historique",'<p class="cc-manager-muted">Historique conservé dans le stockage précédent. Cette entrée est consultable ici en lecture seule.</p><div class="cc-manager-events">'+(fields.join("")||'<div class="cc-manager-muted">Aucun détail supplémentaire enregistré.</div>')+'</div>','<button type="button" class="btn" data-task-close>Fermer</button>');
+  }
   async function openTaskDetail(id){
     const task=tasks.find(item=>String(item.id)===String(id));if(!task)return;
+    if(task.legacyHistoryEntry){openLegacyHistoryDetail(task);return}
+    if(task.legacyOriginalId){window.openTaskAction?.(task.legacyOriginalId);return}
     activeTaskId=String(id);
     try{await loadAssignees(task.task_type)}catch{}
     const isChecklistTask=task.origin==="Brokerlink"&&["brokerlink_appointment_group","brokerlink_suspect_group"].includes(task.related_entity_type);
