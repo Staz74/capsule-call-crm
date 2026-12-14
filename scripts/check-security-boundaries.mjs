@@ -76,3 +76,15 @@ assert.ok(index.includes("./assets/auth-visual.svg"));
 assert.ok(index.includes("./assets/brokerlink-logo.svg"));
 assert.ok(authVisual.includes("data:image/webp;base64,"));
 assert.ok(brokerLogo.includes("data:image/webp;base64,"));
+
+const [taskRecurrence, recruitmentHandoff, recruitment] = await Promise.all([
+  read("../src/task-recurrence.js"),
+  read("../src/recruitment-handoff.js"),
+  read("../src/recruitment.js")
+]);
+assert.match(index, /<script defer src="\.\/src\/task-recurrence\.js[^"]*"><\/script><script defer src="\.\/src\/task-manager\.js/);
+assert.match(index, /<script defer src="\.\/src\/recruitment-handoff\.js[^"]*"><\/script><script defer src="\.\/src\/recruitment\.js/);
+assert.match(taskRecurrence, /function dateRangeFrom/);
+assert.match(taskManager, /window\.ccTaskRecurrence/);
+assert.match(recruitmentHandoff, /function prepare/);
+assert.match(recruitment, /window\.ccRecruitmentHandoff/);
