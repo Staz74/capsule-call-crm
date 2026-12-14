@@ -120,6 +120,33 @@ select set_config('request.jwt.claims',
 from pg_temp.cc10_ctx;
 set local role authenticated;
 do $test$
+declare visible_count integer;
+begin
+  select count(*) into visible_count from public.crm_quests where quest_type='main' and scope='operations' and stable_key like 'phase4:main:%';
+  if visible_count<>5 then raise exception 'Formation profile cannot read the five shared production objectives'; end if;
+  if exists(select 1 from public.crm_quests where quest_type='main' and scope='recruitment' and stable_key like 'phase4:main:%') then
+    raise exception 'Formation profile can read recruitment objectives outside its scope';
+  end if;
+end
+$test$;
+reset role;
+
+select set_config('request.jwt.claims',
+  jsonb_build_object('sub',rh_id::text,'role','authenticated','app_metadata',jsonb_build_object('role','rh'))::text,true)
+from pg_temp.cc10_ctx;
+set local role authenticated;
+do $test$
+declare visible_count integer;
+begin
+  select count(*) into visible_count from public.crm_quests where quest_type='main' and scope='recruitment' and stable_key like 'phase4:main:%';
+  if visible_count<>2 then raise exception 'RH profile cannot read the two shared recruitment objectives'; end if;
+  if exists(select 1 from public.crm_quests where quest_type='main' and scope='operations' and stable_key like 'phase4:main:%') then
+    raise exception 'RH profile can read production objectives outside its scope';
+  end if;
+end
+$test$;
+reset role;
+do $test$
 declare main_id uuid;side_id uuid;awarded integer;ledger_count integer;total_xp integer;completed_events integer;duplicate_rejected boolean:=false;
 begin
   select cc10_ctx.main_id,cc10_ctx.side_id into main_id,side_id from pg_temp.cc10_ctx;
