@@ -40,11 +40,16 @@ declare
   event_body text;
   changed_fields text[] := array[]::text[];
 begin
-  -- Phase 8 completion writes its own descriptive event after this task update.
-  -- Other preparation-task changes still use the generic atomic audit event.
-  if tg_op = 'UPDATE' then
-    if new.related_entity_type = 'meeting_preparation'
-       and old.status is distinct from new.status and new.status = 'done' then
+  -- Phase 8 routines add their own event in the same transaction for
+  -- preparation creation, submission, and meeting-driven cancellation.
+  if new.related_entity_type = 'meeting_preparation' then
+    if tg_op = 'INSERT' then return new; end if;
+    if tg_op = 'UPDATE' and (
+      (old.status is distinct from new.status and new.status = 'done'
+        and new.outcome = 'Préparation transmise dans Rapports & réunions.')
+      or (old.status is distinct from new.status and new.status = 'cancelled'
+        and new.cancelled_reason = 'Séance annulée; préparation conservée dans l’historique.')
+    ) then
       return new;
     end if;
   end if;
