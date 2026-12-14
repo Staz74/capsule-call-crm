@@ -49,15 +49,13 @@ declare
   ops_shared_count integer;
   recruitment_shared_count integer;
   unearned_main_xp integer;
-  operations_owner_ok boolean;
-  recruitment_owner_ok boolean;
-  main_id uuid;
-  side_id uuid;
-  root_id uuid;
-  chef_id uuid;
-  formation_id uuid;
-  rh_id uuid;
-  imperator_id uuid;
+  v_main_id uuid;
+  v_side_id uuid;
+  v_root_id uuid;
+  v_chef_id uuid;
+  v_formation_id uuid;
+  v_rh_id uuid;
+  v_imperator_id uuid;
 begin
   select count(*),count(distinct stable_key) into objective_count,unique_objective_count
   from public.crm_quests where stable_key like 'phase4:main:%' and status='active';
@@ -73,28 +71,30 @@ begin
   join public.crm_quests q on q.id=l.quest_id where q.quest_type='main';
   if unearned_main_xp<>0 then raise exception 'Main objectives must not receive duplicate side-quest XP ledger entries'; end if;
 
-  select chef_id,formation_id,rh_id,imperator_id into chef_id,formation_id,rh_id,imperator_id from pg_temp.cc10_ctx;
-  select q.id into main_id from public.crm_quests q where q.stable_key='phase4:main:presence';
-  if not exists(select 1 from public.crm_quests q where q.id=main_id
-      and q.owner_profile_ids @> array[chef_id,formation_id]::uuid[]
+  select c.chef_id,c.formation_id,c.rh_id,c.imperator_id
+  into v_chef_id,v_formation_id,v_rh_id,v_imperator_id
+  from pg_temp.cc10_ctx c;
+  select q.id into v_main_id from public.crm_quests q where q.stable_key='phase4:main:presence';
+  if not exists(select 1 from public.crm_quests q where q.id=v_main_id
+      and q.owner_profile_ids @> array[v_chef_id,v_formation_id]::uuid[]
       and cardinality(q.owner_profile_ids)=2) then
     raise exception 'Production objectives are not shared between the two intended profiles';
   end if;
   if not exists(select 1 from public.crm_quests q where q.stable_key='phase4:main:recrutement'
-      and q.owner_profile_ids @> array[rh_id,imperator_id]::uuid[]
+      and q.owner_profile_ids @> array[v_rh_id,v_imperator_id]::uuid[]
       and cardinality(q.owner_profile_ids)=2) then
     raise exception 'Recruitment objectives are not shared between the two intended profiles';
   end if;
 
   insert into public.crm_quests(quest_type,scope,parent_quest_id,title,description,objective,success_criteria,category,
     xp_reward,creator_id,owner_profile_ids,status,origin)
-  values('side','operations',main_id,'Isolated XP fixture','fixture','fixture','fixture','individual_correction',
-    100,formation_id,array[formation_id],'active','manual')
-  returning id into side_id;
+  values('side','operations',v_main_id,'Isolated XP fixture','fixture','fixture','fixture','individual_correction',
+    100,v_formation_id,array[v_formation_id],'active','manual')
+  returning id into v_side_id;
   insert into public.crm_manager_tasks(task_type,title,creator_id,due_at,recurrence_rule)
-  values('operations','recurrence root fixture',formation_id,'2026-12-01','{"frequency":"daily","active":true}'::jsonb)
-  returning id into root_id;
-  update pg_temp.cc10_ctx set main_id=main_id,side_id=side_id,root_task_id=root_id;
+  values('operations','recurrence root fixture',v_formation_id,'2026-12-01','{"frequency":"daily","active":true}'::jsonb)
+  returning id into v_root_id;
+  update pg_temp.cc10_ctx c set main_id=v_main_id,side_id=v_side_id,root_task_id=v_root_id;
 end
 $test$;
 
