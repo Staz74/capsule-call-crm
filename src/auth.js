@@ -1818,6 +1818,7 @@
         (!completed&&canComplete?'<span class="cc-pipeline-cta">Ouvrir les détails →</span>':!completed?'<span class="cc-pipeline-cta">À traiter par la cheffe de plateau</span>':task.historyEntryId?'<span class="cc-pipeline-cta">Voir le compte rendu →</span>':'')+'</div></article>';
     }
     function renderPipeline(){
+      if(window.ccPhase3TaskManagerLoaded){window.ccRefreshPhase3Tasks?.();return;}
       generateDailyTasks();
       const board=$("taskBoard"),state=window.crmGetLocalState?.();
       if(!board||!state)return;
