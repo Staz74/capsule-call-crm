@@ -88,3 +88,18 @@ assert.match(taskRecurrence, /function dateRangeFrom/);
 assert.match(taskManager, /window\.ccTaskRecurrence/);
 assert.match(recruitmentHandoff, /function prepare/);
 assert.match(recruitment, /window\.ccRecruitmentHandoff/);
+
+const deployWorkflow = await read("../.github/workflows/deploy.yml");
+const publishBoundary = deployWorkflow.indexOf("      - name: Configure GitHub Pages");
+assert.ok(publishBoundary > 0, "Pages deployment step must be present.");
+assert.ok(deployWorkflow.includes("image: postgres:16-alpine"), "Deployment must have an isolated PostgreSQL service for behavior tests.");
+for (const requiredStep of [
+  "Run automated tests",
+  "Test atomic task audit migration and retry behavior",
+  "Test isolated Phase 8 meeting and reporting lifecycle",
+  "Test shared objectives, unique XP and recurrence idempotency",
+  "Check security boundaries and module wiring"
+]) {
+  const step = deployWorkflow.indexOf(`- name: ${requiredStep}`);
+  assert.ok(step >= 0 && step < publishBoundary, `Deployment is missing pre-publish gate: ${requiredStep}`);
+}
