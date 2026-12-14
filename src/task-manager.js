@@ -130,7 +130,7 @@
       }));
       const seenHistory=new Set(),legacyHistoryTasks=[];
       for(const entry of [...legacyHistory].sort((a,b)=>String(b.completedAt||b.completedOn||"").localeCompare(String(a.completedAt||a.completedOn||"")))){
-        const key=String(entry.taskId||("entry:"+entry.id));if(seenHistory.has(key))continue;seenHistory.add(key);
+        const key=String(entry.id||("entry:"+entry.completedAt+":"+entry.title));if(seenHistory.has(key))continue;seenHistory.add(key);
         legacyHistoryTasks.push({
           id:"legacy-history:"+String(entry.id),legacyHistoryEntry:entry,task_type:"operations",
           title:entry.title||entry.summary||"Action historique",description:entry.summary||entry.details?.summary||"",
