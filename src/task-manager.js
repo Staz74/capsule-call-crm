@@ -245,10 +245,22 @@
     const next={...patch};
     if(next.status==="done"){next.completed_at=new Date().toISOString();next.completed_by=profile().id}
     if(next.status==="todo"||next.status==="in_progress"){next.completed_at=null;next.completed_by=null}
+    const signature=JSON.stringify([task.id,task.version,next,eventType,body||""]);
+    let requestId=pendingMutationIds.get(signature);
+    if(!requestId){requestId=crypto.randomUUID();pendingMutationIds.set(signature,requestId)}
+    next.audit_request_id=requestId;
     const {data,error}=await supabase().from("crm_manager_tasks").update(next).eq("id",task.id).eq("version",task.version).select("*").maybeSingle();
+    if(error&&error.code==="23505"){
+      const replay=await supabase().from("crm_manager_task_events").select("task_id").eq("request_id",requestId).maybeSingle();
+      if(replay.data?.task_id===task.id){pendingMutationIds.delete(signature);const current=await supabase().from("crm_manager_tasks").select("*").eq("id",task.id).single();if(current.error)throw current.error;await fetchTasks();return current.data}
+    }
     if(error)throw error;
-    if(!data)throw new Error("Cette tâche a été modifiée par quelqu’un d’autre. Actualise la liste avant de réessayer.");
-    await addEvent(task.id,eventType,body||`Statut mis à jour : ${taskStatuses[data.status]||data.status}.`,{previous_version:task.version,next_version:data.version,previous_status:task.status,next_status:data.status,previous_due_at:task.due_at,next_due_at:data.due_at,previous_assignee:task.assigned_to_profile_id,next_assignee:data.assigned_to_profile_id});
+    if(!data){
+      const replay=await supabase().from("crm_manager_task_events").select("task_id").eq("request_id",requestId).maybeSingle();
+      if(replay.data?.task_id===task.id){pendingMutationIds.delete(signature);const current=await supabase().from("crm_manager_tasks").select("*").eq("id",task.id).single();if(current.error)throw current.error;await fetchTasks();return current.data}
+      throw new Error("Cette tâche a été modifiée par quelqu’un d’autre. Actualise la liste avant de réessayer.");
+    }
+    pendingMutationIds.delete(signature);
     await fetchTasks();return data;
   }
   async function readChecklistIds(taskId){
