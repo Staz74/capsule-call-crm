@@ -20,7 +20,7 @@ AS $function$
       or (p_task_type='recruitment' and actor.role in ('admin','directeur_operationnel','imperator') and p.role in ('admin','directeur_operationnel','imperator','rh'))
     )
   order by coalesce(nullif(p.display_name,''),p.username);
-$function$
+$function$;
 
 
 CREATE OR REPLACE FUNCTION public.crm_manager_task_assignment_ok(p_task_type text, p_assignee_id uuid, p_assignee_role text, p_participants uuid[])
@@ -40,7 +40,7 @@ AS $function$
       and not exists(select 1 from unnest(coalesce(p_participants,'{}'::uuid[])) as participants(participant_id) left join public.crm_profiles p on p.id=participants.participant_id and p.is_active where p.id is null or p.role not in ('admin','directeur_operationnel','imperator','rh'))
     else false end
   );
-$function$
+$function$;
 
 
 CREATE OR REPLACE FUNCTION public.crm_manager_task_can_read(p_task_id uuid)
@@ -63,7 +63,7 @@ AS $function$
         and (t.creator_id=p.id or t.assigned_to_profile_id=p.id or p.id=any(t.participant_ids)))
     )
   );
-$function$
+$function$;
 
 
 CREATE OR REPLACE FUNCTION public.crm_manager_task_can_write(p_task_id uuid, p_task_type text DEFAULT NULL::text)
@@ -83,7 +83,7 @@ AS $function$
         or (p.role='rh' and coalesce(p_task_type, (select t.task_type from public.crm_manager_tasks t where t.id=p_task_id))='recruitment')
       )
   );
-$function$
+$function$;
 
 
 CREATE OR REPLACE FUNCTION public.crm_phase8_initialize_preparations(p_meeting_id uuid)
@@ -140,7 +140,7 @@ begin
   end loop;
   return inserted_count;
 end;
-$function$
+$function$;
 
 
 CREATE OR REPLACE FUNCTION public.crm_phase8_participants()
@@ -157,7 +157,7 @@ AS $function$
     and actor.role in ('admin','directeur_operationnel','imperator','chef_plateau','responsable_formation','rh')
     and p.role in ('admin','directeur_operationnel','imperator','chef_plateau','responsable_formation','rh')
   order by p.role,coalesce(nullif(p.display_name,''),p.username);
-$function$
+$function$;
 
 drop policy if exists cc_module_guard_crm_manager_tasks on public.crm_manager_tasks;
 create policy cc_module_guard_crm_manager_tasks on public.crm_manager_tasks as restrictive for all to authenticated using (public.crm_role_has_module((select auth.jwt()->'app_metadata'->>'role'),'tasks')) with check (public.crm_role_has_module((select auth.jwt()->'app_metadata'->>'role'),'tasks'));
