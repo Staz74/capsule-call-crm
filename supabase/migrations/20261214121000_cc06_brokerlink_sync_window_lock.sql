@@ -4,7 +4,7 @@ create extension if not exists pg_cron;
 create extension if not exists pg_net with schema extensions;
 
 create table if not exists private.crm_brokerlink_sync_lock (
-  lock_key text primary key check (lock_key = 'scheduled'),
+  lock_key text primary key check (lock_key in ('recent','history')),
   token uuid not null,
   locked_until timestamptz not null,
   updated_at timestamptz not null default now()
@@ -15,7 +15,7 @@ revoke all on table private.crm_brokerlink_sync_lock from public, anon, authenti
 grant usage on schema private to service_role;
 grant select, insert, update on table private.crm_brokerlink_sync_lock to service_role;
 
-create or replace function public.crm_brokerlink_sync_claim(p_lease_seconds integer default 1200)
+create or replace function public.crm_brokerlink_sync_claim(p_lease_seconds integer default 1200, p_lock_key text default 'recent')
 returns uuid
 language plpgsql
 security definer
@@ -30,8 +30,11 @@ begin
   if p_lease_seconds < 60 or p_lease_seconds > 3600 then
     raise exception 'Invalid lease duration';
   end if;
+  if p_lock_key not in ('recent','history') then
+    raise exception 'Invalid sync window';
+  end if;
   insert into private.crm_brokerlink_sync_lock(lock_key, token, locked_until, updated_at)
-  values ('scheduled', v_token, now() + make_interval(secs => p_lease_seconds), now())
+  values (p_lock_key, v_token, now() + make_interval(secs => p_lease_seconds), now())
   on conflict (lock_key) do update
     set token = excluded.token, locked_until = excluded.locked_until, updated_at = now()
     where private.crm_brokerlink_sync_lock.locked_until <= now()
@@ -54,15 +57,64 @@ begin
   end if;
   update private.crm_brokerlink_sync_lock
      set locked_until = now(), updated_at = now()
-   where lock_key = 'scheduled' and token = p_token;
+   where token = p_token;
   released := found;
   return released;
 end;
 $function$;
-revoke all on function public.crm_brokerlink_sync_claim(integer) from public, anon, authenticated;
+revoke all on function public.crm_brokerlink_sync_claim(integer,text) from public, anon, authenticated;
 revoke all on function public.crm_brokerlink_sync_release(uuid) from public, anon, authenticated;
-grant execute on function public.crm_brokerlink_sync_claim(integer) to service_role;
+grant execute on function public.crm_brokerlink_sync_claim(integer,text) to service_role;
 grant execute on function public.crm_brokerlink_sync_release(uuid) to service_role;
+
+create or replace function public.crm_brokerlink_appointment_sync_merge(
+  p_from date, p_to date, p_appointment_count integer,
+  p_mapped_callers integer, p_unmapped_callers integer,
+  p_mapped_counselors integer, p_unmapped_counselors integer
+) returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare sync_row public.crm_brokerlink_appointment_sync%rowtype;
+begin
+  if coalesce(auth.role(), '') <> 'service_role' then
+    raise exception 'Service role required';
+  end if;
+  if p_from is null or p_to is null or p_from > p_to then
+    raise exception 'Invalid appointment sync range';
+  end if;
+  insert into public.crm_brokerlink_appointment_sync(
+    scope,covered_from,covered_to,last_success_at,last_attempt_at,last_failure_at,last_failure_code,
+    appointment_count,mapped_callers,unmapped_callers,mapped_counselors,unmapped_counselors
+  ) values (
+    'LPP',p_from,p_to,now(),now(),null,null,
+    greatest(p_appointment_count,0),greatest(p_mapped_callers,0),greatest(p_unmapped_callers,0),
+    greatest(p_mapped_counselors,0),greatest(p_unmapped_counselors,0)
+  )
+  on conflict(scope) do update set
+    covered_from=least(public.crm_brokerlink_appointment_sync.covered_from,excluded.covered_from),
+    covered_to=greatest(public.crm_brokerlink_appointment_sync.covered_to,excluded.covered_to),
+    last_success_at=greatest(public.crm_brokerlink_appointment_sync.last_success_at,excluded.last_success_at),
+    last_attempt_at=greatest(public.crm_brokerlink_appointment_sync.last_attempt_at,excluded.last_attempt_at),
+    last_failure_at=case
+      when public.crm_brokerlink_appointment_sync.last_failure_at > excluded.last_success_at
+      then public.crm_brokerlink_appointment_sync.last_failure_at else null end,
+    last_failure_code=case
+      when public.crm_brokerlink_appointment_sync.last_failure_at > excluded.last_success_at
+      then public.crm_brokerlink_appointment_sync.last_failure_code else null end,
+    appointment_count=excluded.appointment_count,
+    mapped_callers=excluded.mapped_callers,unmapped_callers=excluded.unmapped_callers,
+    mapped_counselors=excluded.mapped_counselors,unmapped_counselors=excluded.unmapped_counselors
+  returning * into sync_row;
+  return jsonb_build_object(
+    'covered_from',sync_row.covered_from,'covered_to',sync_row.covered_to,
+    'last_success_at',sync_row.last_success_at,'appointment_count',sync_row.appointment_count
+  );
+end;
+$function$;
+revoke all on function public.crm_brokerlink_appointment_sync_merge(date,date,integer,integer,integer,integer,integer) from public,anon,authenticated;
+grant execute on function public.crm_brokerlink_appointment_sync_merge(date,date,integer,integer,integer,integer,integer) to service_role;
 
 do $$
 begin
