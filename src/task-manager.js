@@ -182,9 +182,11 @@
     }
     return rows.length>0;
   }
-  async function addEvent(taskId,eventType,body="",payload={}){
-    const {error}=await supabase().from("crm_manager_task_events").insert({task_id:taskId,actor_id:profile().id,event_type:eventType,body:String(body||""),payload});
-    if(error&&!(eventType==="checklist"&&error.code==="23505"))throw error;
+  async function addEvent(taskId,eventType,body="",payload={},requestId=null){
+    const row={task_id:taskId,actor_id:profile().id,event_type:eventType,body:String(body||""),payload};
+    if(requestId)row.request_id=requestId;
+    const {error}=await supabase().from("crm_manager_task_events").insert(row);
+    if(error&&!(error.code==="23505"&&(eventType==="checklist"||requestId)))throw error;
   }
   function modalShell(title,body,buttons=""){
     let modal=$("#ccTaskManagerModal");
@@ -458,11 +460,27 @@
       const priorEvents=new Set(existing?.metadata?.sourceEventIds||[]),newItems=items.filter(item=>!priorEvents.has(item.id));if(!newItems.length)continue;
       const appointmentIds=[...new Set([...(existing?.metadata?.appointmentIds||[]),...items.map(item=>String(item.payload.appointment_id))])];
       const sourceEventIds=[...new Set([...(existing?.metadata?.sourceEventIds||[]),...items.map(item=>item.id)])];
-      const taskData={task_type:"operations",title:"Analyser les débriefings signalés",description:"Groupe des rendez-vous dont le débriefing a été signalé comme suspect ou incohérent. Examiner les informations Brokerlink et les commentaires liés avant de conclure.",creator_id:existing?.creator_id||profile().id,assigned_to_profile_id:myriam.profile_id,assigned_to_role:myriam.role,participant_ids:[],due_at:day,priority:"high",status:"todo",origin:"Brokerlink",related_entity_type:"brokerlink_suspect_group",related_entity_id:day,source_key:sourceKey,metadata:{source:"incoherent_debrief",appointmentIds,sourceEventIds}};
-      let taskId=existing?.id;
-      if(existing){const {data:updated,error:updateError}=await supabase().from("crm_manager_tasks").update({...taskData,version:existing.version,completed_at:null,completed_by:null}).eq("id",existing.id).eq("version",existing.version).select("id").maybeSingle();if(updateError)throw updateError;if(!updated)throw new Error("La tâche de vérification a été modifiée par quelqu’un d’autre. Actualise avant de recommencer.");}
-      else{const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(taskData).select("id").single();if(createError)throw createError;taskId=created.id}
-      for(const event of newItems)await addEvent(taskId,"comment",`Signalé par Anna · RDV ${event.payload.appointment_id} : ${event.body}`,{appointment_id:String(event.payload.appointment_id),source_event_id:event.id,flag:"incoherent_debrief"});
+      const taskData={task_type:"operations",title:"Analyser les débriefings signalés",description:"Groupe des rendez-vous dont le débriefing a été signalé comme suspect ou incohérent. Examiner les informations Brokerlink et les commentaires liés avant de conclure.",creator_id:existing?.creator_id||profile().id,assigned_to_profile_id:myriam.profile_id,assigned_to_role:myriam.role,participant_ids:[],due_at:day,priority:"high",status:"todo",origin:"Brokerlink",related_entity_type:"brokerlink_suspect_group",related_entity_id:day,source_key:sourceKey,metadata:{source:"incoherent_debrief",appointmentIds:existing?appointmentIds:[],sourceEventIds:existing?sourceEventIds:[]}};
+      let taskBase=existing,taskId=existing?.id;
+      if(!taskBase){
+        const {data:created,error:createError}=await supabase().from("crm_manager_tasks").insert(taskData).select("*").single();
+        if(createError?.code==="23505"){
+          const retry=await supabase().from("crm_manager_tasks").select("*").eq("source_key",sourceKey).maybeSingle();
+          if(retry.error)throw retry.error;
+          taskBase=retry.data||null;taskId=taskBase?.id;
+        }else if(createError)throw createError;
+        else{taskBase=created;taskId=created.id}
+        if(!taskBase)throw createError||new Error("La tâche de vérification existe déjà mais ne peut pas être retrouvée.");
+      }
+      for(const event of newItems)await addEvent(taskId,"comment",`Signalé par Anna · RDV ${event.payload.appointment_id} : ${event.body}`,{appointment_id:String(event.payload.appointment_id),source_event_id:event.id,flag:"incoherent_debrief"},event.id);
+      const nextVersion=Number(taskBase.version||0)+1;
+      const {data:updated,error:updateError}=await supabase().from("crm_manager_tasks").update({
+        ...taskData,metadata:{source:"incoherent_debrief",appointmentIds,sourceEventIds},
+        version:nextVersion,audit_request_id:crypto.randomUUID(),
+        completed_at:null,completed_by:null,
+      }).eq("id",taskId).eq("version",taskBase.version).select("id").maybeSingle();
+      if(updateError)throw updateError;
+      if(!updated)throw new Error("La tâche de vérification a été modifiée par quelqu’un d’autre. Actualise avant de recommencer.");
     }
   }
   async function loadFeedbackQueue(){
