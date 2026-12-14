@@ -155,6 +155,10 @@ begin
 end
 $test$;
 reset role;
+select set_config('request.jwt.claims',
+  jsonb_build_object('sub',formation_id::text,'role','authenticated','app_metadata',jsonb_build_object('role','responsable_formation'))::text,true)
+from pg_temp.cc10_ctx;
+set local role authenticated;
 do $test$
 declare main_id uuid;side_id uuid;awarded integer;ledger_count integer;total_xp integer;completed_events integer;duplicate_rejected boolean:=false;
 begin
