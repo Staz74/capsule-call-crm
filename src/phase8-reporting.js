@@ -22,7 +22,7 @@
   const attendees = new Map();
   let meetings = [], preparations = [], commitments = [], tasks = [], quests = [], selectedId = "", busy = false;
   const initializedPreparations = new Set();
-  let realtimeChannel=null,realtimeRenderTimer=0;
+  let realtimeChannel=null,realtimeRenderTimer=0,dashboardSnapshotReady=false,dashboardSnapshotPromise=null;
 
   function mountStyle() {
     if ($("#ccPhase8Style")) return;
@@ -47,14 +47,44 @@
     if (!host) { host = document.createElement("section"); host.id = "ccPhase8Meetings"; host.className = "cc-p8"; const before = $(".report-actions-grid",screen); screen.insertBefore(host,before || screen.firstChild); }
     return host;
   }
-  function queueRealtimeRender(){clearTimeout(realtimeRenderTimer);realtimeRenderTimer=setTimeout(()=>void render(),350);}
-  function subscribeRealtime(){
-    const client=db();if(!client?.channel||realtimeChannel)return;
+  async function loadDashboardSnapshot(){
+    if(dashboardSnapshotReady)return window.ccPhase8DashboardSnapshot();
+    if(dashboardSnapshotPromise)return dashboardSnapshotPromise;
+    if(!relevant()||!db()||!window.crmCloudIsReady?.())return null;
+    dashboardSnapshotPromise=(async()=>{
+      const [p,c]=await Promise.all([
+        db().from("crm_phase8_preparations").select("status").limit(1000),
+        db().from("crm_phase8_commitments").select("id,decision_snapshot,owner_name_snapshot,due_on,status_at_decision,result_at_decision").order("created_at",{ascending:false}).limit(1000)
+      ]);
+      if(p.error)throw p.error;if(c.error)throw c.error;
+      preparations=p.data||[];commitments=c.data||[];dashboardSnapshotReady=true;
+      window.dispatchEvent(new Event("cc:phase9-sources-updated"));
+      return window.ccPhase8DashboardSnapshot();
+    })().finally(()=>{dashboardSnapshotPromise=null});
+    return dashboardSnapshotPromise;
+  }
+  function phase8ScreenVisible(){return document.visibilityState!=="hidden"&&(!!$("#screen-reports.active")||!!$("#screen-dashboard.active"))}
+  function queueRealtimeRender(){
+    clearTimeout(realtimeRenderTimer);realtimeRenderTimer=setTimeout(()=>{
+      if($("#screen-reports.active"))void render();
+      else if($("#screen-dashboard.active")){dashboardSnapshotReady=false;void loadDashboardSnapshot().catch(e=>console.warn("Phase 8 dashboard refresh:",e));}
+    },350);
+  }
+  function syncRealtime(){
+    const client=db(),visible=phase8ScreenVisible()&&window.crmCloudIsReady?.();
+    if(!visible){if(realtimeChannel&&client?.removeChannel)void client.removeChannel(realtimeChannel);realtimeChannel=null;return}
+    if(!client?.channel||realtimeChannel)return;
     realtimeChannel=client.channel("phase8-meeting-reporting")
       .on("postgres_changes",{event:"*",schema:"public",table:"crm_phase8_meetings"},queueRealtimeRender)
       .on("postgres_changes",{event:"*",schema:"public",table:"crm_phase8_preparations"},queueRealtimeRender)
       .on("postgres_changes",{event:"*",schema:"public",table:"crm_phase8_commitments"},queueRealtimeRender)
       .subscribe();
+  }
+  function refreshVisiblePhase8(){
+    syncRealtime();
+    if(!window.crmCloudIsReady?.())return;
+    if($("#screen-reports.active"))void render();
+    else if($("#screen-dashboard.active")){dashboardSnapshotReady=false;void loadDashboardSnapshot().catch(e=>console.warn("Phase 8 dashboard snapshot:",e));}
   }
   function syncAgendaMirror(m) {
     const key = "capsule_meetings"; let rows=[];
@@ -268,6 +298,7 @@
   }
   window.ccPhase8DashboardSources = { dailyTotals, appointmentPeriod, appointmentTotals, officialTargets, activeCallersForPeriod };
   window.ccPhase8DashboardSnapshot = () => ({ meetings, preparations, commitments });
+  window.ccLoadPhase8DashboardSnapshot = loadDashboardSnapshot;
   function init() {
     const screen=$("#screen-reports");if(!screen||!relevant())return;
     window.ccOpenPhase8Meeting=(id)=>{selectedId=String(id||"");document.querySelector('#nav [data-page="reports"]')?.click();void render();};
@@ -275,9 +306,15 @@
     if(["rh","responsable_formation"].includes(role())){$(".report-actions-grid",screen)?.setAttribute("hidden","");$("#reportsHistory")?.closest(".panel")?.setAttribute("hidden","");}
     screen.addEventListener("submit",e=>{handleSubmit(e).catch(err=>{console.error(err);window.crmToast?.(err.message||"Échec de l’enregistrement.");});});
     screen.addEventListener("click",e=>{click(e).catch(err=>{console.error(err);window.crmToast?.(err.message||"Échec de l’action.");});});
-    window.addEventListener("cc:crm-cloud-ready",()=>{subscribeRealtime();void render();});
+    const reportsScreen=$("#screen-reports"),dashboardScreen=$("#screen-dashboard");
+    const routeObserver=new MutationObserver(refreshVisiblePhase8);
+    reportsScreen&&routeObserver.observe(reportsScreen,{attributes:true,attributeFilter:["class"]});
+    dashboardScreen&&routeObserver.observe(dashboardScreen,{attributes:true,attributeFilter:["class"]});
+    document.addEventListener("visibilitychange",refreshVisiblePhase8);
+    document.addEventListener("click",event=>{if(event.target.closest('#nav [data-page="reports"]'))window.setTimeout(refreshVisiblePhase8,0)});
+    window.addEventListener("cc:crm-cloud-ready",refreshVisiblePhase8);
     window.addEventListener("cc:kpi-updated",()=>{if(selectedId)void kpiSnapshot().then(s=>{kpiLive=s;});});
-    if(window.crmCloudIsReady?.()){subscribeRealtime();void render();}
+    if(window.crmCloudIsReady?.())refreshVisiblePhase8();
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
 })();
