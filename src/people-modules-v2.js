@@ -8,6 +8,8 @@
     chart:'<path d="M3 21h18M6 17v-5M11 17V8M16 17V4M21 17V9"/>',
     headset:'<path d="M3 14v-3a9 9 0 0 1 18 0v3M3 14v3a2 2 0 0 0 2 2h2v-7H5a2 2 0 0 0-2 2zM21 14v3a2 2 0 0 1-2 2h-2v-7h2a2 2 0 0 1 2 2z"/>',
     calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18M8 14h3M14 17h3"/>',
+    list:'<path d="M9 6h12M9 12h12M9 18h12M3 6h2M3 12h2M3 18h2"/>',
+    userPlus:'<circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 7 0 0 1 14 0v2M19 8v8M15 12h8"/>',
     check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
     star:'<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/>',
     clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -60,6 +62,58 @@
         statusFilter.add(new Option(status,status));
       }
     });
+  }
+  function enhanceCandidates() {
+    const screen=document.querySelector("#screen-candidates");
+    const table=screen?.querySelector("#candidatesTable");
+    if(!screen||!table)return;
+    const head=screen.querySelector(":scope > .head");
+    if(head&&!head.classList.contains("candidate-heading")) {
+      head.classList.add("candidate-heading");
+      head.prepend(icon("people"));
+    }
+    screen.querySelectorAll(".metrics .card").forEach((card,i)=>{
+      if(!card.querySelector(".people-icon"))card.prepend(icon(["calendar","userPlus","alert"][i]));
+    });
+    const panelHead=screen.querySelector(":scope > .panel > .panel-head");
+    if(panelHead&&!panelHead.querySelector(".people-icon"))panelHead.prepend(icon("list"));
+    const mainButton=head?.querySelector('[data-modal="candidate"]');
+    const allowed=()=>!!mainButton&&!mainButton.hidden&&!mainButton.disabled&&mainButton.getAttribute("aria-hidden")!=="true"&&getComputedStyle(mainButton).display!=="none"&&getComputedStyle(mainButton).visibility!=="hidden";
+    function syncEmptyAction() {
+      const add=table.querySelector(".candidate-empty-add");
+      if(add)add.hidden=!allowed();
+    }
+    function decorateRows() {
+      table.querySelectorAll("tr").forEach(row=>{
+        const status=row.cells[4]?.textContent.trim();
+        if(status)row.dataset.candidateState=status;
+      });
+      const empty=table.querySelector(".empty");
+      if(!empty||empty.dataset.candidateEmpty)return;
+      empty.dataset.candidateEmpty="true";
+      const art=document.createElement("span");
+      art.className="candidate-empty-art";
+      art.setAttribute("aria-hidden","true");
+      art.innerHTML='<svg viewBox="0 0 160 96" fill="none"><g stroke="#ff91c3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><g transform="rotate(-8 79 49)"><rect x="55" y="17" width="49" height="68" rx="7" fill="#582541"/><rect x="67" y="12" width="25" height="10" rx="4" fill="#9f3c6d"/><path d="m63 35 3 3 5-6m6 4h17m-31 13 3 3 5-6m6 4h17m-31 13 3 3 5-6m6 4h17"/></g><g fill="#f477ac" stroke="none"><path d="M124 20c-10-12-15-1-5 5-13-2-13 10 0 8-8 9 2 14 7 3 5 11 15 6 8-3 13 2 13-10 0-8 10-7 4-17-5-5z"/><path d="M32 54c-7-8-11 0-4 4-9-1-9 7 0 6-5 6 2 10 5 2 4 8 11 4 6-2 9 1 9-7 0-6 7-5 3-12-4-4z"/></g><path d="m115 65 5-5m-7 0 7 6M43 30l3-4" stroke="#ffd477"/></g></svg>';
+      const filter=screen.querySelector("#candidateStatusFilter")?.value;
+      const title=document.createElement("b");
+      title.textContent="Aucun candidat dans cette vue";
+      const description=document.createElement("p");
+      description.textContent=filter?"Aucun candidat ne correspond au statut sélectionné.":"Ajoutez les personnes validées par la RH pour préparer leur arrivée.";
+      empty.replaceChildren(art,title,description);
+      if(mainButton) {
+        const add=document.createElement("button");
+        add.type="button";add.className="btn primary candidate-empty-add";
+        add.textContent="＋ Ajouter un candidat validé";
+        add.hidden=!allowed();
+        add.addEventListener("click",()=>{if(allowed())mainButton.click()});
+        empty.append(add);
+      }
+    }
+    new MutationObserver(decorateRows).observe(table,{childList:true,subtree:true});
+    if(mainButton)new MutationObserver(syncEmptyAction).observe(mainButton,{attributes:true,attributeFilter:["hidden","disabled","style","class","aria-hidden"]});
+    new MutationObserver(syncEmptyAction).observe(screen,{attributes:true,attributeFilter:["class"]});
+    decorateRows();
   }
   // The existing onboarding renderer supplies all actions, notes and validation.
   // Move its controls into an accordion row and a horizontal step selector.
@@ -262,7 +316,7 @@
     new MutationObserver(update).observe(content,{childList:true});
     update();
   }
-  function init(){decorate();enhanceOnboarding();enhanceProfile()}
+  function init(){decorate();enhanceCandidates();enhanceOnboarding();enhanceProfile()}
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});
   else init();
 })();

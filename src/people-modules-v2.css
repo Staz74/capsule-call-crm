@@ -476,3 +476,180 @@ body.cc-v2:has(#screen-onboarding.active) #sidebar::after {z-index:0}
 body.cc-v2:has(#screen-onboarding.active) #sidebar > :is(.brand,.label,.nav,.bottom) {
   position:relative;z-index:2;
 }
+
+/* Candidats validés */
+body.cc-v2 .page:has(> #screen-candidates.active) {background:#19111f;min-width:0;min-height:calc(100vh - 58px)}
+body.cc-v2 .page:has(> #screen-candidates.active)::before,
+body.cc-v2 .page:has(> #screen-candidates.active)::after {display:none}
+body.cc-v2 #screen-candidates {
+  --cv-text:#fff4fa;--cv-muted:#d8bfd1;--cv-pink:#ff91c3;
+  --cv-line:#a8547e80;--cv-gold:#ffd477;--cv-green:#91e6ab;
+  color:var(--cv-text);min-width:0;
+  font-family:Inter,Manrope,system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+body.cc-v2 #screen-candidates > .candidate-heading {
+  display:grid;grid-template-columns:54px minmax(0,1fr) auto;gap:16px;align-items:center;
+  min-height:140px!important;margin:0 0 16px;padding:16px 22px;
+  border:1px solid #c56b9690;border-radius:15px;
+  background-color:#281528;
+  background-image:linear-gradient(90deg,#281528 0%,#281528 36%,#281528e8 43%,#28152855 62%,#28152812 85%),url("../assets/collaborateurs-hero.webp")!important;
+  background-size:cover,65% auto!important;background-position:center,right 39%!important;background-repeat:no-repeat!important;
+}
+body.cc-v2 #screen-candidates .candidate-heading > .people-icon {
+  width:52px;height:52px;display:grid;place-items:center;border-radius:15px;
+  color:var(--cv-gold);background:#ffd47720;border:1px solid #ffd47765;
+}
+body.cc-v2 #screen-candidates .candidate-heading > .people-icon svg {width:32px;height:32px}
+body.cc-v2 #screen-candidates .eyebrow {color:var(--cv-pink);font-size:11px;font-weight:750;letter-spacing:.12em}
+body.cc-v2 #screen-candidates h1 {
+  font:750 clamp(28px,2.1vw,36px)/1.15 Inter,Manrope,system-ui,sans-serif;
+  letter-spacing:-.045em;color:var(--cv-text);margin:4px 0;
+}
+body.cc-v2 #screen-candidates .sub {color:var(--cv-muted);font-size:14px;line-height:1.45}
+body.cc-v2 #screen-candidates .btn.primary,
+body.cc-v2:has(#screen-candidates.active) #modalbg .modalfoot .primary {
+  background:linear-gradient(135deg,#ff9acb,#ef649d)!important;color:#281426!important;border-color:#ff9acb!important;
+}
+body.cc-v2 #screen-candidates > .metrics {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;width:100%;margin:0 0 16px;
+}
+body.cc-v2 #screen-candidates .metrics > .card {
+  --metric-accent:#ff91c3;--metric-line:#ad5480;
+  position:relative;min-height:104px;padding:14px 16px 14px 74px;
+  border:1px solid var(--metric-line)!important;border-radius:14px;
+  background:linear-gradient(135deg,#3c2036,#29182d)!important;
+}
+body.cc-v2 #screen-candidates .metrics > .card:nth-child(2) {
+  --metric-accent:#c59bff;--metric-line:#8155a2;
+  background:linear-gradient(135deg,#382143,#28182f)!important;
+}
+body.cc-v2 #screen-candidates .metrics > .card:nth-child(3) {
+  --metric-accent:#ffd477;--metric-line:#9c7147;
+  background:linear-gradient(135deg,#3d2932,#2c1c2d)!important;
+}
+body.cc-v2 #screen-candidates .metrics .people-icon {
+  position:absolute;left:16px;top:50%;transform:translateY(-50%);
+  width:44px;height:44px;display:grid;place-items:center;border-radius:13px;
+  color:var(--metric-accent);background:color-mix(in srgb,var(--metric-accent) 17%,transparent);
+}
+body.cc-v2 #screen-candidates .metrics .people-icon svg {width:27px;height:27px}
+body.cc-v2 #screen-candidates .metrics .metric-top {color:#f2dbe9;font-size:14px;font-weight:650}
+body.cc-v2 #screen-candidates .metrics .value {font-size:32px;line-height:1.12;color:var(--cv-text);font-weight:750}
+body.cc-v2 #screen-candidates .metrics .meta {font-size:13px;color:var(--cv-muted)}
+body.cc-v2 #screen-candidates > .panel {
+  padding:0;overflow:hidden;border:1px solid var(--cv-line);border-radius:15px;
+  background:linear-gradient(145deg,#352035,#231727 72%)!important;
+}
+body.cc-v2 #screen-candidates > .panel > .panel-head {
+  display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:12px;
+  margin:0;padding:16px 18px;border-bottom:1px solid var(--cv-line);
+  background:linear-gradient(110deg,#402039,#2c1a30);
+}
+body.cc-v2 #screen-candidates .panel-head > .people-icon {
+  display:grid;place-items:center;width:40px;height:40px;border-radius:12px;
+  color:var(--cv-pink);background:#f477ac24;
+}
+body.cc-v2 #screen-candidates .panel-head .panel-title {font-size:20px;font-weight:750;color:var(--cv-text)}
+body.cc-v2 #screen-candidates .panel-desc {color:var(--cv-muted);font-size:14px}
+body.cc-v2 #screen-candidates #candidateStatusFilter {
+  min-height:40px;min-width:155px;padding:0 12px;border-radius:9px;
+  background:#301d32!important;color:var(--cv-text)!important;border:1px solid #b96590;color-scheme:dark;
+}
+body.cc-v2 #screen-candidates .tablewrap {overflow-x:auto}
+body.cc-v2 #screen-candidates table {width:100%;min-width:850px;border-collapse:separate;border-spacing:0}
+body.cc-v2 #screen-candidates th {
+  padding:11px 15px;background:#42253b!important;color:#f1d4e4!important;
+  font-size:12px;letter-spacing:.045em;text-align:left;
+}
+body.cc-v2 #screen-candidates #candidatesTable tr[data-candidate-state] {
+  --candidate-bg:#332132;--candidate-accent:#ffacd0;
+  background:var(--candidate-bg)!important;
+}
+body.cc-v2 #screen-candidates #candidatesTable tr[data-candidate-state="En attente"],
+body.cc-v2 #screen-candidates #candidatesTable tr[data-candidate-state="Reporté"] {
+  --candidate-bg:#382335;--candidate-accent:#ffacd0;
+}
+body.cc-v2 #screen-candidates #candidatesTable tr[data-candidate-state="Arrivé"] {
+  --candidate-bg:#23362b;--candidate-accent:#91e6ab;
+}
+body.cc-v2 #screen-candidates #candidatesTable tr:is([data-candidate-state="Absent"],[data-candidate-state="Désisté"]) {
+  --candidate-bg:#39242c;--candidate-accent:#ff91a6;
+}
+body.cc-v2 #screen-candidates #candidatesTable tr[data-candidate-state] > td {
+  height:64px;padding:10px 15px;background:transparent!important;color:var(--cv-text)!important;
+  border-bottom:1px solid #a8547e42;
+}
+body.cc-v2 #screen-candidates #candidatesTable .sub {font-size:12px;color:var(--cv-muted)}
+body.cc-v2 #screen-candidates #candidatesTable td:nth-child(5) .pill {
+  display:inline-flex;align-items:center;gap:6px;padding:6px 10px;
+  background:color-mix(in srgb,var(--candidate-accent) 16%,#291a2d)!important;
+  color:var(--candidate-accent)!important;border:1px solid color-mix(in srgb,var(--candidate-accent) 45%,transparent)!important;
+  font-size:13px;font-weight:700;
+}
+body.cc-v2 #screen-candidates #candidatesTable td:nth-child(5) .pill::before {content:"●";font-size:9px}
+body.cc-v2 #screen-candidates #candidatesTable tr[data-candidate-state="Arrivé"] td:nth-child(5) .pill::before {content:"✓";font-size:16px}
+body.cc-v2 #screen-candidates #candidatesTable .btn {
+  background:#392138!important;border:1px solid #a8547e!important;color:#f5d8e8!important;
+  border-radius:8px;padding:6px 9px;font-size:12px;white-space:nowrap;
+}
+body.cc-v2 #screen-candidates #candidatesTable [data-candidate-arrive] {
+  background:#294332!important;border-color:#59a66f!important;color:#b5f4c4!important;
+}
+body.cc-v2 #screen-candidates #candidatesTable :is([data-candidate-status^="Absent:"],[data-candidate-status^="Désisté:"],[data-candidate-delete]) {
+  border-color:#b45b73!important;color:#ffb0c0!important;
+}
+body.cc-v2 #screen-candidates #candidatesTable .empty {
+  min-height:250px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  text-align:center;padding:18px;background:radial-gradient(ellipse at 50% 100%,#61223d65,transparent 70%),#2b192e;
+}
+body.cc-v2 #screen-candidates .candidate-empty-art {display:block;width:140px;height:84px;filter:drop-shadow(0 0 9px #f477ac45)}
+body.cc-v2 #screen-candidates .candidate-empty-art svg {width:100%;height:100%}
+body.cc-v2 #screen-candidates #candidatesTable .empty b {font-size:20px;color:var(--cv-text)}
+body.cc-v2 #screen-candidates #candidatesTable .empty p {font-size:14px;color:var(--cv-muted);margin:0 0 4px}
+body.cc-v2 #screen-candidates #candidatesTable .candidate-empty-add {
+  padding:10px 16px;font-size:14px;
+  background:linear-gradient(135deg,#ff9acb,#ef649d)!important;color:#281426!important;border-color:#ff9acb!important;
+}
+body.cc-v2 #screen-candidates [hidden] {display:none!important}
+body.cc-v2 #screen-candidates > .profile-note {
+  padding:12px 16px;background:#2c1a30!important;border:1px solid var(--cv-line);
+  border-radius:12px;color:var(--cv-muted)!important;font-size:13px;line-height:1.5;
+}
+body.cc-v2 #screen-candidates > .profile-note::before {content:"ⓘ";font-size:18px;color:var(--cv-pink);margin-right:9px}
+body.cc-v2:has(#screen-candidates.active) #modalbg:has(#modalBody [name="discordJoined"]) :is(.modal,.modalbody,.modalhead,.modalfoot),
+body.cc-v2:has(#screen-candidates.active) :is(#ccArrivalScheduleDialog,#ccCustomScheduleDialog) .cc-arrival-card {
+  background:#2d1b30!important;color:#fff4fa!important;border-color:#a8547e80!important;
+}
+body.cc-v2:has(#screen-candidates.active) #modalbg:has(#modalBody [name="discordJoined"]) :is(input,select,textarea),
+body.cc-v2:has(#screen-candidates.active) :is(#ccArrivalScheduleDialog,#ccCustomScheduleDialog) :is(input,select,textarea) {
+  background:#25172b!important;color:#fff4fa!important;border-color:#a8547e99!important;
+}
+body.cc-v2:has(#screen-candidates.active) #sidebar::before {display:none}
+body.cc-v2:has(#screen-candidates.active) #sidebar::after {
+  z-index:0;opacity:.85;transform:none!important;width:inherit!important;left:0!important;right:auto!important;height:184px;
+  background:linear-gradient(0deg,#241326b0,transparent 70%),url("../assets/collaborateurs-hero.webp") right bottom/auto 205px no-repeat;
+  mask-image:linear-gradient(transparent,#000 40%);pointer-events:none;
+}
+body.cc-v2:has(#screen-candidates.active) #sidebar > :is(.brand,.label,.nav,.bottom) {position:relative;z-index:2}
+body.cc-v2:has(#screen-candidates.active) #sidebar .brand .logo {width:48px;height:48px;flex-shrink:0}
+body.cc-v2:has(#screen-candidates.active) #sidebar .brand .logo img {width:36px;height:36px;object-fit:contain}
+body.cc-v2:has(#screen-candidates.active) #modalbg:has(#modalBody [name="discordJoined"]) .modal {
+  width:min(650px,calc(100vw - 32px));
+}
+body.cc-v2:has(#screen-candidates.active) #modalbg:has(#modalBody [name="discordJoined"]) :is(label,input,select,textarea) {
+  font-size:14px!important;
+}
+body.cc-v2:has(#screen-candidates.active) #modalbg:has(#modalBody [name="discordJoined"]) .modalhead {
+  font-size:19px;background:linear-gradient(110deg,#402039,#2d1b30)!important;
+}
+@media(max-width:900px) {
+  body.cc-v2 #screen-candidates > .candidate-heading {
+    grid-template-columns:44px minmax(0,1fr);background-size:cover,75% auto!important;
+  }
+  body.cc-v2 #screen-candidates .candidate-heading > button {grid-column:2;justify-self:start}
+}
+@media(max-width:620px) {
+  body.cc-v2 #screen-candidates > .metrics {grid-template-columns:1fr;gap:9px}
+  body.cc-v2 #screen-candidates > .panel > .panel-head {grid-template-columns:36px minmax(0,1fr)}
+  body.cc-v2 #screen-candidates #candidateStatusFilter {grid-column:2;justify-self:start}
+}
