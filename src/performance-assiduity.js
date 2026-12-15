@@ -564,6 +564,7 @@
     const performancePane = $("#performanceKpiTable")?.closest("[data-performance-pane]");
     if (!performancePane || !performancePane.hidden) { updateAppointmentMetrics(context, employees, selected, period.from, period.to); renderObjectives(context, employees); }
     renderAttendance(context, employees);
+    window.dispatchEvent(new Event("cc:performance-view-rendered"));
   }
   function setTab(tab) {
     document.querySelectorAll("[data-performance-tab]").forEach((button) => {
@@ -619,4 +620,47 @@
   const workScheduleEnhancement = document.createElement("script");
   workScheduleEnhancement.src = "./src/work-schedules.js?v=20261106";
   document.head.appendChild(workScheduleEnhancement);
+})();
+
+// Keep the native date inputs and their existing change handlers. The visible
+// label is independent of the browser's date-language setting.
+(() => {
+  const format = new Intl.DateTimeFormat("fr-FR", {
+    timeZone: "UTC", day: "numeric", month: "short", year: "numeric"
+  });
+  function init() {
+    document.querySelectorAll(
+      "#screen-performance :is(#performanceFrom,#performanceTo,#attendanceFrom,#attendanceTo)"
+    ).forEach(input => {
+      if (input.parentElement.classList.contains("perf-date-wrap")) return;
+      const wrap = document.createElement("div"), label = document.createElement("span");
+      wrap.className = "perf-date-wrap";
+      label.className = "perf-date-display";
+      label.setAttribute("aria-hidden", "true");
+      input.before(wrap);
+      wrap.append(label, input);
+      input.lang = "fr";
+      const refresh = () => {
+        const date = input.value ? new Date(input.value + "T12:00:00Z") : null;
+        label.textContent = date && Number.isFinite(date.getTime())
+          ? format.format(date) : "Choisir une date";
+      };
+      input.addEventListener("input", refresh);
+      input.addEventListener("change", refresh);
+      input.addEventListener("focus", refresh);
+      input.addEventListener("click", () => {
+        if (typeof input.showPicker === "function") {
+          try { input.showPicker(); } catch { /* Native picker remains available. */ }
+        }
+      });
+      window.addEventListener("cc:kpi-updated", refresh);
+      window.addEventListener("cc:performance-view-rendered", refresh);
+      document.querySelectorAll("[data-performance-tab]").forEach(tab =>
+        tab.addEventListener("click", refresh)
+      );
+      refresh();
+    });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, {once:true});
+  else init();
 })();
