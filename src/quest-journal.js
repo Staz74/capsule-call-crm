@@ -19,7 +19,7 @@
   const dateKey = d => new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit"}).format(d);
   const mainTitle = q => q.title || "Quête principale";
   const linkKind = t => ({task:"Tâche",quality_observation:"Écoute",training:"Formation",meeting:"Réunion",report:"Rapport",employee:"Collaborateur"}[t]||t);
-  let quests=[], mappings=[], links=[], events=[], objectives=[], sourceTasks=[], monthlyTargets=[], xpLedger=[], selectedMain="", sourceWarning="", busy=false, channel=null, refreshTimer=0, questDashboardReady=false, questDashboardLoadPromise=null, journalLoadPromise=null, questDashboardRetryAfter=0;
+  let quests=[], mappings=[], links=[], events=[], objectives=[], sourceTasks=[], monthlyTargets=[], xpLedger=[], selectedMain="", selectedMonth=dateKey(new Date()), detailOpen=true, sourceWarning="", busy=false, channel=null, refreshTimer=0, questDashboardReady=false, questDashboardLoadPromise=null, journalLoadPromise=null, questDashboardRetryAfter=0;
   let operationalSources=null,operationalSourcesAt=0,operationalSourcesMonth="",operationalLoadPromise=null,operationalSourcesVersion=0;
   const operationalLoader=window.ccQuestOperationalProgress?.createLoader({ttlMs:60000});
 
@@ -71,23 +71,24 @@
     events=error?[]:(data||[]);
   }
   function availableMain(scope="operations") { return quests.filter(q=>q.quest_type==="main"&&q.scope===scope&&q.status==="active"); }
-  function objectivesFor(q){
+  function objectivesFor(q,monthKey=selectedMonth){
     const keys=q.objective_keys||[];return keys.map(key=>{
       const rows=objectives.filter(o=>o.objective_key===key);
-      const now=dateKey(new Date()),active=rows.find(o=>(!o.period_start||o.period_start<=now+"-01")&&(!o.period_end||o.period_end>=now+"-01"));
+      const range=window.ccQuestJournalViewModel?.monthRange(monthKey),monthStart=range?.start||monthKey+"-01",monthEnd=range?.end||monthKey+"-31";
+      const active=rows.find(o=>(!o.period_start||o.period_start<=monthEnd)&&(!o.period_end||o.period_end>=monthStart));
       const chosen=active||rows[0];return chosen?{key,...chosen}:null;
     }).filter(Boolean);
   }
   function mainProgress(q){const xp=Number(q.xp_total)||0,level=levelAt(xp),start=levelStart(level),next=levelStart(level+1);return {xp,level,start,next,percent:Math.max(0,Math.min(100,(xp-start)/(next-start)*100))}}
-  function monthlyXp(q){const month=dateKey(new Date()),target=monthlyTargets.find(x=>x.quest_id===q.id&&x.target_month===month+"-01"),earned=xpLedger.filter(x=>x.parent_quest_id===q.id&&dateKey(new Date(x.awarded_at))===month).reduce((sum,x)=>sum+(Number(x.awarded_xp)||0),0);return {month,target:Number(target?.target_xp)||0,earned}}
+  function monthlyXp(q,month=selectedMonth){const target=monthlyTargets.find(x=>x.quest_id===q.id&&x.target_month===month+"-01"),earned=xpLedger.filter(x=>x.parent_quest_id===q.id&&dateKey(new Date(x.awarded_at))===month).reduce((sum,x)=>sum+(Number(x.awarded_xp)||0),0);return {month,target:Number(target?.target_xp)||0,earned}}
   function invalidateOperationalSources(){
     operationalSourcesVersion++;
-    operationalLoader?.invalidate(dateKey(new Date()));
+    operationalLoader?.invalidate(selectedMonth);
     window.ccPhase8DashboardSources?.invalidateAppointmentPeriod?.();
     operationalSources=null;operationalSourcesAt=0;
   }
   function operationalTarget(rows,metric){return rows.find(item=>item.metric_key===metric)||null;}
-  function currentKpiPeriod(){
+  function currentKpiPeriod(monthKey=selectedMonth){
     const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
     const context=window.crmPerformanceContext?.()||{},state=window.crmGetLocalState?.()||{};
     const rows=(Array.isArray(window.crmKpiRowsCache)?window.crmKpiRowsCache:Array.isArray(state.kpiRows)?state.kpiRows:Array.isArray(context.kpiRows)?context.kpiRows:[])
@@ -95,13 +96,16 @@
     const stamp=window.crmKpiSyncUpdatedAt?new Date(window.crmKpiSyncUpdatedAt):null;
     const fresh=stamp&&Number.isFinite(stamp.getTime())&&Date.now()-stamp.getTime()<30*60*1000;
     const latest=rows.map(item=>String(item.date)).sort().at(-1)||"";
-    return {today,start:today.slice(0,7)+"-01",end:fresh&&latest.startsWith(today.slice(0,7))?latest:"",context};
+    const range=window.ccQuestJournalViewModel?.monthRange(monthKey);
+    if(!range)return {today,start:"",end:"",context,monthKey};
+    const isCurrent=monthKey===today.slice(0,7),end=isCurrent?(fresh&&latest.startsWith(monthKey)?latest:""):range.end;
+    return {today,start:range.start,end,context,monthKey};
   }
   async function fetchOperationalSources(monthKey){
-    const period=currentKpiPeriod(),api=window.ccPhase8DashboardSources;
-    const base={periodKey:monthKey,period:period.start+" → "+(period.end||"dernier jour travaillé confirmé"),rates:{},stability:null};
+    const period=currentKpiPeriod(monthKey),api=window.ccPhase8DashboardSources;
+    const base={periodKey:monthKey,period:period.start+" → "+(period.end||"dernier jour travaillé confirmé"),rates:{},stability:null,openings:null};
     try{base.stability=window.ccPhase9QuestStabilitySnapshot?.()||null}catch{}
-    if(!api?.appointmentPeriod||!api?.appointmentTotals||!api?.activeCallersForPeriod){
+    if(!api?.dailyTotals&&!api?.appointmentPeriod){
       base.error="La source partagée des rendez-vous n’est pas chargée.";
       return base;
     }
@@ -110,21 +114,27 @@
       return base;
     }
     try{
-      const employees=api.activeCallersForPeriod(period.context,period.start,period.end);
-      const data=await api.appointmentPeriod(period.start,period.end);
-      const totals=api.appointmentTotals(data,employees,period.start,period.end);
-      base.rates={
-        presence:{complete:totals.complete,value:totals.presence_rate,reason:totals.reason},
-        transformation:{complete:totals.complete,value:totals.signature_rate,reason:totals.reason}
-      };
-      if(!totals.complete)base.error=totals.reason||"Les données rendez-vous sont incomplètes.";
-    }catch(error){base.error="Lecture des KPI rendez-vous impossible : "+String(error?.message||error).slice(0,140)}
+      if(api.dailyTotals){
+        const daily=api.dailyTotals(period.start,period.end,period.context);
+        base.openings={complete:daily?.complete===true,value:daily?.values?.ouvertures_lpp,reason:daily?.reason||daily?.coverage_basis||"Couverture LPP incomplète."};
+      }
+      if(api.appointmentPeriod&&api.appointmentTotals&&api.activeCallersForPeriod){
+        const employees=api.activeCallersForPeriod(period.context,period.start,period.end);
+        const data=await api.appointmentPeriod(period.start,period.end);
+        const totals=api.appointmentTotals(data,employees,period.start,period.end);
+        base.rates={
+          presence:{complete:totals.complete,value:totals.presence_rate,reason:totals.reason},
+          transformation:{complete:totals.complete,value:totals.signature_rate,reason:totals.reason}
+        };
+        if(!totals.complete)base.appointmentError=totals.reason||"Les données rendez-vous sont incomplètes.";
+      }
+    }catch(error){base.error="Lecture des indicateurs impossible : "+String(error?.message||error).slice(0,140)}
     return base;
   }
   function ensureOperationalSources(){
     const screen=$("#screen-quests");
     if(!operationalLoader||!opsRoles.includes(role())||!screen?.classList.contains("active")||document.visibilityState==="hidden")return;
-    const monthKey=dateKey(new Date());
+    const monthKey=selectedMonth;
     if(operationalSources&&operationalSourcesMonth===monthKey&&Date.now()-operationalSourcesAt<60000)return;
     if(operationalLoadPromise)return;
     const requestVersion=operationalSourcesVersion;
@@ -149,15 +159,73 @@
       master:operationalTarget(objectiveRows,"master_team")
     };
     const sources=operationalSources?{...operationalSources,targets}:{loading:opsRoles.includes(role()),targets};
+    if(sources.error&&q.stable_key!="phase4:main:stabilite-equipes")return helper.forQuest(q.stable_key,{...sources,targets,error:sources.appointmentError||sources.error});
+    if(sources.appointmentError&&["phase4:main:presence","phase4:main:transformation"].includes(q.stable_key))return helper.forQuest(q.stable_key,{...sources,targets,error:sources.appointmentError});
     return helper.forQuest(q.stable_key,sources);
   }
   function scopeLabel(scope){return scope==="recruitment"?"Recrutement":"Opérations"}
+  function monthRange(monthKey){return window.ccQuestJournalViewModel?.monthRange(monthKey)||null}
+  function officialObjective(metricKey,monthKey=selectedMonth){
+    const range=monthRange(monthKey);if(!range)return null;
+    return objectives.filter(o=>o.objective_kind==="official"&&o.metric_key===metricKey&&(!o.period_start||o.period_start<=range.end)&&(!o.period_end||o.period_end>=range.start))
+      .sort((a,b)=>Number(b.version||0)-Number(a.version||0))[0]||null;
+  }
+  function openingSummary(){
+    const target=officialObjective("openings"),source=operationalSources?.openings,hasValue=source?.complete===true&&source.value!=null&&Number.isFinite(Number(source.value));
+    const targetValue=target?.target_value!=null&&Number.isFinite(Number(target.target_value))?Number(target.target_value):null;
+    const progress=hasValue&&targetValue!=null?(window.ccQuestJournalViewModel?.measureProgress(Number(source.value),targetValue)||null):null;
+    return {target,targetValue,source,hasValue,value:hasValue?Number(source.value):null,progress};
+  }
+  function monthOptions(){
+    const options=window.ccQuestJournalViewModel?.periodOptions(objectives.filter(o=>o.metric_key==="openings"),dateKey(new Date()))||[dateKey(new Date())];
+    return options.map(key=>`<option value="${key}" ${key===selectedMonth?"selected":""}>${esc(window.ccQuestJournalViewModel?.monthLabel(key,dateKey(new Date()))||key)}</option>`).join("");
+  }
+  function periodLabel(monthKey=selectedMonth){return window.ccQuestJournalViewModel?.monthLabel(monthKey,dateKey(new Date()))||monthKey}
+  function shortUnavailable(q,op){
+    if(op.status==="loading")return "Chargement des indicateurs…";
+    if(op.status==="partial")return "Source partielle";
+    if(q.stable_key==="phase4:main:acquisition")return "Objectif à préciser";
+    if(q.stable_key==="phase4:main:recrutement")return "Cohorte indisponible";
+    return "Données indisponibles";
+  }
   function mainCard(q){
     const children=quests.filter(x=>x.parent_quest_id===q.id),active=children.filter(x=>x.status==="active").length,late=children.filter(x=>x.status==="active"&&x.due_at&&new Date(x.due_at)<new Date()).length,p=mainProgress(q),objectiveRows=objectivesFor(q);
-    const targets=objectiveRows.length?objectiveRows.map(o=>`${esc(o.title)} : ${o.target_value==null?"cible non chiffrée":`${esc(o.target_value)} ${esc(o.unit||"")}`}`).join(" · "):esc(q.objective||"Critère en cours de définition");
-    const monthly=monthlyXp(q),monthlyText=monthly.target?`${monthly.earned.toLocaleString("fr-FR")} / ${monthly.target.toLocaleString("fr-FR")} XP · ${monthly.month}`:`Non défini · ${monthly.month}`;
     const op=questOperationalDisplay(q,objectiveRows);
-    return `<article class="qj-main ${q.id===selectedMain?"selected":""}" data-q-main="${q.id}"><div class="qj-main-head"><div><h3>${esc(mainTitle(q))}</h3><span class="qj-muted">${scopeLabel(q.scope)}</span></div><span class="qj-tag">Niveau ${p.level}</span></div><p>${esc(q.objective||q.description||"")}</p><div class="qj-kpi"><div><small>Objectif et cible</small><b>${targets}</b></div><div><small>Résultat opérationnel actuel</small><b class="qj-op-value qj-op-${op.status}">${esc(op.value)}</b><small class="qj-op-detail">${esc(op.detail)}</small></div><div><small>Quêtes annexes actives</small><b>${active}${late?` · <span class="qj-overdue">${late} en retard</span>`:""}</b></div><div><small>XP cumulés</small><b>${p.xp.toLocaleString("fr-FR")} XP</b></div><div><small>Objectif XP du mois</small><b>${monthlyText}</b></div></div><div class="qj-xp-line"><span>${p.xp-startLabel(p.start)} / ${p.next-p.start} XP vers niveau ${p.level+1}</span><div class="qj-bar"><i style="width:${p.percent}%"></i></div><span>${Math.round(p.percent)}%</span></div><small class="qj-muted">Les KPI et les XP sont deux mesures distinctes.</small></article>`;
+    const hasOperationalTarget=op.status!=="partial"&&op.metricValue!=null&&op.targetValue!=null&&op.progressPct!=null;
+    const opValue=hasOperationalTarget?formatOperational(op.metricValue,op.unit):shortUnavailable(q,op);
+    const gapText=op.unit==="%"&&op.gapPp!=null?(op.gapPp>0?`${formatOperational(op.gapPp,"points")} points restants`:op.gapPp<0?`${formatOperational(Math.abs(op.gapPp),"points")} points au-dessus`:"Cible atteinte"):op.remaining!=null?`${op.remaining} restant${op.remaining===1?"":"s"}`:"";
+    const partialMetric=op.status==="partial"&&op.metricValue!=null&&op.targetValue!=null?`<div class="qj-partial-metric"><span>Composante mesurable</span><strong>${formatOperational(op.metricValue,op.unit)} / ${formatOperational(op.targetValue,op.unit)} téléprospecteurs MASTER + CHALLENGER</strong><small>La composante conseillers reste indisponible.</small></div>`:"";
+    const operationalTrack=hasOperationalTarget?`<div class="qj-operational-track" aria-label="${Math.round(op.progressPct)} % de la cible"><span class="qj-operational-fill" style="width:${op.progressPct}%"></span><span class="qj-operational-rest"></span></div><div class="qj-measure-line"><strong>${op.progressPct.toLocaleString("fr-FR",{maximumFractionDigits:1})} % de l’objectif</strong><span>${formatOperational(op.metricValue,op.unit)} / ${formatOperational(op.targetValue,op.unit)}</span></div>${gapText?`<div class="qj-gap-label">${esc(gapText)}</div>`:""}`:partialMetric||`<div class="qj-operational-none ${op.status}">${esc(op.detail)}</div>`;
+    return `<article class="qj-main qj-main-${q.scope} ${q.id===selectedMain?"selected":""}" data-q-main="${esc(q.id)}" role="button" tabindex="0" aria-pressed="${q.id===selectedMain}"><div class="qj-main-head"><span class="qj-main-icon" aria-hidden="true">${mainIcon(q)}</span><span class="qj-level">Niveau ${p.level}</span></div><h3>${esc(mainTitle(q))}</h3><div class="qj-operational-card"><small class="qj-card-kicker">RÉSULTAT OPÉRATIONNEL</small><strong class="qj-op-value qj-op-${op.status}">${esc(opValue)}${hasOperationalTarget?` <span>/ ${formatOperational(op.targetValue,op.unit)}</span>`:""}</strong>${operationalTrack}</div><div class="qj-main-meta"><span><b>${active}</b> annexe${active===1?"":"s"}</span>${late?`<span class="qj-overdue">${late} en retard</span>`:""}</div><div class="qj-xp-caption"><span>Niv. ${p.level} · ${p.xp.toLocaleString("fr-FR")} XP cumulés</span><strong>${Math.round(p.percent)} %</strong></div><div class="qj-xp-line"><span>${startLabel(p.xp-p.start)} / ${startLabel(p.next-p.start)} XP</span><div class="qj-bar"><i style="width:${p.percent}%"></i></div></div></article>`;
+  }
+  function mainIcon(q){
+    const icons={
+      "phase4:main:presence":"<circle cx=\"12\" cy=\"12\" r=\"8\"/><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"m12 12 6-6M15 6h3v3\"/>",
+      "phase4:main:transformation":"<path d=\"M4 5h16l-6.2 7.2v5.2L10 19v-6.8L4 5Z\"/><path d=\"M7 8h10\"/>",
+      "phase4:main:assiduite":"<path d=\"M12 3 20 6v5.5c0 4.5-3.4 7.6-8 9.5-4.6-1.9-8-5-8-9.5V6l8-3Z\"/><path d=\"m8.5 12 2.2 2.2 4.8-5\"/>",
+      "phase4:main:stabilite-equipes":"<circle cx=\"9\" cy=\"8\" r=\"3\"/><circle cx=\"17\" cy=\"9\" r=\"2.3\"/><path d=\"M3.5 19v-1.3a5.5 5.5 0 0 1 11 0V19zM15 14.4a4.4 4.4 0 0 1 5.5 4.3V19h-4\"/>",
+      "phase4:main:transversaux":"<rect x=\"4\" y=\"5\" width=\"16\" height=\"15\" rx=\"2\"/><path d=\"M8 3v4M16 3v4M4 9h16M8 14h3M14 14h2\"/>",
+      "phase4:main:acquisition":"<circle cx=\"10\" cy=\"8\" r=\"3\"/><path d=\"M3.5 20v-1.2a6.5 6.5 0 0 1 13 0V20zM19 8v6M16 11h6\"/>",
+      "phase4:main:recrutement":"<path d=\"m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z\"/><circle cx=\"12\" cy=\"12\" r=\"8.5\"/>"
+    };
+    return `<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">${icons[q.stable_key]||"<path d=\"M12 3v18M3 12h18\"/>"}</svg>`;
+  }
+  function formatOperational(value,unit){
+    const number=Number(value);if(!Number.isFinite(number))return "—";
+    const formatted=number.toLocaleString("fr-FR",{maximumFractionDigits:1});
+    return unit==="%"?formatted+" %":unit==="points"?formatted:formatted+(unit?" "+unit:"");
+  }
+  function mainDetailPanel(q){
+    if(!detailOpen)return `<button class="qj-detail-reopen" type="button" data-q-detail-open>＋ Détail de l’objectif sélectionné</button>`;
+    if(!q)return `<aside class="qj-detail-panel"><div class="qj-detail-kicker">Objectifs partagés</div><h2>Choisis un objectif</h2><p class="qj-detail-description">Les objectifs restent uniques et sont partagés avec les responsables concernés.</p></aside>`;
+    const p=mainProgress(q),rows=objectivesFor(q),op=questOperationalDisplay(q,rows),monthly=monthlyXp(q),children=quests.filter(x=>x.parent_quest_id===q.id),active=children.filter(x=>x.status==="active").length;
+    const hasTarget=op.status!=="partial"&&op.metricValue!=null&&op.targetValue!=null&&op.progressPct!=null;
+    const measured=hasTarget?`${formatOperational(op.metricValue,op.unit)} mesuré`:op.value;
+    const target=hasTarget?`${formatOperational(op.targetValue,op.unit)} cible`:op.status==="partial"?"Une composante de l’objectif reste indisponible":"Cible chiffrée non disponible";
+    const delta=op.unit==="%"&&op.gapPp!=null?(op.gapPp>0?`${formatOperational(op.gapPp,"points")} points de pourcentage restants`:op.gapPp<0?`${formatOperational(Math.abs(op.gapPp),"points")} points au-dessus de la cible`:"Cible atteinte"):op.remaining!=null?`${op.remaining} restant${op.remaining===1?"":"s"}`:"";
+    const operational=hasTarget?`<div class="qj-operational-track"><span class="qj-operational-fill" style="width:${op.progressPct}%"></span><span class="qj-operational-rest"></span></div><div class="qj-measure-line"><span>${op.progressPct.toLocaleString("fr-FR",{maximumFractionDigits:1})} % de l’objectif</span><strong>${formatOperational(op.metricValue,op.unit)} / ${formatOperational(op.targetValue,op.unit)}</strong></div>`:`<div class="qj-operational-none ${op.status}">${esc(op.status==="partial"?"Source partielle · une composante reste à mesurer":op.status==="unavailable"?"Aucune consolidation fiable disponible":op.status==="loading"?"Chargement des indicateurs…":"Résultat opérationnel partiel")}</div>`;
+    const responsible=q.scope==="recruitment"?"Sahra & Ghazi":"Anna & Myriam",recent=children.filter(x=>x.status==="active").sort((a,b)=>String(a.due_at||"").localeCompare(String(b.due_at||""))).slice(0,3);
+    return `<aside class="qj-detail-panel" aria-label="Détail de ${esc(mainTitle(q))}"><button class="qj-detail-close" type="button" data-q-detail-close aria-label="Fermer le détail">×</button><div class="qj-detail-kicker">${scopeLabel(q.scope)} · objectif principal</div><div class="qj-detail-title"><span class="qj-detail-icon">${mainIcon(q)}</span><div><h2>${esc(mainTitle(q))}</h2><span class="qj-level">Niveau ${p.level}</span></div></div><p class="qj-detail-owner">Responsables · <strong>${responsible}</strong></p><p class="qj-detail-description">${esc(q.objective||q.description||"")}</p><section class="qj-detail-metric"><h3>Résultat opérationnel</h3><strong>${esc(measured)}</strong><p>${esc(target)}${delta?` · ${esc(delta)}`:""}</p>${operational}<details class="qj-source-details"><summary>Source, période et fiabilité</summary><p>${esc(op.detail)}</p><p>Période consultée : ${esc(periodLabel())}. Les résultats opérationnels restent distincts des XP.</p></details></section><div class="qj-detail-xp"><div class="qj-measure-line"><span>Progression XP · niveau ${p.level}</span><strong>${Math.round(p.percent)} %</strong></div><div class="qj-xp-line"><span>${p.xp.toLocaleString("fr-FR")} XP cumulés</span><div class="qj-bar"><i style="width:${p.percent}%"></i></div></div><p>${p.xp-p.start} / ${p.next-p.start} XP vers le niveau ${p.level+1}</p><div class="qj-month-xp">${monthly.earned.toLocaleString("fr-FR")} / ${monthly.target?monthly.target.toLocaleString("fr-FR"):"aucun objectif défini"} XP · ${esc(periodLabel())}</div></div><section class="qj-detail-sidequests"><div class="qj-measure-line"><h3>Quêtes annexes actives</h3><strong>${active}</strong></div>${recent.length?recent.map(item=>`<button type="button" class="qj-detail-side-link" data-q-side="${esc(item.id)}"><span>${esc(item.title)}</span><small>${item.due_at?esc(localDate(item.due_at)):"Sans échéance"}</small></button>`).join(""):`<p class="qj-muted">Aucune quête annexe active.</p>`}</section><div class="qj-detail-actions"><button class="btn primary" type="button" data-q-main-open="${esc(q.id)}">Voir l’historique et les détails</button></div></aside>`;
   }
   function startLabel(v){return v.toLocaleString("fr-FR")}
   function sideCard(q){
@@ -169,23 +237,39 @@
     injectStyle();const host=$("#ccQuestJournal");if(!host)return;
     if(!window.crmCanPage?.("quests")){host.innerHTML="<div class='qj-empty'>Tu n’as pas accès au Journal de quêtes.</div>";return}
     const visible=quests.filter(q=>q.quest_type==="side"&&(q.parent_quest_id===selectedMain||!selectedMain));
-    const activeVisible=visible.filter(q=>q.status==="active"),my=String(profile().id||""),mine=activeVisible.filter(q=>q.creator_id===my||(q.owner_profile_ids||[]).includes(my)||(q.participant_profile_ids||[]).includes(my));
+    const my=String(profile().id||""),
+      visibleMain=quests.filter(q=>q.quest_type==="main"&&(leaders()||(role()==="rh"&&q.scope==="recruitment")||(opsRoles.includes(role())&&q.scope==="operations"))),
+      visibleMainIds=new Set(visibleMain.map(q=>String(q.id))),
+      activeSide=quests.filter(q=>q.quest_type==="side"&&q.status==="active"&&visibleMainIds.has(String(q.parent_quest_id))),
+      mine=activeSide.filter(q=>q.creator_id===my||(q.owner_profile_ids||[]).includes(my)||(q.participant_profile_ids||[]).includes(my)),
+      overdue=activeSide.filter(q=>q.due_at&&new Date(q.due_at)<new Date()).length;
     const taxonomyItems=(window.ccQualityObservationGroups||[]).flatMap(([group,labels])=>labels.map(label=>({group,label,key:taxonomyKey(group,label)}))).filter(x=>!isNoQuestTaxonomy(x.label));
     const needsMapping=taxonomyItems.filter(x=>!mappings.some(m=>m.taxonomy_key===x.key));
     const opsMain=availableMain("operations"),scope=role()==="rh"?"recruitment":"operations";
     const isOps=opsRoles.includes(role());
-    const currentObjectiveKey=`official:company:${dateKey(new Date())}:openings`;
-    const opsObjectives=objectives.filter(x=>x.objective_key===currentObjectiveKey).sort((a,b)=>b.version-a.version)[0]||objectives.filter(x=>x.objective_key==="official:company:2027-04+:openings").sort((a,b)=>b.version-a.version)[0];
-    host.innerHTML=`<div class="qj-top"><div><div class="eyebrow">AMÉLIORATION CONTINUE · JOURNAL PARTAGÉ</div><h1>Journal de quêtes</h1><div class="sub">Les objectifs mesurent les résultats ; les XP reconnaissent les problèmes réellement résolus.</div></div><div class="actions"><button class="btn" type="button" data-q-refresh>Actualiser</button><button class="btn primary" type="button" data-q-create>＋ Nouvelle quête annexe</button>${leaders()?`<button class="btn" type="button" data-q-main-create>＋ Quête principale</button>`:""}</div></div>
-      ${sourceWarning?`<div class="qj-global">Source temporairement indisponible : ${esc(sourceWarning)}. L’affichage concerné peut être incomplet.</div>`:""}${opsObjectives?`<div class="qj-global">Objectif collectif interne pour la période de référence : <b>${opsObjectives.target_value==null?"cible à définir":`${esc(opsObjectives.target_value)} ${esc(opsObjectives.unit)}`}</b> (${esc(opsObjectives.period_start||"sans date")} – ${esc(opsObjectives.period_end||"en cours")}.) Les résultats actuels ne sont pas affichés sans consolidation fiable.</div>`:""}
-      <div class="qj-summary"><div class="qj-chip"><b>${quests.filter(q=>q.quest_type==="main"&&q.status==="active").length}</b> objectifs actifs</div><div class="qj-chip"><b>${activeVisible.length}</b> quêtes annexes actives</div><div class="qj-chip"><b>${mine.length}</b> dans mon journal</div><div class="qj-chip"><b>${activeVisible.filter(q=>q.due_at&&new Date(q.due_at)<new Date()).length}</b> en retard</div></div>
-      <div class="qj-main-grid">${quests.filter(q=>q.quest_type==="main"&&(leaders()||(role()==="rh"&&q.scope==="recruitment")||(opsRoles.includes(role())&&q.scope==="operations"))).map(mainCard).join("")||`<div class="qj-empty">Aucun objectif principal accessible.</div>`}</div>
-      <section class="panel"><div class="qj-panel-head"><h2>Quêtes annexes · ${esc(quests.find(q=>q.id===selectedMain)?.title||"Choisis un objectif")}</h2><span class="qj-muted">Tâches, écoutes et formations restent dans leurs modules.</span></div><div class="qj-filters"><select data-q-filter="owner"><option value="">Tous les responsables</option><option value="mine">Mon journal</option></select><select data-q-filter="origin"><option value="">Toutes les origines</option>${Object.entries(originNames).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select><select data-q-filter="category"><option value="">Toutes les catégories</option>${Object.entries(categoryNames).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select><select data-q-filter="status"><option value="active">Actives</option><option value="completed">Terminées</option><option value="abandoned">Abandonnées</option><option value="all">Tous les statuts</option></select><label class="qj-muted"><input type="checkbox" data-q-overdue> En retard</label></div><div class="qj-list" id="qjSideList">${visible.length?visible.map(sideCard).join(""):`<div class="qj-empty">Aucune quête annexe active pour cet objectif.</div>`}</div></section>
+    const opsItems=visibleMain.filter(q=>q.scope==="operations"),recruitItems=visibleMain.filter(q=>q.scope==="recruitment"),selectedQuest=visibleMain.find(q=>q.id===selectedMain)||visibleMain[0]||null;
+    if(selectedQuest&&selectedQuest.id!==selectedMain)selectedMain=selectedQuest.id;
+    const openings=openingSummary(),activeMainCount=visibleMain.filter(q=>q.status==="active").length;
+    const targetLine=openings.targetValue!=null?`${openings.targetValue.toLocaleString("fr-FR")} ouvertures`:(openings.target?.target_note||"Objectif mensuel non configuré");
+    const openingValue=openings.hasValue?`${openings.value.toLocaleString("fr-FR")} / ${openings.targetValue==null?"—":openings.targetValue.toLocaleString("fr-FR")}`:"Données indisponibles";
+    const openingLabel=openings.progress?.rawPct==null?"Cible nulle · résultat mesuré":`${openings.progress?.rawPct?.toLocaleString("fr-FR",{maximumFractionDigits:1})} % de l’objectif`;
+    const openingProgress=openings.progress?`<div class="qj-global-track"><span style="width:${openings.progress.barPct}%"></span><i></i></div><div class="qj-global-progress-label"><strong>${openingLabel}</strong><span>${openings.progress.remaining.toLocaleString("fr-FR")} restante${openings.progress.remaining===1?"":"s"}${openings.progress.overTarget?` · ${Math.abs(openings.progress.difference).toLocaleString("fr-FR")} au-dessus`:""}</span></div>`:"<div class='qj-global-unavailable'>Aucune progression affichée sans résultat LPP complet et cible officielle.</div>";
+    const objectiveScope=(scope,title,description,icon,items)=>items.length?`<section class="qj-scope-section qj-scope-${scope}"><div class="qj-scope-head"><div><h2>${icon} &nbsp;${title}</h2><p>${description}</p></div><span class="qj-tag">${items.length} objectifs</span></div><div class="qj-main-grid">${items.map(mainCard).join("")}</div></section>`:"";
+    host.innerHTML=`<header class="qj-hero"><div class="qj-hero-copy"><div class="qj-hero-kicker">GAMIFICATION & PERFORMANCE</div><div class="qj-hero-title"><span class="qj-trophy" aria-hidden="true">🏆</span><div><h1>Journal de quêtes</h1><p>Relevez les défis, résolvez les problèmes et faites progresser Capsule Call.</p></div></div><small>Résultats opérationnels et progression XP restent distincts.</small></div><div class="qj-hero-actions"><label class="qj-period-control">Période consultée<select data-q-period aria-label="Période des objectifs">${monthOptions()}</select></label><div class="qj-action-buttons"><button class="btn" type="button" data-q-refresh>↻ Actualiser</button><button class="btn primary" type="button" data-q-create>＋ Nouvelle quête annexe</button>${leaders()?`<button class="btn qj-main-create" type="button" data-q-main-create>🏆 Quête principale</button>`:""}</div></div></header>
+      ${sourceWarning?`<div class="qj-global qj-warning">Source temporairement indisponible : ${esc(sourceWarning)}.</div>`:""}
+      <section class="qj-summary" aria-label="Synthèse des quêtes"><div class="qj-summary-openings"><span class="qj-summary-icon">🏆</span><div class="qj-summary-opening-content"><small>Objectif collectif mensuel · LPP</small><strong>${esc(openingValue)}</strong><span>${esc(targetLine)} · ${esc(periodLabel())}</span>${openingProgress}</div></div><div class="qj-chip qj-chip-main"><span class="qj-stat-icon">◎</span><div><b>${activeMainCount}</b><span>Quêtes principales actives<br><small>${visibleMain.length} objectifs accessibles</small></span></div></div><div class="qj-chip qj-chip-side"><span class="qj-stat-icon">▱</span><div><b>${activeSide.length}</b><span>Quêtes annexes actives</span></div></div><div class="qj-chip qj-chip-mine"><span class="qj-stat-icon">♙</span><div><b>${mine.length}</b><span>Dans mon journal</span></div></div><div class="qj-chip qj-chip-late"><span class="qj-stat-icon">◷</span><div><b>${overdue}</b><span>En retard</span></div></div></section>
+      <div class="qj-objectives-layout ${detailOpen?"":"qj-detail-collapsed"}"><div class="qj-objective-scopes">${objectiveScope("operations","Opérations & Qualité","Anna & Myriam · production et amélioration des équipes.","◉",opsItems)}${objectiveScope("recruitment","Recrutement","Sahra & Ghazi · acquisition et qualité des nouveaux collaborateurs.","♧",recruitItems)}${visibleMain.length?"":`<div class="qj-empty">Aucun objectif principal accessible.</div>`}</div>${mainDetailPanel(selectedQuest)}</div>
+      <section class="panel qj-side-panel"><div class="qj-panel-head"><div><h2>Quêtes annexes · ${esc(quests.find(q=>q.id===selectedMain)?.title||"Choisis un objectif")}</h2><span class="qj-muted">${visible.filter(q=>q.status==="active").length} actives dans cet objectif · objets partagés uniques</span></div><span class="qj-muted">Tâches, écoutes et formations restent dans leurs modules.</span></div><div class="qj-filters"><select data-q-filter="owner"><option value="">Tous les responsables</option><option value="mine">Mon journal</option></select><select data-q-filter="origin"><option value="">Toutes les origines</option>${Object.entries(originNames).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select><select data-q-filter="category"><option value="">Toutes les catégories</option>${Object.entries(categoryNames).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select><select data-q-filter="status"><option value="active">Actives</option><option value="completed">Terminées</option><option value="abandoned">Abandonnées</option><option value="archived">Archives</option><option value="all">Tous les statuts</option></select><label class="qj-muted"><input type="checkbox" data-q-overdue> En retard</label></div><div class="qj-list" id="qjSideList">${visible.length?visible.map(sideCard).join(""):`<div class="qj-empty">Aucune quête annexe pour cet objectif.</div>`}</div></section>
       ${isOps?`<section class="panel" style="margin-top:13px"><div class="qj-panel-head"><div><h2>Rattachement des catégories d’écoute</h2><div class="qj-muted">Chaque catégorie conserve sa correspondance et alimente la même quête lors des prochaines écoutes.</div></div></div><div class="qj-notice">${needsMapping.length} catégorie(s) sans rattachement. Le premier choix est mémorisé. « Pas besoin de formation » et « Autre » sont écartés, sans quête automatique.</div><div class="qj-mappings">${taxonomyItems.map(x=>{const map=mappings.find(m=>m.taxonomy_key===x.key),sel=map?.parent_quest_id||"";return `<div class="qj-map"><div><b>${esc(x.group)}</b><div class="qj-muted">${esc(x.label)}</div></div><select data-q-map="${esc(x.key)}" data-q-group="${esc(x.group)}" data-q-label="${esc(x.label)}" ${sel?"disabled":""}><option value="">${sel?"Rattachement enregistré":"À associer"}</option>${opsMain.map(q=>`<option value="${q.id}" ${q.id===sel?"selected":""}>${esc(q.title)}</option>`).join("")}</select><span class="qj-tag ${sel?"green":"orange"}">${sel?"Associée":"À associer"}</span></div>`}).join("")}</div></section>`:""}
       <section class="panel" style="margin-top:13px"><div class="qj-panel-head"><h2>Historique des validations et actions</h2><span class="qj-muted">Conservé par quête · aucune tâche quotidienne ne donne d’XP</span></div><div class="qj-list">${events.length?events.map(e=>`<div class="qj-block"><h4>${esc(e.event_type.replaceAll("_"," "))} · ${localDate(e.created_at)}</h4><div class="qj-muted">${esc(e.body||"")}</div></div>`).join(""):`<div class="qj-empty">L’historique apparaîtra ici dès qu’une action sera enregistrée.</div>`}</div></section>`;
-    host.querySelectorAll("[data-q-main]").forEach(el=>el.onclick=()=>void openMain(el.dataset.qMain));
+    const selectMain=async id=>{if(!id)return;if(id!==selectedMain){selectedMain=id;await loadEvents()}detailOpen=true;render()};
+    host.querySelectorAll("[data-q-main]").forEach(el=>{el.onclick=()=>void selectMain(el.dataset.qMain);el.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();void selectMain(el.dataset.qMain)}}});
+    host.querySelector("[data-q-main-open]")?.addEventListener("click",()=>void openMain(host.querySelector("[data-q-main-open]").dataset.qMain));
+    host.querySelector("[data-q-detail-close]")?.addEventListener("click",()=>{detailOpen=false;render()});
+    host.querySelector("[data-q-detail-open]")?.addEventListener("click",()=>{detailOpen=true;render()});
     host.querySelectorAll("[data-q-side]").forEach(el=>el.onclick=()=>void openQuest(el.dataset.qSide));
     host.querySelector("[data-q-refresh]")?.addEventListener("click",()=>{invalidateOperationalSources();void load().catch(showError)});
+    host.querySelector("[data-q-period]")?.addEventListener("change",event=>{const next=event.currentTarget.value;if(!monthRange(next)||next===selectedMonth)return;selectedMonth=next;operationalSources=null;operationalSourcesAt=0;operationalSourcesMonth="";render()});
     host.querySelector("[data-q-create]")?.addEventListener("click",()=>void createSideForm());
     host.querySelector("[data-q-main-create]")?.addEventListener("click",()=>void createMainForm());
     host.querySelectorAll("[data-q-map]").forEach(select=>select.addEventListener("change",()=>void saveMapping(select)));
@@ -231,10 +315,10 @@
   async function openMain(id){
     const q=quests.find(x=>x.id===id&&x.quest_type==="main");if(!q)return;selectedMain=id;await loadEvents();render();
     const children=quests.filter(x=>x.parent_quest_id===id),active=children.filter(x=>x.status==="active"),history=children.filter(x=>x.status!=="active");
-    const p=mainProgress(q),monthly=monthlyXp(q),rows=objectivesFor(q),objectiveHtml=rows.map(o=>`<div class="qj-row"><span>${esc(o.title)} · ${o.target_value==null?"cible à définir":`${esc(o.target_value)} ${esc(o.unit||"")}`}</span><small>${esc(o.period_start||"Sans date")} – ${esc(o.period_end||"en cours")}</small></div>`).join("")||`<div class="qj-muted">${esc(q.objective||"Aucun objectif lié à une cible officielle.")}</div>`;
+    const p=mainProgress(q),monthly=monthlyXp(q),rows=objectivesFor(q),op=questOperationalDisplay(q,rows),objectiveHtml=rows.map(o=>`<div class="qj-row"><span>${esc(o.title)} · ${o.target_value==null?"cible à définir":`${esc(o.target_value)} ${esc(o.unit||"")}`}</span><small>${esc(o.period_start||"Sans date")} – ${esc(o.period_end||"en cours")}</small></div>`).join("")||`<div class="qj-muted">${esc(q.objective||"Aucun objectif lié à une cible officielle.")}</div>`;
     const hist=events.filter(e=>e.quest_id===id).map(e=>`<div class="qj-row"><span>${esc(e.body||e.event_type.replaceAll("_"," "))}</span><small>${localDate(e.created_at)}</small></div>`).join("")||`<div class="qj-muted">Aucun résultat historique enregistré.</div>`;
     const childrenHtml=[...active,...history].map(x=>`<div class="qj-row"><span>${esc(x.title)}</span><small>${esc(statusNames[x.status]||x.status)} · ${x.due_at?localDate(x.due_at):"Sans échéance"}</small></div>`).join("")||`<div class="qj-muted">Aucune quête annexe rattachée.</div>`;
-    const body=`<div class="qj-kpi"><div><small>Périmètre</small><b>${scopeLabel(q.scope)}</b></div><div><small>Statut</small><b>${esc(statusNames[q.status]||q.status)}</b></div><div><small>Résultat opérationnel</small><b>Indisponible — aucune consolidation complète fiable</b></div><div><small>XP cumulés · niveau</small><b>${p.xp.toLocaleString("fr-FR")} XP · niveau ${p.level}</b></div></div><div class="qj-block"><h4>Objectif</h4><div class="qj-muted">${esc(q.objective||q.description||"—")}</div>${objectiveHtml}</div><div class="qj-block"><h4>Progression XP de ${esc(monthly.month)}</h4><div class="qj-row"><span>XP gagnés ce mois</span><b>${monthly.earned.toLocaleString("fr-FR")} XP</b></div><div class="qj-row"><span>Objectif mensuel défini par la direction</span><b>${monthly.target?`${monthly.target.toLocaleString("fr-FR")} XP`:"Aucun objectif défini"}</b></div></div><div class="qj-block"><h4>Critères de réussite</h4><div class="qj-muted">${esc(q.success_criteria||"—")}</div><div class="qj-notice">La direction valide un objectif KPI uniquement sur un mois complet et des données fiables. La valeur actuelle indisponible n’est jamais remplacée par une estimation.</div></div><div class="qj-block"><h4>Quêtes annexes (${active.length} actives · ${history.length} historisées)</h4>${childrenHtml}</div><div class="qj-block"><h4>Historique de l’objectif</h4>${hist}${q.result?`<div class="qj-row"><b>Résultat :</b> ${esc(q.result)}</div>`:""}${q.success_evidence?`<div class="qj-row"><b>Preuve :</b> ${esc(q.success_evidence)}</div>`:""}</div>`;
+    const body=`<div class="qj-kpi"><div><small>Périmètre</small><b>${scopeLabel(q.scope)}</b></div><div><small>Statut</small><b>${esc(statusNames[q.status]||q.status)}</b></div><div><small>Résultat opérationnel · ${esc(periodLabel())}</small><b>${esc(op.value)}</b><small>${esc(op.detail)}</small></div><div><small>XP cumulés · niveau</small><b>${p.xp.toLocaleString("fr-FR")} XP · niveau ${p.level}</b></div></div><div class="qj-block"><h4>Objectif</h4><div class="qj-muted">${esc(q.objective||q.description||"—")}</div>${objectiveHtml}</div><div class="qj-block"><h4>Progression XP de ${esc(monthly.month)}</h4><div class="qj-row"><span>XP gagnés ce mois</span><b>${monthly.earned.toLocaleString("fr-FR")} XP</b></div><div class="qj-row"><span>Objectif mensuel défini par la direction</span><b>${monthly.target?`${monthly.target.toLocaleString("fr-FR")} XP`:"Aucun objectif défini"}</b></div></div><div class="qj-block"><h4>Critères de réussite</h4><div class="qj-muted">${esc(q.success_criteria||"—")}</div><div class="qj-notice">La direction valide un objectif KPI uniquement sur un mois complet et des données fiables. La valeur actuelle indisponible n’est jamais remplacée par une estimation.</div></div><div class="qj-block"><h4>Quêtes annexes (${active.length} actives · ${history.length} historisées)</h4>${childrenHtml}</div><div class="qj-block"><h4>Historique de l’objectif</h4>${hist}${q.result?`<div class="qj-row"><b>Résultat :</b> ${esc(q.result)}</div>`:""}${q.success_evidence?`<div class="qj-row"><b>Preuve :</b> ${esc(q.success_evidence)}</div>`:""}</div>`;
     const buttons=q.status==="active"&&leaders()?`<button class="btn" data-q-xp-target>Définir l’objectif XP du mois</button><button class="btn primary" data-q-main-complete>Valider l’objectif sur un mois complet</button>`:q.status==="completed"&&leaders()?`<button class="btn primary" data-q-successor>Définir le nouvel objectif</button>`:"";
     const root=modal(q.title,body,buttons);root.querySelector("[data-q-xp-target]")?.addEventListener("click",()=>setMonthlyXpTargetForm(q,monthly));root.querySelector("[data-q-main-complete]")?.addEventListener("click",()=>completeForm(q));root.querySelector("[data-q-successor]")?.addEventListener("click",()=>createSuccessorForm(q));
   }
@@ -308,6 +392,7 @@
   };
   window.ccQuestDashboardSnapshotReady=()=>questDashboardReady;
   window.ccQuestDashboardSnapshot = () => questDashboardReady ? quests.map(q => ({ id:q.id, title:q.title, description:q.description, quest_type:q.quest_type, scope:q.scope, status:q.status, owner_profile_ids:Array.isArray(q.owner_profile_ids)?q.owner_profile_ids:[], participant_profile_ids:Array.isArray(q.participant_profile_ids)?q.participant_profile_ids:[], xp_total:Number(q.xp_total)||0, level:levelAt(Number(q.xp_total)||0), due_at:q.due_at, result:q.result, success_evidence:q.success_evidence })) : null;
+  window.ccQuestDashboardProgress = id => { const quest=quests.find(q=>String(q.id)===String(id)); return quest?questOperationalDisplay(quest,objectivesFor(quest)):null; };
   window.ccLoadQuestDashboardSnapshot=async()=>{
     if(questDashboardReady)return window.ccQuestDashboardSnapshot();
     if(!window.crmCanPage?.("quests")||!db())return null;
