@@ -18,6 +18,15 @@
   const personIdByName = (name) => { const e = people().find((x) => personName(x) === String(name || "")); return e ? String(e.id) : ""; };
   const currentUserName = () => window.crmCurrentProfile?.()?.username || window.crmCurrentProfile?.()?.display_name || "Équipe";
   let selectedByTheme = Object.create(null), openedSchedule = "", lastProfileId = "", lastProfileTab = "", agendaWeekOffset = 0;
+  function agendaIcon(name) {
+    const paths={
+      calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-13 4h2m4 0h2m-8 3h2"/>',
+      clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+      check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+      alert:'<path d="m12 3 10 18H2L12 3Zm0 6v5m0 3v1"/>'
+    };
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[name]||paths.calendar)+'</svg>';
+  }
 
   function addStyle() {
     if ($("ccFormationAgendaStyle")) return;
@@ -51,6 +60,9 @@
     if (!document.querySelector('link[href*="synthesis-v2.css"]')) {
       const link=document.createElement("link");link.rel="stylesheet";link.href="./src/synthesis-v2.css?v=20261215";document.head.append(link);
     }
+    if (!document.querySelector('link[href*="formation-agenda-v2.css"]')) {
+      const link=document.createElement("link");link.rel="stylesheet";link.href="./src/formation-agenda-v2.css?v=20261215";document.head.append(link);
+    }
   }
 
   function mountNavigation() {
@@ -65,8 +77,18 @@
     }
     let screen=$("screen-formationAgenda");
     if(!screen){screen=document.createElement("section");screen.className="screen";screen.id="screen-formationAgenda";page.append(screen);}
+    screen.classList.add("cc-agenda-v2");
     if(!screen.querySelector("#ccAgendaList")||!screen.querySelector("#ccAgendaSummary")||!screen.querySelector("#ccAgendaCreate")){
       screen.innerHTML='<div class="head"><div><div class="eyebrow">ACCOMPAGNEMENT · FORMATION</div><h1>Formations & agenda</h1><div class="sub">Le calendrier commun des formations, les groupes prévus et les séances réalisées.</div></div><button class="btn primary" type="button" data-agenda-new>＋ Planifier une formation</button></div><div class="panel"><div class="panel-head"><div><div class="panel-title">Agenda partagé</div><div class="panel-desc">La RH et la chef de plateau peuvent planifier. La chef de plateau confirme les séances réalisées ; le directeur opérationnel les consulte.</div></div></div><div class="cc-agenda-toolbar" id="ccAgendaSummary"></div><div id="ccAgendaCreate"></div><div id="ccAgendaList"></div></div>';
+    }
+    const agendaHead=screen.querySelector(".head");
+    if(agendaHead&&!agendaHead.querySelector(".cc-agenda-hero-icon")) {
+      const icon=document.createElement("span");icon.className="cc-agenda-hero-icon";icon.setAttribute("aria-hidden","true");icon.innerHTML=agendaIcon("calendar");
+      agendaHead.prepend(icon);
+    }
+    if(!screen.querySelector("#ccAgendaHistory")) {
+      const history=document.createElement("div");history.id="ccAgendaHistory";
+      screen.querySelector("#ccAgendaList")?.closest(".panel")?.insertAdjacentElement("afterend",history);
     }
     const oldThemeHost=$("ccTrainingThemes"); if(oldThemeHost)oldThemeHost.remove();
     const synthesis=document.querySelector("#screen-synthesis");
@@ -89,6 +111,7 @@
   function openDialog(title, body) {
     const dialog = ensureDialog();
     dialog.toggleAttribute("data-synthesis",!!document.querySelector("#screen-synthesis.active"));
+    dialog.toggleAttribute("data-formation-v2",!!document.querySelector("#screen-formationAgenda.active"));
     dialog.innerHTML = '<div class="cc-dialog-inner"><div class="cc-dialog-head"><div><span class="cc-topic-origin">Capsule Call · Formation</span><h2>'+esc(title)+'</h2></div><button class="cc-dialog-close" type="button" data-training-dialog-close>Fermer</button></div>'+body+'</div>';
     if (typeof dialog.showModal === "function") { try { dialog.showModal(); } catch { dialog.setAttribute("open",""); } } else dialog.setAttribute("open","");
   }
@@ -327,11 +350,16 @@
     if($("screen-formationAgenda")?.classList.contains("active")&&$("crumb"))$("crumb").textContent="Formations & agenda";
     const all=agendaItems(),done=all.filter(isDone),notDone=all.filter(isNotDone),pending=all.filter((x)=>!isResolved(x));
     const todays=pending.filter((x)=>String(x.date||"").slice(0,10)===today()).length;
-    const summary=$("ccAgendaSummary");if(summary)summary.innerHTML='<span class="cc-agenda-count">'+todays+' aujourd’hui</span><span class="cc-agenda-count">'+pending.length+' planifiée(s)</span><span class="cc-agenda-count">'+done.length+' réalisée(s)</span><span class="cc-agenda-count">'+notDone.length+' non faite(s)</span>';
+    const summary=$("ccAgendaSummary");if(summary)summary.innerHTML=[
+      ["calendar",todays,"aujourd’hui","today"],["clock",pending.length,"planifiée(s)","planned"],
+      ["check",done.length,"réalisée(s)","done"],["alert",notDone.length,"non faite(s)","not-done"]
+    ].map(([icon,count,label,tone])=>'<span class="cc-agenda-count '+tone+'">'+agendaIcon(icon)+'<b>'+count+'</b> '+label+'</span>').join("");
     const form=$("ccAgendaCreate");if(form)form.innerHTML=newAgendaForm();
     const range=agendaWeekBounds(),weekDays=Array.from({length:5},(_,i)=>{const dateObj=new Date(range.start+"T12:00:00");dateObj.setDate(dateObj.getDate()+i);const date=isoDate(dateObj),events=all.filter((x)=>String(x.date||"").slice(0,10)===date).sort((a,b)=>String(a.time||"").localeCompare(String(b.time||"")));return '<div class="cc-agenda-week-day"><div class="cc-agenda-week-dayhead"><strong>'+esc(new Intl.DateTimeFormat("fr-FR",{weekday:"long"}).format(dateObj))+'</strong>'+esc(new Intl.DateTimeFormat("fr-FR",{day:"numeric",month:"short"}).format(dateObj))+'</div><div class="cc-agenda-week-events">'+(events.length?events.map(agendaWeekCard).join(""):'<div class="cc-week-empty">Aucune séance</div>')+'</div></div>';}).join("");
     const upcoming=pending.slice(0,5);
     host.innerHTML='<div class="cc-agenda-week-layout"><div class="cc-agenda-week-main"><div class="cc-agenda-week-toolbar"><div><strong>Agenda des formations</strong><small>Du '+esc(dateLabel(range.start))+' au '+esc(dateLabel(range.end))+'</small></div><div class="cc-agenda-week-controls"><button type="button" data-agenda-week-nav="-1" aria-label="Semaine précédente">‹</button><button type="button" data-agenda-week-nav="0">Cette semaine</button><button type="button" data-agenda-week-nav="1" aria-label="Semaine suivante">›</button></div></div><div class="cc-agenda-week-grid-wrap"><div class="cc-agenda-week-grid">'+weekDays+'</div></div></div><aside class="cc-agenda-side"><h3>Prochaines séances</h3><p>Les formations et réunions planifiées par les comptes autorisés apparaissent ici.</p><div class="cc-agenda-upcoming-list">'+(upcoming.length?upcoming.map(agendaUpcomingCard).join(""):'<div class="cc-agenda-empty-week">Aucune séance planifiée pour le moment.</div>')+'</div></aside></div>'+renderTrainingHistory();
+    const historyHost=$("ccAgendaHistory"),historySection=host.querySelector(".cc-training-history");
+    if(historyHost&&historySection)historyHost.replaceChildren(historySection);
     renderThemes();
   }
   function eventById(id) {
