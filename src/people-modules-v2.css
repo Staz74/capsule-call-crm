@@ -462,3 +462,17 @@ body.cc-v2 #screen-onboarding > .head.people-heading {
     background-size:cover,auto 180px;background-position:center,right center;
   }
 }
+body.cc-v2 #screen-onboarding #onboardingTable tr[data-onboard-detail]:not(.people-selected):hover > td {
+  background:#392139!important;
+}
+body.cc-v2 #screen-onboarding #onboardingDetail .onboard-step-content details > div > div {
+  background:linear-gradient(135deg,#3b233b,#2c1b30)!important;
+  border-color:#a8547e80!important;color:#fff4fa;
+}
+body.cc-v2 #screen-onboarding #onboardingDetail .onboard-step-content details .btn {
+  background:#46243b!important;border-color:#b76591!important;color:#ffe1ef!important;
+}
+body.cc-v2:has(#screen-onboarding.active) #sidebar::after {z-index:0}
+body.cc-v2:has(#screen-onboarding.active) #sidebar > :is(.brand,.label,.nav,.bottom) {
+  position:relative;z-index:2;
+}
