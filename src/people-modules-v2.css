@@ -633,6 +633,13 @@ body.cc-v2:has(#screen-candidates.active) #sidebar::after {
 body.cc-v2:has(#screen-candidates.active) #sidebar > :is(.brand,.label,.nav,.bottom) {position:relative;z-index:2}
 body.cc-v2:has(#screen-candidates.active) #sidebar .brand .logo {width:48px;height:48px;flex-shrink:0}
 body.cc-v2:has(#screen-candidates.active) #sidebar .brand .logo img {width:36px;height:36px;object-fit:contain}
+body.cc-v2:has(#screen-candidates.active) #sidebar .nav button[data-page="candidates"].active {
+  background:linear-gradient(110deg,#ffb5d3,#f477ac)!important;color:#321326!important;border-color:#ff9acb!important;
+}
+body.cc-v2:has(#screen-candidates.active) #sidebar .nav button[data-page="candidates"].active :is(.ico,.nav-label) {color:#321326!important}
+body.cc-v2:has(#screen-candidates.active) #sidebar .nav button[data-page="candidates"].active .count {
+  background:#682344!important;color:#fff2f8!important;border-color:transparent!important;
+}
 body.cc-v2:has(#screen-candidates.active) #modalbg:has(#modalBody [name="discordJoined"]) .modal {
   width:min(650px,calc(100vw - 32px));
 }
