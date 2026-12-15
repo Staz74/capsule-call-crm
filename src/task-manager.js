@@ -557,7 +557,7 @@
     $("#ccTaskManagerFilter")?.addEventListener("change",event=>{selectedFilter=event.target.value;lastCardSignature="";render();void loadChecklistProgress(visibleTasks()).then(()=>{lastCardSignature="";render()})});
     ["#ccTaskSearch","#ccTaskCategoryFilter","#ccTaskAssigneeFilter"].forEach(selector=>$(selector)?.addEventListener(selector==="#ccTaskSearch"?"input":"change",()=>{lastCardSignature="";render();void loadChecklistProgress(visibleTasks()).then(()=>{lastCardSignature="";render()})}));
     $("#ccTaskResetFilters")?.addEventListener("click",()=>{const search=$("#ccTaskSearch"),category=$("#ccTaskCategoryFilter"),assignee=$("#ccTaskAssigneeFilter"),filter=$("#ccTaskManagerFilter");if(search)search.value="";if(category)category.value="all";if(assignee)assignee.value="all";if(filter){filter.value="mine";selectedFilter="mine"}lastCardSignature="";render();void loadChecklistProgress(visibleTasks()).then(()=>{lastCardSignature="";render()});search?.focus()});
-    $("#ccTaskManagerNewTask")?.addEventListener("click",openCreateTask);
+    $("#ccTaskManagerNewTask")?.addEventListener("click",()=>void openCreateTask());
     $("#taskBoard")?.addEventListener("click",event=>{
       const questButton=event.target.closest("[data-task-open-quest]");
       if(questButton){const questId=questButton.dataset.taskOpenQuest;document.querySelector('#nav [data-page="quests"]')?.click();window.setTimeout(()=>window.ccOpenQuestDetail?.(questId),80);return}

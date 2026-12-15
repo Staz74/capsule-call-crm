@@ -29,3 +29,8 @@ test("structured workspace can recover after a legacy render replaces its lanes"
   assert.match(source,/querySelectorAll\(":scope > .cc-task-lane"\).length===4/);
   assert.match(source,/window.renderTasks=function/);
 });
+
+test("new tasks do not receive the click event as a quest identifier",()=>{
+  const source=readFileSync(new URL("../src/task-manager.js",import.meta.url),"utf8");
+  assert.match(source,/addEventListener\("click",\(\)=>void openCreateTask\(\)\)/);
+});
