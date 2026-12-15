@@ -76,7 +76,7 @@ test("performance and payroll use explicit LPP data for Brokerlink API rows", ()
   assert.match(sync, /signatures_confirmees: signatures/);
 });
 
-test("quest results remain unavailable without a linked reliable measurement", () => {
+test("quest results remain unavailable without reliable measurements and details explain the source", () => {
   const journal = read("../src/quest-journal.js");
   const context = { module: { exports: {} } };
   context.globalThis = context;
@@ -95,7 +95,12 @@ test("quest results remain unavailable without a linked reliable measurement", (
   assert.equal(unlinked.value, "Aucune source opérationnelle reliée");
   assert.equal(unlinked.value.includes("0"), false);
 
-  assert.match(journal, /Résultat opérationnel actuel/);
+  assert.match(journal, /function shortUnavailable\(q,op\)/);
+  assert.match(journal, /Données indisponibles/);
+  assert.match(journal, /Résultat opérationnel/);
+  assert.match(journal, /<details class="qj-source-details">/);
+  assert.match(journal, /esc\(op\.detail\)/);
   assert.match(journal, /questOperationalDisplay\(q,objectiveRows\)/);
-  assert.match(journal, /esc\(op\.value\)/);
+  assert.match(journal, /const opValue=hasOperationalTarget\?formatOperational\(op\.metricValue,op\.unit\):shortUnavailable\(q,op\)/);
+  assert.match(journal, /esc\(opValue\)/);
 });

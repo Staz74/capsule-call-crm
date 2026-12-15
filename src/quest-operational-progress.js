@@ -13,8 +13,15 @@
   function percent(value) { return Number(value).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " %"; }
   function rate(metric, target, period, targetLabel) {
     if (!metric || metric.complete !== true || metric.value == null || metric.value === "" || !Number.isFinite(Number(metric.value))) return { status: "unavailable", value: "Indisponible", detail: (metric && metric.reason) || "La source ne permet pas un résultat complet et fiable." };
-    const targetValue = target && target.target_value != null && Number.isFinite(Number(target.target_value)) ? percent(target.target_value) + " visé" : (target && target.target_note) || targetLabel || "Référence, cible chiffrée non définie";
-    return { status: "available", value: percent(metric.value) + " · " + targetValue, detail: "Rendez-vous Brokerlink · " + (period || "période non disponible") };
+    const measured = Number(metric.value), numericTarget = target && target.target_value != null && Number.isFinite(Number(target.target_value)) ? Number(target.target_value) : null;
+    const targetValue = numericTarget != null ? percent(numericTarget) + " visé" : (target && target.target_note) || targetLabel || "Référence, cible chiffrée non définie";
+    return {
+      status: "available", value: percent(measured) + " · " + targetValue,
+      metricValue: measured, targetValue: numericTarget, unit: "%",
+      progressPct: numericTarget != null && numericTarget > 0 ? Math.max(0, Math.min(100, measured / numericTarget * 100)) : null,
+      gapPp: numericTarget != null ? numericTarget - measured : null,
+      detail: "Rendez-vous Brokerlink · " + (period || "période non disponible")
+    };
   }
   function forQuest(stableKey, sources) {
     const data = sources || {};
@@ -34,7 +41,8 @@
       const targetValue = target && target.target_value != null ? Number(target.target_value) : null;
       if (!snapshot) return { status: "unavailable", value: "Indisponible", detail: "La source équipe du tableau de bord n’est pas chargée." };
       if (snapshot.masterComplete && Number.isFinite(Number(snapshot.masterCount)) && Number.isFinite(targetValue)) {
-        return { status: "partial", value: "Téléprospecteurs MASTER + CHALLENGER : " + snapshot.masterCount + " / " + targetValue + " · " + (snapshot.masterPeriod || "dernier mois clôturé"), detail: "Conseillers capables de 40 ouvertures : indisponible · mesure individuelle non fiable" };
+        const measured = Number(snapshot.masterCount);
+        return { status: "partial", value: "Téléprospecteurs MASTER + CHALLENGER : " + snapshot.masterCount + " / " + targetValue + " · " + (snapshot.masterPeriod || "dernier mois clôturé"), metricValue: measured, targetValue, unit: "personnes", progressPct: targetValue > 0 ? Math.max(0, Math.min(100, measured / targetValue * 100)) : null, remaining: Math.max(0, targetValue - measured), detail: "Conseillers capables de 40 ouvertures : indisponible · mesure individuelle non fiable" };
       }
       return { status: "unavailable", value: "Résultat partiel indisponible", detail: "Téléprospecteurs MASTER + CHALLENGER : rattachements ou KPI incomplets. Conseillers capables de 40 ouvertures : mesure individuelle non fiable." };
     }

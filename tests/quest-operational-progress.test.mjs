@@ -15,6 +15,10 @@ test("presence and transformation show only complete finite rates",()=>{
   assert.equal(presence.status,"available");
   assert.match(presence.value,/42,5 %/);
   assert.match(presence.value,/40 % visé/);
+  assert.equal(presence.metricValue,42.5);
+  assert.equal(presence.targetValue,40);
+  assert.equal(presence.progressPct,100);
+  assert.equal(presence.gapPp,-2.5);
 
   const transformation=progress.forQuest("phase4:main:transformation",{
     period:"2026-12-01 → 2026-12-13",
@@ -24,6 +28,22 @@ test("presence and transformation show only complete finite rates",()=>{
   assert.equal(transformation.status,"available");
   assert.match(transformation.value,/0 %/);
   assert.match(transformation.value,/Référence en décembre 2026/);
+  assert.equal(transformation.progressPct,null);
+  assert.equal(transformation.gapPp,null);
+});
+
+test("operational percentage progress uses the real target ratio and preserves percentage-point gap",()=>{
+  const result=progress.forQuest("phase4:main:presence",{
+    period:"2026-12-01 → 2026-12-13",
+    rates:{presence:{complete:true,value:35}},
+    targets:{presence:{target_value:40,unit:"%"}}
+  });
+  assert.equal(result.metricValue,35);
+  assert.equal(result.targetValue,40);
+  assert.equal(result.progressPct,87.5);
+  assert.equal(result.gapPp,5);
+  assert.match(result.value,/35 %/);
+  assert.match(result.value,/40 % visé/);
 });
 
 test("incomplete or zero-denominator rates never become a fabricated zero",()=>{
