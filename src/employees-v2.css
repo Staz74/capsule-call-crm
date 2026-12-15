@@ -99,6 +99,140 @@ body:has(#screen-profile.active) :is(#ccCustomScheduleDialog,.quality-modal-back
   #screen-employees .actions .btn,#screen-employees .filters :is(input,select) {width:100%;max-width:none;flex:1 1 100%;min-height:44px}
   #screen-employees .actions .btn {white-space:normal}
 }
+
+/* The list uses the status supplied by the existing renderer, on every refresh. */
+body.cc-v2 #screen-employees .employees-hero.people-heading {
+  min-height:130px;padding:16px 22px;gap:16px;
+  background-color:#281528;
+  background-image:linear-gradient(90deg,#281528 0%,#281528ed 27%,#28152855 55%,#28152812 85%),url("../assets/collaborateurs-hero.webp");
+  background-size:cover,auto 245px;background-position:center,right 43%;
+  border:1px solid #c56b9690;border-radius:15px;
+}
+body.cc-v2 #screen-employees .employees-hero .sub {max-width:none;color:#e0c9d9}
+body.cc-v2 #screen-employees .employees-hero h1 {
+  font:750 clamp(28px,2.1vw,36px)/1.15 Inter,Manrope,system-ui,sans-serif;
+  letter-spacing:-.045em;color:#fff4fa;
+}
+body.cc-v2 #screen-employees .employees-hero .actions {justify-content:flex-end}
+body.cc-v2 #screen-employees .employees-hero .btn:not(.primary) {
+  background:#362036;border:1px solid #b96590;color:#ffe1ef;
+}
+body.cc-v2 #screen-employees .employees-hero .btn.primary {
+  background:linear-gradient(135deg,#ff9acb,#ef649d);color:#281426;border-color:#ff9acb;
+}
+body.cc-v2 #screen-employees .employees-hero.people-heading > .people-icon {
+  width:54px;height:54px;border-radius:16px;
+}
+body.cc-v2 #screen-employees .employees-hero.people-heading > .people-icon svg {width:32px;height:32px}
+body.cc-v2 #screen-employees .filters {
+  padding:10px 12px;border:1px solid #a8547e66;border-radius:12px;
+  background:linear-gradient(135deg,#312034,#231727);gap:10px;
+}
+body.cc-v2 #screen-employees .filters :is(input,select) {
+  background-color:#291a2d!important;border:1px solid #a8547e99;color:#fff4fa!important;
+}
+body.cc-v2 #screen-employees #empSearch {
+  padding-left:36px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f49bc5' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='6'/%3E%3Cpath d='m15 15 5 5'/%3E%3C/svg%3E")!important;
+  background-size:17px 17px;background-position:12px center;background-repeat:no-repeat;
+}
+/* The authentication UI also supplies a compact layout. Restore all list columns here. */
+body.cc-v2 #screen-employees table :is(th,td) {display:table-cell!important}
+body.cc-v2 #screen-employees .panel {background:#28192c;border-color:#a8547e80}
+body.cc-v2 #screen-employees table {
+  min-width:890px;border-collapse:separate;border-spacing:0 3px;
+}
+body.cc-v2 #screen-employees table th {
+  background:#42253b!important;color:#f1d4e4!important;
+  font-size:12px;letter-spacing:.045em;padding:10px 13px;
+}
+body.cc-v2 #screen-employees #employeesTable tr {
+  --row-bg:#302037;--row-line:#805b86;--row-accent:#d7b6ed;--avatar-bg:#51365e;
+  background:var(--row-bg)!important;
+}
+body.cc-v2 #screen-employees #employeesTable tr:has(>td[data-employee-status="Autonome"]) {
+  --row-bg:#202e29;--row-line:#3b7650;--row-accent:#91e6ab;--avatar-bg:#30543a;
+}
+body.cc-v2 #screen-employees #employeesTable tr:has(>td[data-employee-status="Débutant"]) {
+  --row-bg:#392b23;--row-line:#90652f;--row-accent:#f2cc77;--avatar-bg:#664a29;
+}
+body.cc-v2 #screen-employees #employeesTable tr:has(>td[data-employee-status="En onboarding"]) {
+  --row-bg:#30243d;--row-line:#70538e;--row-accent:#c7aaff;--avatar-bg:#51396c;
+}
+body.cc-v2 #screen-employees #employeesTable tr:has(>td[data-employee-status="Sorti"]),
+body.cc-v2 #screen-employees #employeesTable tr:has(>td[data-employee-status="Archivé"]) {
+  --row-bg:#29252e;--row-line:#665b69;--row-accent:#c2b7c6;--avatar-bg:#45404a;
+}
+body.cc-v2 #screen-employees #employeesTable tr > td {
+  height:62px;padding:9px 13px;background:transparent!important;color:#fff4fa!important;
+  border-top:1px solid var(--row-line);border-bottom:1px solid var(--row-line);
+}
+body.cc-v2 #screen-employees #employeesTable tr > td:first-child {
+  border-left:1px solid var(--row-line);border-radius:10px 0 0 10px;
+}
+body.cc-v2 #screen-employees #employeesTable tr > td:last-child {
+  border-right:1px solid var(--row-line);border-radius:0 10px 10px 0;
+}
+body.cc-v2 #screen-employees #employeesTable tr[data-profile]:is(:hover,:focus-within) {
+  outline:1px solid var(--row-accent);outline-offset:-1px;
+}
+body.cc-v2 #screen-employees #employeesTable .avatar {
+  width:40px;height:40px;background:var(--avatar-bg)!important;
+  color:var(--row-accent)!important;border:1px solid var(--row-line);font-size:14px;font-weight:750;
+}
+body.cc-v2 #screen-employees #employeesTable .profile-name-button .person b {
+  font-size:15px!important;font-weight:700;color:#fff4fa!important;
+}
+body.cc-v2 #screen-employees #employeesTable .person small {color:#d8c4d2;font-size:12px}
+body.cc-v2 #screen-employees #employeesTable td[data-employee-status] .pill {
+  display:inline-flex;align-items:center;gap:6px;padding:6px 11px;
+  background:var(--avatar-bg)!important;color:var(--row-accent)!important;
+  border:1px solid var(--row-line)!important;font-size:13px!important;font-weight:700;
+}
+body.cc-v2 #screen-employees #employeesTable td[data-employee-status] .pill::before {
+  content:"●";font-size:9px;
+}
+body.cc-v2 #screen-employees #employeesTable td[data-employee-status="Autonome"] .pill::before {
+  content:"✓";font-size:17px;line-height:1;
+}
+body.cc-v2 #screen-employees #employeesTable td[data-employee-status="Débutant"] .pill::before {
+  content:"";width:16px;height:16px;background:currentColor;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M2 9l10-5 10 5-10 5zM6 11v6c4 3 8 3 12 0v-6'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+body.cc-v2 #screen-employees #employeesTable .employee-progress .mini {
+  width:85px;height:9px;background:#423947;border-radius:99px;
+}
+body.cc-v2 #screen-employees #employeesTable .employee-progress .mini span {
+  background:var(--row-accent)!important;border-radius:99px;
+}
+body.cc-v2 #screen-employees #employeesTable td:last-child .btn {
+  background:#3c2235!important;color:#ffc0de!important;border:1px solid #b75d89!important;
+  padding:8px 12px;font-size:13px;white-space:nowrap;
+}
+body.cc-v2 #screen-employees .foot {background:#302035;color:#e0c9d9;padding:13px 16px;font-size:13px}
+body.cc-v2:has(#screen-employees.active) #sidebar::after {z-index:0}
+body.cc-v2:has(#screen-employees.active) #sidebar > :is(.brand,.label,.nav,.bottom) {
+  position:relative;z-index:2;
+}
+body.cc-v2:has(#screen-employees.active) #modalbg:has(#modalBody input[name="name"]):has(#modalBody select[name="role"]) :is(.modal,.modalbody,.modalhead,.modalfoot) {
+  background:#2d1b30!important;color:#fff4fa!important;border-color:#a8547e80!important;
+}
+body.cc-v2:has(#screen-employees.active) #modalbg:has(#modalBody input[name="name"]):has(#modalBody select[name="role"]) :is(input,select,textarea) {
+  background:#25172b!important;color:#fff4fa!important;border-color:#a8547e99!important;
+}
+body.cc-v2:has(#screen-employees.active) #modalbg:has(#modalBody input[name="name"]):has(#modalBody select[name="role"]) .field label {
+  color:#e8cddd!important;
+}
+@media(max-width:1100px) {
+  body.cc-v2 #screen-employees .employees-hero.people-heading {background-size:cover,auto 190px}
+}
+@media(max-width:780px) {
+  body.cc-v2 #screen-employees .employees-hero.people-heading {
+    background-size:cover,auto 145px;background-position:center,right top;
+    padding:16px;grid-template-columns:40px minmax(0,1fr);
+  }
+  body.cc-v2 #screen-employees .employees-hero .actions {grid-column:2;justify-content:flex-start}
+}
 @media(prefers-reduced-motion:reduce){
   #screen-employees.active,#screen-employees * {animation:none!important;transition:none!important}
 }

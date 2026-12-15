@@ -52,6 +52,14 @@
     document.querySelectorAll("#screen-quality .grid .card").forEach((card,i)=>{
       if(!card.querySelector(".people-icon"))card.prepend(icon(["headset","star","people","alert"][i]));
     });
+    // These are existing employee statuses used by the profile and onboarding.
+    // Keep the existing status filter usable for both without adding a new filter.
+    const statusFilter=document.querySelector("#statusFilter");
+    if(statusFilter) ["Débutant","Autonome"].forEach(status=>{
+      if(!Array.from(statusFilter.options).some(option=>option.value===status)) {
+        statusFilter.add(new Option(status,status));
+      }
+    });
   }
   // The existing onboarding renderer supplies all actions, notes and validation.
   // Move its controls into an accordion row and a horizontal step selector.
