@@ -33,6 +33,18 @@
       if(head.classList.contains("people-heading"))return;
       head.classList.add("people-heading");
       head.prepend(icon(name));
+      if(selector==="#screen-onboarding > .head") {
+        const eyebrow=head.querySelector(".eyebrow");
+        if(eyebrow)eyebrow.textContent="INTÉGRATION · SUIVI DES NOUVEAUX COLLABORATEURS";
+        const title=head.querySelector("h1");
+        if(title)title.textContent="Onboarding";
+        if(title&&!head.querySelector(".sub")) {
+          const description=document.createElement("div");
+          description.className="sub";
+          description.textContent="Suivez et accompagnez l’intégration de chaque nouveau collaborateur.";
+          title.after(description);
+        }
+      }
     }));
     document.querySelectorAll("#screen-profile .profile-kpis .card").forEach((card,i)=>{
       if(!card.querySelector(".people-icon"))card.prepend(icon(["calendar","check","headset","clock"][i]));
@@ -71,6 +83,15 @@
           indicators.append(step);
         });
         row.cells[1]?.append(indicators);
+        if(window.crmCanPage?.("profile")===true && row.cells[0]) {
+          const profile=document.createElement("button");
+          profile.type="button";
+          profile.className="onboard-profile-link";
+          profile.dataset.profile=id;
+          profile.textContent="Voir le profil ↗";
+          profile.setAttribute("aria-label","Voir le profil de "+employee.name);
+          row.cells[0].append(profile);
+        }
         row.tabIndex=0;
         row.querySelectorAll("button[data-onboard-detail]").forEach(button=>{
           button.setAttribute("aria-expanded","false");
@@ -111,6 +132,25 @@
       originalDetail.call(this,id,step);
       const d=detail();
       if(!d||d.dataset.currentDetail!==String(id))return;
+      const employee=(window.crmPerformanceContext?.().employees||[]).find(e=>String(e.id)===String(id));
+      const header=d.querySelector(".panel-head");
+      if(header&&employee&&!header.querySelector(".onboard-person-avatar")) {
+        const avatar=document.createElement("span");
+        avatar.className="onboard-person-avatar";
+        avatar.setAttribute("aria-hidden","true");
+        avatar.textContent=employee.initials||String(employee.name||"").split(/\s+/).slice(0,2).map(part=>part[0]||"").join("").toUpperCase();
+        header.prepend(avatar);
+      }
+      // The original renderer supplies both the count and the progress width.
+      const track=d.querySelector(".detail-track");
+      const count=track?.previousElementSibling?.querySelector(".pill");
+      if(count&&!count.dataset.withPercent) {
+        const percent=track.querySelector("span")?.style.width;
+        if(percent) {
+          count.append(document.createTextNode(" · "+percent));
+          count.dataset.withPercent="true";
+        }
+      }
       const tiles=Array.from(d.querySelectorAll(".onboard-step-tile"));
       const content=d.querySelector(".onboard-step-content");
       if(tiles.length) {
