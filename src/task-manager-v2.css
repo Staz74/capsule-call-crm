@@ -114,3 +114,91 @@ body.cc-v2 #screen-tasks :focus-visible { outline:2px solid #ff9acb; outline-off
 @media(max-width:760px) { body.cc-v2 #screen-tasks .cc-task-hero { min-height:146px; align-items:flex-end; padding:15px; background-position:58% center; } body.cc-v2 #screen-tasks .cc-task-hero h1 { font-size:25px; } body.cc-v2 #screen-tasks .cc-task-hero-actions { flex-direction:column; align-items:flex-end; } body.cc-v2 #screen-tasks .cc-task-summary { grid-template-columns:repeat(2,minmax(0,1fr)); } body.cc-v2 #screen-tasks .cc-task-kpi-progress { grid-column:1/-1; } body.cc-v2 #screen-tasks .cc-task-obligation-summary { grid-template-columns:38px minmax(0,1fr) auto; } body.cc-v2 #screen-tasks .cc-task-obligation-track { grid-column:2/-1; } body.cc-v2 #screen-tasks #taskBoard.board { grid-template-columns:1fr!important; } body.cc-v2 #screen-tasks .cc-task-manager-sync { width:100%; margin:0; } }
 @media(max-width:480px) { body.cc-v2 #screen-tasks .cc-task-hero { display:block; } body.cc-v2 #screen-tasks .cc-task-hero-actions { flex-direction:row; justify-content:space-between; align-items:center; margin-top:12px; } body.cc-v2 #screen-tasks .cc-task-summary { gap:7px; } body.cc-v2 #screen-tasks .cc-task-kpi { min-height:66px; gap:7px; padding:8px; } body.cc-v2 #screen-tasks .cc-task-kpi-icon { flex-basis:32px; width:32px; height:32px; font-size:20px; } body.cc-v2 #screen-tasks .cc-task-kpi small { font-size:11px; } body.cc-v2 #screen-tasks .cc-task-kpi b { font-size:23px; } body.cc-v2 #ccTaskManagerModal .cc-manager-dialog { width:100%; border-radius:0; } }
 @media(prefers-reduced-motion:reduce) { body.cc-v2 #screen-tasks *,body.cc-v2 #ccTaskManagerModal * { scroll-behavior:auto!important; transition:none!important; } }
+
+/* Corrective workspace layout. All task rules remain in the existing renderer. */
+body.cc-v2:has(#screen-tasks.active) .sidebar .brand { display:flex;align-items:center;gap:10px;min-width:0; }
+body.cc-v2:has(#screen-tasks.active) .sidebar .brand .logo { flex:none;position:static; }
+body.cc-v2:has(#screen-tasks.active) .sidebar .brand>div:last-child { min-width:0; }
+body.cc-v2:has(#screen-tasks.active) .sidebar .brand b { font:800 16px/1.2 Inter,Manrope,"Segoe UI",sans-serif;white-space:nowrap; }
+body.cc-v2:has(#screen-tasks.active) .sidebar .nav button.active { background:linear-gradient(105deg,#ffabc9,#ef75a7);color:#2a1422;border-color:#ffbed8;box-shadow:inset 2px 0 #ffe2ec; }
+body.cc-v2:has(#screen-tasks.active) .sidebar .nav button.active .ico { color:#492138; }
+body.cc-v2 #screen-tasks { gap:12px;--task-rose:#ef85b7;--task-violet:#ad86f4;--task-red:#f16b85;--task-green:#79d99a;--task-gold:#f2cc77;--task-muted:#c6b5c8; }
+body.cc-v2 #screen-tasks .cc-task-hero {
+  min-height:124px;border-radius:14px;padding:16px 20px;
+  background-color:#27152c!important;
+  background-image:linear-gradient(90deg,#241329 0%,#241329ee 26%,#24132962 48%,#24132908 82%),url("../assets/sakura-dashboard-hero.jpg")!important;
+  background-size:cover,100% 440%!important;background-position:center,right 48%!important;background-repeat:no-repeat!important;
+  box-shadow:inset 0 1px #ffbed326;
+}
+body.cc-v2 #screen-tasks .cc-task-hero::after { background:none; }
+body.cc-v2 #screen-tasks .cc-task-hero h1 { display:flex;align-items:center;gap:11px;font-size:clamp(27px,2.1vw,34px);letter-spacing:-.035em; }
+body.cc-v2 #screen-tasks .cc-task-hero-icon { width:38px;height:38px;display:grid;place-items:center;color:var(--task-gold);background:#64432d66;border:1px solid #c3955255;border-radius:10px; }
+body.cc-v2 #screen-tasks .cc-task-hero-icon svg { width:25px;height:25px; }
+body.cc-v2 #screen-tasks .cc-task-summary { gap:10px;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(190px,1.23fr); }
+body.cc-v2 #screen-tasks .cc-task-kpi { min-height:76px;padding:11px 13px;border-radius:13px;box-shadow:inset 0 1px #ffffff0c; }
+body.cc-v2 #screen-tasks .cc-task-kpi.tone-rose { --task-accent:var(--task-rose); }
+body.cc-v2 #screen-tasks .cc-task-kpi.tone-violet { --task-accent:var(--task-violet); }
+body.cc-v2 #screen-tasks .cc-task-kpi.tone-red { --task-accent:var(--task-red); }
+body.cc-v2 #screen-tasks .cc-task-kpi.tone-green { --task-accent:var(--task-green); }
+body.cc-v2 #screen-tasks .cc-task-kpi.tone-gold { --task-accent:var(--task-gold); }
+body.cc-v2 #screen-tasks .cc-task-kpi-icon { color:var(--task-accent);box-shadow:none; }
+body.cc-v2 #screen-tasks :is(.cc-task-kpi-icon,.cc-task-lane-icon) svg { width:24px;height:24px; }
+body.cc-v2 #screen-tasks .cc-task-kpi b { font-size:27px;line-height:1.1; }
+body.cc-v2 #screen-tasks .cc-task-obligations-panel { border-color:#a16f525c;background:linear-gradient(105deg,#352139,#251827); }
+body.cc-v2 #screen-tasks .cc-task-obligation-empty b { color:var(--task-gold); }
+body.cc-v2 #screen-tasks .cc-task-manager-toolbar { gap:9px;padding:9px;background:#241725;border-color:#78445f; }
+body.cc-v2 #screen-tasks #taskBoard.board {
+  display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;
+  align-items:stretch!important;gap:12px!important;width:100%;min-width:0;overflow:visible;
+}
+body.cc-v2 #screen-tasks #taskBoard .tone-rose { --lane:var(--task-rose); }
+body.cc-v2 #screen-tasks #taskBoard .tone-violet { --lane:var(--task-violet); }
+body.cc-v2 #screen-tasks #taskBoard .tone-red { --lane:var(--task-red); }
+body.cc-v2 #screen-tasks #taskBoard .tone-green { --lane:var(--task-green); }
+body.cc-v2 #screen-tasks #taskBoard .cc-task-lane {
+  min-width:0;min-height:220px;padding:9px;border-radius:13px;
+  border:1px solid color-mix(in srgb,var(--lane),transparent 40%);
+  background:linear-gradient(180deg,color-mix(in srgb,var(--lane),#241727 88%),#211623 75%);
+  box-shadow:inset 0 1px #ffffff0c;
+}
+body.cc-v2 #screen-tasks .cc-task-lane-head {
+  margin:-9px -9px 9px;padding:9px 10px;min-height:48px;border-radius:12px 12px 0 0;
+  background:linear-gradient(110deg,color-mix(in srgb,var(--lane),#271a2a 75%),#2a1b2a);
+  border-bottom:1px solid color-mix(in srgb,var(--lane),transparent 62%);
+}
+body.cc-v2 #screen-tasks .cc-task-lane-icon { background:transparent;box-shadow:none;width:30px;height:30px; }
+body.cc-v2 #screen-tasks .cc-task-lane-title { font-size:16px; }
+body.cc-v2 #screen-tasks .cc-task-list { gap:8px;max-height:none;overflow:visible;padding:0; }
+body.cc-v2 #screen-tasks .cc-manager-task-card {
+  gap:8px;padding:11px!important;border:1px solid color-mix(in srgb,var(--card),transparent 65%)!important;
+  border-left:1px solid color-mix(in srgb,var(--card),transparent 50%)!important;
+  background:linear-gradient(145deg,#342235,#291b2b)!important;box-shadow:inset 0 1px #ffffff0a;
+}
+body.cc-v2 #screen-tasks .cc-manager-task-card.done { background:linear-gradient(145deg,#25352e,#222829)!important; }
+body.cc-v2 #screen-tasks .cc-manager-task-card.late { background:linear-gradient(145deg,#3d2431,#2b1b28)!important; }
+body.cc-v2 #screen-tasks .cc-manager-task-title { font-size:15px!important;overflow-wrap:anywhere; }
+body.cc-v2 #screen-tasks .cc-task-card-description { font-size:13px;line-height:1.4;color:var(--task-muted);-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere; }
+body.cc-v2 #screen-tasks .cc-manager-task-kind { text-transform:none;letter-spacing:0;font-size:11px!important;color:#f4d4e8!important;background:#70435f55;padding:3px 7px;border:1px solid #9c5e7b66;border-radius:999px; }
+body.cc-v2 #screen-tasks .cc-manager-task-priority { font-size:11px!important; }
+body.cc-v2 #screen-tasks .cc-manager-task-meta { justify-content:flex-start;gap:6px 12px;font-size:12px!important; }
+body.cc-v2 #screen-tasks :is(.cc-task-owner,.cc-task-due) { display:inline-flex;align-items:center;gap:4px;max-width:100%; }
+body.cc-v2 #screen-tasks .cc-manager-task-meta svg { width:15px;height:15px;flex:none;color:var(--card); }
+body.cc-v2 #screen-tasks .cc-task-card-footer { flex-wrap:wrap;gap:6px; }
+body.cc-v2 #screen-tasks :is(.cc-task-open,.cc-task-quick,.cc-task-card-link) { min-height:30px;font-size:11px; }
+body.cc-v2 #screen-tasks .cc-task-quick { color:#e1ffe7;border-color:#629a74;background:#254333; }
+body.cc-v2 #screen-tasks .cc-task-quick.is-start { background:#4b293f;border-color:#a66786;color:#ffdaea; }
+body.cc-v2 #screen-tasks .cc-task-empty { min-height:110px;background:transparent; }
+body.cc-v2 #screen-tasks .cc-task-history-panel { background:linear-gradient(135deg,#322034,#251927);border-color:#84516c; }
+@media (min-width:1001px) and (max-width:1280px) {
+  body.cc-v2 #screen-tasks #taskBoard.board { grid-template-columns:repeat(4,minmax(0,1fr))!important; }
+  body.cc-v2 #screen-tasks .cc-task-summary { grid-template-columns:repeat(4,minmax(0,1fr)) minmax(165px,1.15fr); }
+}
+@media (max-width:1000px) {
+  body.cc-v2 #screen-tasks #taskBoard.board { grid-template-columns:repeat(2,minmax(0,1fr))!important; }
+  body.cc-v2 #screen-tasks .cc-task-summary { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media (max-width:600px) {
+  body.cc-v2 #screen-tasks #taskBoard.board { grid-template-columns:1fr!important; }
+  body.cc-v2 #screen-tasks .cc-task-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  body.cc-v2 #screen-tasks .cc-task-hero { background-size:cover,auto 100%!important; }
+}

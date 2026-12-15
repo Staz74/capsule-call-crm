@@ -78,7 +78,9 @@
     const list=visibleTasks();
     view.syncOwnerOptions($("#ccTaskAssigneeFilter"),tasks,taskOwnerName);
     const signature=[selectedFilter,$("#ccTaskSearch")?.value||"",$("#ccTaskCategoryFilter")?.value||"all",$("#ccTaskAssigneeFilter")?.value||"all",list.map(item=>`${item.id}:${item.version}:${item.status}:${item.due_at}:${item.priority}:${item.title}`).join("|")].join("::");
-    if(signature===lastCardSignature)return;
+    // The legacy renderer can replace the board after a CRM state refresh.
+    // Restore the four structured lanes even when the task data is unchanged.
+    if(signature===lastCardSignature&&board.querySelectorAll(":scope > .cc-task-lane").length===4)return;
     lastCardSignature=signature;
     const viewOptions={today:today(),cancelledMode:selectedFilter==="cancelled",ownerName:taskOwnerName,roots:structuredTasks,checklistProgress};
     view.renderBoard(board,list,viewOptions);
@@ -537,6 +539,8 @@
   }
   function ensureToolbar(){
     if(uiBound)return;uiBound=true;
+    const title=$("#screen-tasks .cc-task-hero h1"),view=taskView();
+    if(title&&view?.icon){title.textContent="Tâches & actions";title.insertAdjacentHTML("afterbegin",'<span class="cc-task-hero-icon">'+view.icon("todo")+'</span>');}
     if(!$("#ccTaskManagerStyle")){
       const style=document.createElement("style");style.id="ccTaskManagerStyle";style.textContent=`
         .cc-task-manager-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:10px 13px;border:1px solid #493b3e;border-radius:12px;background:#272122;color:#f3e7e8;font:12px Inter,Segoe UI,sans-serif}
@@ -607,6 +611,14 @@
   }
   window.ccPhase3DashboardTasks = () => tasks.map(t => ({ id:t.id, title:t.title, status:t.status, due_at:t.due_at, assigned_to_role:t.assigned_to_role, assigned_to_profile_id:t.assigned_to_profile_id, participant_ids:t.participant_ids||[], task_type:t.task_type, priority:t.priority, origin:t.origin, completed_at:t.completed_at, quest_id:t.quest_id }));
   window.ccRefreshPhase3Tasks=refresh;
+  // Route legacy state refreshes to the structured workspace when authorized.
+  const previousRenderTasks=window.renderTasks;
+  if(typeof previousRenderTasks==="function"){
+    window.renderTasks=function(...args){
+      if(canUse()){lastCardSignature="";return render();}
+      return previousRenderTasks.apply(this,args);
+    };
+  }
   window.ccOpenTaskCreateForQuest=questId=>void openCreateTask(String(questId||""));
   window.addEventListener("cc:crm-cloud-ready",()=>{isolateRecruitmentRole();window.setTimeout(()=>{if(canUse())void refresh()},500)});
   isolateRecruitmentRole();

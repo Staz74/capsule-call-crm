@@ -23,6 +23,17 @@
   };
   const categoryNames={quality:"Qualité",coaching:"Coaching",training:"Formation",recruitment:"Recrutement",meeting:"Réunion",production:"Production",quest:"Quête",recurrence:"Récurrence",operations:"Opérationnel"};
   const categoryIcons={quality:"◉",coaching:"♧",training:"◇",recruitment:"♙",meeting:"▦",production:"↗",quest:"✦",recurrence:"↻",operations:"✓"};
+  const iconPaths={
+    todo:'<rect x="4" y="4" width="16" height="17" rx="3"/><path d="M9 4V2h6v2M8 10h8m-8 4h8m-8 4h5"/>',
+    progress:'<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7.5 7.5 0 0 1 13-2L20 12M4 12l1.5 5a7.5 7.5 0 0 0 13-2"/>',
+    overdue:'<path d="m12 3 10 18H2L12 3Zm0 6v5m0 3v1"/>',
+    done:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+    gold:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/>',
+    owner:'<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/>',
+    date:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4m8-4v4M3 10h18"/>',
+    cancelled:'<path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6"/>'
+  };
+  function icon(name){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(iconPaths[name]||iconPaths.todo)+'</svg>';}
   function ownerMatches(task,profile,role){
     const id=String(profile?.id||"");
     const name=String(profile?.username||profile?.display_name||role||"").toLocaleLowerCase("fr");
@@ -135,7 +146,7 @@
       ${frequency?`<span class="cc-task-recurrence-frequency">${escapeHtml(frequency)}</span>`:""}
       <button type="button" class="cc-manager-task-title" data-task-detail="${escapeHtml(task.id)}">${escapeHtml(task?.title||"Tâche sans titre")}</button>
       ${task?.description||task?.desc?`<p class="cc-task-card-description">${escapeHtml(task.description||task.desc)}</p>`:""}
-      <div class="cc-manager-task-meta"><span class="cc-task-owner">♙ ${escapeHtml(owner)}</span><span class="cc-task-due ${lane==="overdue"?"is-late":""}">◷ ${escapeHtml(dueLabel(task,day))}</span></div>
+      <div class="cc-manager-task-meta"><span class="cc-task-owner">${icon("owner")} ${escapeHtml(owner)}</span><span class="cc-task-due ${lane==="overdue"?"is-late":""}">${icon("date")} ${escapeHtml(dueLabel(task,day))}</span></div>
       ${progress?.total?`<div class="cc-task-checklist-progress"><div><span>Checklist</span><b>${progress.done} / ${progress.total} · ${Math.round(progress.done/progress.total*100)} %</b></div><span class="cc-task-progress-track"><i style="width:${Math.max(0,Math.min(100,progress.done/progress.total*100))}%"></i></span></div>`:""}
       <div class="cc-task-card-footer"><span class="cc-manager-task-status ${lane==="overdue"?"late":""}">${lane==="overdue"?"En retard · ":""}${escapeHtml(status)}</span>${quest}<span class="cc-task-card-spacer"></span>${quick}<button type="button" class="cc-task-open" data-task-detail="${escapeHtml(task.id)}">Ouvrir <span aria-hidden="true">›</span></button></div>
     </article>`;
@@ -150,7 +161,7 @@
     board.innerHTML=laneSpecs.map(spec=>{
       const items=groups.get(spec.key)||[];
       const content=items.length?items.map(task=>cardMarkup(task,{...options,today,cancelledMode})).join(""):`<div class="cc-task-empty"><span aria-hidden="true">${spec.key==="done"?"✦":"◇"}</span><b>${spec.key==="done"?"Aucune action terminée":"Rien à faire ici"}</b><small>${spec.key==="overdue"?"Aucune échéance dépassée dans ce périmètre.":spec.key==="cancelled"?"Aucune tâche annulée dans le filtre actuel.":"Les tâches correspondantes apparaîtront ici."}</small></div>`;
-      return `<section class="cc-task-lane tone-${spec.tone}" data-task-lane="${spec.key}" aria-label="${escapeHtml(spec.title)}"><header class="cc-task-lane-head"><span class="cc-task-lane-icon" aria-hidden="true">${spec.icon}</span><span class="cc-task-lane-title">${escapeHtml(spec.title)}</span><b class="cc-task-lane-count">${items.length}</b></header><div class="cc-task-list">${content}</div></section>`;
+      return `<section class="cc-task-lane tone-${spec.tone}" data-task-lane="${spec.key}" aria-label="${escapeHtml(spec.title)}"><header class="cc-task-lane-head"><span class="cc-task-lane-icon" aria-hidden="true">${icon(spec.key)}</span><span class="cc-task-lane-title">${escapeHtml(spec.title)}</span><b class="cc-task-lane-count">${items.length}</b></header><div class="cc-task-list">${content}</div></section>`;
     }).join("");
     return Object.fromEntries([...groups.entries()].map(([key,items])=>[key,items.length]));
   }
@@ -158,10 +169,10 @@
     if(!host)return;
     const pct=summary.dailyProgress;
     const items=[
-      ["todo","▤","À réaliser aujourd’hui",summary.dueToday,"rose"],
-      ["progress","↻","En cours",summary.inProgress,"violet"],
-      ["overdue","!","En retard",summary.overdue,"red"],
-      ["done","✓","Terminées aujourd’hui",summary.completedToday,"green"]
+      ["todo",icon("todo"),"À réaliser aujourd’hui",summary.dueToday,"rose"],
+      ["progress",icon("progress"),"En cours",summary.inProgress,"violet"],
+      ["overdue",icon("overdue"),"En retard",summary.overdue,"red"],
+      ["done",icon("done"),"Terminées aujourd’hui",summary.completedToday,"green"]
     ];
     host.innerHTML=items.map(([key,icon,label,value,tone])=>`<article class="cc-task-kpi tone-${tone}"><span class="cc-task-kpi-icon" aria-hidden="true">${icon}</span><div><small>${label}</small><b>${value}</b></div></article>`).join("")+`<article class="cc-task-kpi cc-task-kpi-progress tone-gold"><span class="cc-task-kpi-icon" aria-hidden="true">◎</span><div class="cc-task-kpi-progress-body"><div><small>Progression du jour</small><b>${pct==null?"—":`${pct} %`}</b></div><span class="cc-task-progress-track" role="img" aria-label="${pct==null?"Aucune tâche due aujourd’hui":`${summary.dailyDone} tâches terminées sur ${summary.dailyTotal} dues aujourd’hui · ${pct} %`}"><i style="width:${pct==null?0:pct}%"></i></span><small>${pct==null?"Aucune tâche due aujourd’hui":`${summary.dailyDone} / ${summary.dailyTotal} tâches dues terminées`}</small></div></article>`;
   }
@@ -186,5 +197,5 @@
     select.innerHTML=`<option value="all">Tous les responsables</option>${options.map(([id,name])=>`<option value="${escapeHtml(id)}">${escapeHtml(name)}</option>`).join("")}`;
     if(options.some(([id])=>id===current))select.value=current;
   }
-  return {categoryKey,categoryNames,filterTasks,summarize,laneKey,checklistProgress,recurrenceFrequency,cardMarkup,renderBoard,renderSummary,renderObligations,syncOwnerOptions};
+  return {icon,categoryKey,categoryNames,filterTasks,summarize,laneKey,checklistProgress,recurrenceFrequency,cardMarkup,renderBoard,renderSummary,renderObligations,syncOwnerOptions};
 });
