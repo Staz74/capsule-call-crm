@@ -1,109 +1,103 @@
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap');
-#crmSalaryPortal,.salary-stage{--ink:#fff1f4;--muted:#d2b3be;--rose:#f2a0b8;--pale:#ffd3dd;--card:rgba(24,12,18,.78);--line:rgba(240,170,190,.28);position:fixed;inset:0;z-index:9999;isolation:isolate;overflow:auto;background:radial-gradient(circle at 50% 100%,rgba(190,80,100,.38),transparent 55%),radial-gradient(ellipse at 30% 0%,#4a2433 0%,#22121b 45%,#0e080c 100%);color:var(--ink);font-family:Inter,system-ui,sans-serif}
+.salary-stage {
+  --sp-bg:#171219;--sp-panel:#2b1c2c;--sp-raised:#382438;--sp-line:#644159;
+  --sp-text:#fff5f8;--sp-muted:#cdbac9;--sp-pink:#ff80ac;--sp-green:#83e58c;--sp-gold:#ffd477;
+  position:fixed;inset:0;z-index:9999;overflow:auto;isolation:isolate;
+  background:radial-gradient(ellipse at 85% 0%,#3b2039 0,transparent 48%),var(--sp-bg);
+  color:var(--sp-text);font:400 15px/1.5 Inter,system-ui,sans-serif;color-scheme:dark;
+}
 .salary-stage *{box-sizing:border-box}
-.salary-art{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0}
-.salary-art>svg:first-child{position:absolute;left:0;bottom:0;width:100%;height:min(43vh,380px);opacity:.56}
-.salary-blossom-branch{position:absolute;left:0;top:0;width:min(520px,46vw);height:auto;opacity:.68}
-.salary-petals{position:fixed;inset:0;z-index:1;overflow:hidden;pointer-events:none}
-.salary-petal{position:absolute;top:-35px;width:12px;height:16px;border-radius:70% 0 70% 0;background:linear-gradient(145deg,#fff0f4,#f6b6c8 55%,#d87591);box-shadow:0 2px 7px #efb2c244;animation:salary-petal-fall 16s linear infinite}
-@keyframes salary-petal-fall{0%{transform:translate3d(35px,-30px,0) rotate(0) scale(.8);opacity:0}8%{opacity:.76}45%{transform:translate3d(-45px,48vh,0) rotate(250deg) scale(1)}100%{transform:translate3d(-175px,112vh,0) rotate(650deg) scale(.75);opacity:0}}
-.salary-header,.salary-layout,.salary-footer{position:relative;z-index:2;width:min(1480px,100%);margin:0 auto}
-.salary-header{min-height:108px;padding:34px clamp(22px,4vw,56px) 17px;border-bottom:1px solid var(--line);display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
-.salary-header-title{min-width:0}
-.salary-month{font-size:13px;color:var(--muted);letter-spacing:.12em;text-transform:capitalize}
-.salary-header h1{margin:4px 0 0;color:#ffc9d8;font-family:"Playfair Display",Georgia,serif;font-size:clamp(34px,4vw,48px);font-weight:700;line-height:1;letter-spacing:.12em}
-.salary-header-actions{display:flex;align-items:flex-end;gap:14px}
-.salary-select-wrap{display:grid;gap:5px;color:var(--muted);font-size:10px}
-.salary-select-wrap select{min-width:145px;padding:10px 12px;border:1px solid var(--cc-field-border);border-radius:9px;background:var(--cc-field-bg);color:var(--cc-field-text);font:500 12px Inter,system-ui,sans-serif}
-.salary-user{align-self:center;border:1px solid #e8a0b6;padding:11px 18px;background:rgba(24,12,18,.72);color:#ffc9d8;font-family:"Playfair Display",Georgia,serif;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
-.salary-header-actions>button{align-self:center;border:1px solid var(--line);border-radius:9px;padding:10px 13px;background:#1a1015;color:var(--muted);font:500 11px Inter,system-ui,sans-serif;cursor:pointer}
-.salary-header-actions>button:hover{border-color:#e8a0b6;color:#fff1f4}
-.salary-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,380px);gap:clamp(22px,3.8vw,48px);padding:22px clamp(22px,4vw,56px) 22px;opacity:0;transform:translateY(12px);transition:opacity .48s ease,transform .48s ease}
-.salary-entered .salary-layout{opacity:1;transform:none}
-.salary-left{min-width:0;display:flex;flex-direction:column;gap:18px}
-.salary-notice{min-height:0;border:1px solid transparent;border-radius:11px;padding:0;font-size:11px;line-height:1.45;color:var(--muted)}
+.salary-header,.salary-layout,.salary-footer{width:min(1500px,100%);margin-inline:auto}
+.salary-header{position:relative;display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:155px;padding:24px clamp(20px,3.5vw,52px);isolation:isolate}
+.salary-header:before{content:"";position:absolute;inset:8px 12px;z-index:-1;border:1px solid var(--sp-line);border-radius:18px;background:linear-gradient(90deg,#251526 0%,#301c32 35%,rgba(37,21,38,.35) 75%,rgba(37,21,38,.45)),url("../assets/sakura-dashboard-hero.jpg") center 47%/cover}
+.salary-eyebrow{color:var(--sp-pink);font-size:11px;letter-spacing:.13em;font-weight:750;display:flex;align-items:center;gap:8px}
+.salary-eyebrow span{font-size:22px;line-height:1}
+.salary-header h1{font-size:clamp(32px,4vw,52px);letter-spacing:-.045em;line-height:1.08;margin:5px 0;color:var(--sp-text)}
+.salary-month{color:var(--sp-muted);text-transform:capitalize;font-size:15px}
+.salary-header-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+.salary-select-wrap{display:grid;gap:4px;color:var(--sp-muted);font-size:12px}
+.salary-select-wrap select,.salary-header-actions button,.salary-notice button{border:1px solid var(--sp-line);background:#302033;color:var(--sp-text);border-radius:10px;padding:10px 14px;font:inherit}
+.salary-select-wrap select,.salary-header-actions button,.salary-notice button{cursor:pointer}
+.salary-select-wrap select:focus-visible,.salary-stage button:focus-visible{outline:2px solid var(--sp-pink);outline-offset:3px}
+.salary-user{border:1px solid #75485f;border-radius:999px;padding:9px 14px;background:#3c2439;color:#ffd0e0;font-size:13px;font-weight:650}
+.salary-header-actions button:hover,.salary-select-wrap select:hover{border-color:var(--sp-pink)}
+.salary-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(275px,340px);align-items:start;gap:20px;padding:18px clamp(20px,3.5vw,52px)}
+.salary-left{display:grid;gap:16px;min-width:0}
+.salary-notice{font-size:14px;color:var(--sp-muted);border-radius:12px;line-height:1.5}
 .salary-notice:empty{display:none}
-.salary-notice.partial{padding:10px 14px;border-color:#775b3e;background:rgba(74,48,25,.48);color:#f0ca87}
-.salary-notice.complete{padding:10px 14px;border-color:#2a7353;background:rgba(16,51,38,.55);color:#98e0bd}
-.salary-notice.demo{display:flex;flex-direction:column;gap:3px;padding:11px 15px;border-color:#d98a50;background:rgba(74,40,22,.65);color:#ffdda0}
-.salary-notice.demo b{letter-spacing:.1em;font-size:10px}
-.salary-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.salary-stat{min-width:0;padding:12px 15px;border:1px solid var(--line);border-radius:12px;background:var(--card);backdrop-filter:blur(8px)}
-.salary-stat>div{color:var(--muted);font-size:10px;letter-spacing:.1em;text-transform:uppercase;line-height:1.35}
-.salary-stat strong{display:block;margin-top:3px;color:var(--pale);font-family:"Playfair Display",Georgia,serif;font-size:27px;line-height:1.05}
-.salary-stat strong.late{color:#ff8a8a}.salary-stat strong.attendance{color:#5ee0a0}.salary-stat strong.openings{color:#6fd3ff}
-.salary-stat small{display:block;margin-top:4px;color:#a78897;font-size:9px}
-.salary-card{min-width:0;border:1px solid var(--line);border-radius:20px;background:var(--card);box-shadow:inset 0 0 0 1px rgba(255,214,224,.025),0 8px 35px rgba(0,0,0,.3);backdrop-filter:blur(9px)}
-.salary-pay-card{padding:24px 28px 25px;background:linear-gradient(140deg,rgba(55,26,38,.88),rgba(24,12,18,.82))}
-.salary-pay-label{color:var(--muted);font-size:13px}
-.salary-pay-value{margin:5px 0 3px;color:var(--pale);font-family:"Playfair Display",Georgia,serif;font-size:clamp(48px,6.3vw,82px);font-weight:700;line-height:1.02;text-shadow:0 2px 18px rgba(0,0,0,.55)}
-.salary-pay-meta{color:var(--muted);font-size:13px;line-height:1.45}
-.salary-estimates{display:flex;gap:14px;margin-top:18px}
-.salary-estimates>div{flex:1;min-width:0;padding:13px 16px;border-radius:14px;background:rgba(255,214,224,.07)}
-.salary-estimates span{display:block;color:var(--muted);font-size:11px;line-height:1.45}
-.salary-estimates b{display:block;margin-top:4px;color:#fff1f4;font-family:"Playfair Display",Georgia,serif;font-size:27px;line-height:1.1}
-.salary-estimates .next-estimate{border:1px solid #b0607e;background:#3b1a2c}
-.salary-estimates .next-estimate span{color:#ffc9d8}
-.salary-estimates .next-estimate b{color:#6fd3ff}
-.salary-maluses-card{flex:1;min-height:260px;padding:19px 25px 22px}
-.salary-section-heading{display:flex;align-items:center;gap:12px;margin-bottom:12px}
-.salary-section-heading h2{margin:0;font-family:"Playfair Display",Georgia,serif;font-size:25px;font-weight:700}
-.salary-tip{position:relative}
-.salary-tip>button{width:26px;height:26px;border:1px solid #8a5a6b;border-radius:50%;background:rgba(255,214,224,.07);color:var(--ink);font-weight:700;cursor:help}
-.salary-tipbox{position:absolute;left:34px;top:-7px;width:min(340px,72vw);padding:14px 16px;border:1px solid #8a4a5e;border-radius:13px;background:#160c12;color:var(--ink);font-size:11px;line-height:1.65;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(5px);transition:.18s;z-index:8;box-shadow:0 10px 30px #0008}
-.salary-tipbox b{color:#ffc9d8}
-.salary-tip:hover .salary-tipbox,.salary-tip:focus-within .salary-tipbox{opacity:1;visibility:visible;transform:none}
-.salary-maluses-list{max-height:290px;overflow:auto;display:flex;flex-direction:column;gap:9px;padding:0 4px 0 0;scrollbar-color:#76505c #1a1115;scrollbar-width:thin}
-.salary-malus-row{display:flex;align-items:center;gap:13px;min-height:45px;padding:10px 13px;border-radius:12px;background:rgba(255,214,224,.07);font-size:12px}
-.salary-malus-date{flex:0 0 84px;color:var(--muted);font-size:10px;text-transform:capitalize}
-.salary-malus-copy{flex:1;min-width:0;line-height:1.4}
-.salary-malus-row b{flex:0 0 auto;color:#ff8a8a;font-size:12px;text-align:right}
-.salary-malus-row.no-deduction b{color:#9ad8bb}
-.salary-empty{padding:28px 14px;color:var(--muted);text-align:center;font-size:12px}
-.salary-rank-card{display:flex;flex-direction:column;padding:22px 22px 20px;overflow:hidden}
-.salary-rank-head{text-align:center;padding-bottom:17px}
-.salary-rank-medal{width:170px;height:170px;margin:0 auto 3px;border:3px solid #e8a0b6;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle,#4a2433,#14090e);animation:salary-medal-pulse 2s ease-in-out infinite;box-shadow:0 0 22px rgba(242,160,184,.18)}
-@keyframes salary-medal-pulse{0%,100%{box-shadow:0 0 0 0 rgba(242,160,184,.2)}50%{box-shadow:0 0 0 10px rgba(242,160,184,0)}}
-.rank-crest{display:block;object-fit:contain}.salary-rank-medal .rank-crest{filter:drop-shadow(0 0 8px var(--rank-glow,#f2c14e))}
-.salary-rank-name{color:#f6d27a;font-family:"Playfair Display",Georgia,serif;font-size:38px;font-weight:700;letter-spacing:.1em;line-height:1.05}
-.salary-rank-coefficient{margin-top:3px;color:var(--muted);font-size:12px}
-.salary-rank-message{margin-top:9px;color:#6fd3ff;font-size:12px;line-height:1.4}
-.salary-rank-progress{height:15px;overflow:hidden;margin-top:16px;border:1px solid #a0566e;border-radius:999px;background:#1a0d13;box-shadow:inset 0 2px 5px #0008}
-.salary-rank-progress span{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#a83a5e,#ed91ad 72%,#ffe0e8);box-shadow:0 0 12px #f2a0b899;transition:width 1.2s cubic-bezier(.2,.8,.2,1)}
-.salary-rank-progress-label{display:flex;justify-content:space-between;margin-top:7px;color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
-.salary-ladder-title{padding:14px 0 11px;border-top:1px solid var(--line);color:#efbdca;font-size:12px;font-weight:700;letter-spacing:.11em;text-transform:uppercase}
-.salary-ladder-rows{position:relative;display:flex;flex-direction:column;justify-content:space-between;flex:1;min-height:365px;padding:0 0 3px 16px}
-.salary-ladder-rows:before{content:"";position:absolute;left:4px;top:27px;bottom:27px;width:8px;border-radius:999px;background:linear-gradient(90deg,#11090d,#3b202b 55%,#180d13);box-shadow:inset 0 0 0 1px #81506266}
-.salary-ladder-rows:after{content:"";position:absolute;left:4px;bottom:27px;width:8px;height:var(--rank-fill,0%);max-height:calc(100% - 54px);border-radius:4px;background:linear-gradient(0deg,#b4476b,#f2a0b8 70%,#ffe0e8);box-shadow:0 0 15px rgba(242,160,184,.45);animation:salary-gauge-grow 1.5s cubic-bezier(.2,.8,.2,1) both}
-@keyframes salary-gauge-grow{from{height:0}}
-.salary-tier{position:relative;z-index:1;display:flex;align-items:center;gap:10px;min-height:68px;padding:2px 5px;border-radius:12px;opacity:.43;filter:grayscale(.75);transition:.2s}
-.salary-tier.active{opacity:1;filter:none;background:linear-gradient(90deg,rgba(255,214,224,.13),rgba(255,214,224,.045));box-shadow:inset 0 0 0 1px rgba(240,170,190,.24),0 5px 16px #0003}
-.salary-tier.passed{opacity:.62;filter:grayscale(.25)}
-.salary-tier-icon{width:88px;height:66px;flex:none;display:grid;place-items:center}
-.salary-tier-copy{min-width:0;flex:1}
-.salary-tier-copy b{display:block;font-family:"Playfair Display",Georgia,serif;font-size:18px;line-height:1.15;letter-spacing:.04em;text-transform:capitalize}
-.salary-tier-copy small{display:block;margin-top:4px;color:var(--muted);font-size:11px;line-height:1.35}
-.salary-tier-check{color:#f6d27a;font-size:13px;padding-right:4px}
-.salary-rank-footer{display:grid;gap:10px;margin-top:13px;padding-top:14px;border-top:1px solid var(--line)}
-.salary-rank-stat{display:flex;align-items:center;gap:12px}
-.salary-round{width:46px;height:46px;flex:none;border:2px solid #f4b6c8;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle,#4a2433,#14090e);color:#f4b6c8;font-family:"Playfair Display",Georgia,serif;font-size:14px;font-weight:700}
-.salary-round.blue{border-color:#4fb6e8;color:#6fd3ff}
-.salary-rank-stat small{display:block;color:var(--muted);font-size:9px;letter-spacing:.1em}
-.salary-rank-stat b{display:block;margin-top:3px;color:#f4b6c8;font-family:"Playfair Display",Georgia,serif;font-size:15px}
-.salary-rank-stat:nth-child(2) b{color:#6fd3ff}
-.salary-footer{padding:0 clamp(22px,4vw,56px) 26px;color:#947885;font-size:9px;line-height:1.5}
-@media(max-width:1060px){.salary-layout{grid-template-columns:minmax(0,1fr) 320px;gap:20px}.salary-rank-card{padding:19px 16px}.salary-stats{gap:8px}.salary-stat{padding:10px}.salary-stat>div{font-size:9px}.salary-tier-icon{width:76px}}
-@media(max-width:790px){.salary-header{padding:23px 18px 14px;align-items:flex-start;flex-direction:column;gap:14px}.salary-header-actions{width:100%;align-items:center;flex-wrap:wrap}.salary-user{margin-left:auto}.salary-layout{grid-template-columns:1fr;padding:17px 15px;gap:15px}.salary-rank-card{order:2}.salary-left{order:1}.salary-rank-medal{width:140px;height:140px}.salary-rank-ladder{margin-top:4px}.salary-ladder-rows{min-height:350px}.salary-footer{padding:0 15px 22px}.salary-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.salary-pay-card{padding:20px 18px}.salary-pay-value{font-size:clamp(44px,12vw,65px)}.salary-estimates{flex-direction:column}.salary-estimates>div{padding:12px 14px}.salary-maluses-card{padding:17px 14px}.salary-malus-date{flex-basis:65px}.salary-maluses-list{max-height:260px}}
-@media(max-width:440px){.salary-header-actions{gap:8px}.salary-select-wrap select{min-width:125px}.salary-user{font-size:10px;padding:9px 10px}.salary-header-actions>button{padding:9px}.salary-stat strong{font-size:24px}.salary-malus-row{gap:7px;padding:9px}.salary-malus-date{flex-basis:57px;font-size:9px}.salary-malus-row b{font-size:10px}.salary-rank-card{padding:16px 12px}}
-@media(prefers-reduced-motion:reduce){.salary-petal,.salary-rank-medal,.salary-rank-progress span,.salary-ladder-rows:after{animation:none!important;transition:none!important}.salary-layout{opacity:1;transform:none}}
-
-.salary-bonuses-card{border-color:rgba(111,211,164,.34);background:linear-gradient(145deg,rgba(22,29,27,.94),rgba(29,25,28,.96))}
-.salary-bonus-row{border:1px solid rgba(111,211,164,.2);background:rgba(111,211,164,.07)}
-.salary-bonus-row b{color:#78e0a5}
-
-.salary-calc-block{margin-top:15px;padding:15px 16px;border:1px solid #895267;border-radius:14px;background:linear-gradient(135deg,rgba(65,34,48,.86),rgba(30,17,24,.9))}.salary-calc-title{color:#f3cfda;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}.salary-calc-base{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap;margin-top:11px}.salary-calc-base>div{display:grid;gap:3px;min-width:82px}.salary-calc-base span{color:#d2b3be;font-size:9px}.salary-calc-base b{color:#fff1f4;font-size:12px;font-variant-numeric:tabular-nums}.salary-calc-base i{color:#f2a0b8;font-style:normal;font-weight:800}.salary-calc-base .bonus{color:#aee0bf}.salary-calc-base .malus{color:#ff999f}.salary-calc-base .adjusted{padding:7px 9px;border-radius:9px;background:#47283a;border:1px solid #895267}.salary-calc-base .adjusted b{color:#ffd3dd}.salary-calc-equation{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding:12px 9px;border-radius:11px;background:#120c10;color:#f8e9ed;text-align:center;font-variant-numeric:tabular-nums;font-weight:700}.salary-calc-equation span{font:700 15px "Playfair Display",Georgia,serif}.salary-calc-equation>b{padding:6px 9px;border:1px solid #a7713e;border-radius:8px;background:#392b20;color:#f7d38f;font-size:11px}.salary-calc-equation>b.equals{border-color:#559a75;background:#183728;color:#d7f4e1;font:700 18px "Playfair Display",Georgia,serif}.salary-calc-equation.waiting{color:#d2b3be;font-size:11px}.salary-calc-block>p{margin:8px 0 0;color:#d2b3be;text-align:center;font-size:10px}.salary-rank-comparison{margin-top:15px}.salary-rank-comparison-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}.salary-rank-comparison-head b{color:#fff1f4;font-size:12px}.salary-rank-comparison-head span{color:#d2b3be;font-size:9px;text-align:right}.salary-rank-compare-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.salary-rank-compare{position:relative;min-width:0;padding:9px 6px;border:1px solid rgba(240,170,190,.16);border-radius:9px;background:rgba(24,12,18,.75);text-align:center}.salary-rank-compare>b{display:block;color:#d9bec6;font-size:8px;letter-spacing:.04em}.salary-rank-compare>strong{display:block;margin-top:5px;color:#fff1f4;font:700 12px "Playfair Display",Georgia,serif;font-variant-numeric:tabular-nums;white-space:nowrap}.salary-rank-compare>small{display:block;margin-top:3px;color:#bda1ab;font-size:9px}.salary-rank-compare>em{display:block;margin-top:5px;color:#d9bec6;font-size:8px;font-style:normal}.salary-rank-compare.current{border-color:#a7713e;background:#392b20}.salary-rank-compare.current>b,.salary-rank-compare.current>strong,.salary-rank-compare.current>em{color:#f7d38f}.salary-rank-compare.next{border-color:#5794b2;background:#172631}.salary-rank-compare.next>b,.salary-rank-compare.next>strong,.salary-rank-compare.next>em{color:#9bdcff}.salary-next-explainer{margin-top:9px;padding:10px 12px;border-left:3px solid #5794b2;border-radius:4px 9px 9px 4px;background:#172631;color:#d4edf8;font-size:10px;line-height:1.5}.salary-next-explainer b{color:#9bdcff}.salary-proration-note{margin-top:10px;padding:9px 11px;border-left:3px solid #a7713e;border-radius:4px 9px 9px 4px;background:#30251a;color:#f2d6a3;font-size:10px;line-height:1.5}
-@media(max-width:760px){.salary-calc-base{justify-content:flex-start}.salary-calc-base>div{min-width:calc(50% - 12px)}.salary-calc-equation{justify-content:flex-start}.salary-rank-compare-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.salary-rank-compare:last-child{grid-column:1/-1}}
-
-.salary-legacy-fixed{display:flex;align-items:center;justify-content:space-between;gap:6px 14px;flex-wrap:wrap;margin-top:9px;padding:9px 11px;border:1px solid rgba(233,196,202,.28);border-radius:10px;background:rgba(233,196,202,.07);font-size:10px}.salary-legacy-fixed span{color:#f3cfda;font-weight:700}.salary-legacy-fixed b{color:#aee0bf;font-size:12px;font-variant-numeric:tabular-nums}.salary-legacy-fixed small{flex-basis:100%;color:#bda1ab;font-size:9px}
-
-.salary-commission-adjustment{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;margin-top:8px;padding:9px 11px;border:1px solid rgba(168,199,178,.32);border-radius:10px;background:rgba(168,199,178,.08);font-size:10px}.salary-commission-adjustment span{color:#cde7d5;font-weight:700}.salary-commission-adjustment b{color:#aee0bf;font-size:12px;font-variant-numeric:tabular-nums}
+.salary-notice:not(:empty){padding:12px 16px;border:1px solid var(--sp-line);background:var(--sp-panel)}
+.salary-notice.partial,.salary-notice.demo{background:#35271e;border-color:#84633e;color:#ffe0a3}
+.salary-notice.complete{background:#1d342a;border-color:#40775a;color:#b4efc4}
+.salary-notice.error{background:#3b202d;border-color:#b85d76;color:#ffc3d0}
+.salary-notice.demo{display:grid;gap:4px}
+.salary-card,.salary-stat{border:1px solid var(--sp-line);border-radius:16px;background:linear-gradient(145deg,#302033,var(--sp-panel));box-shadow:0 8px 24px #100c151f;min-width:0}
+.salary-pay-card{padding:clamp(18px,2.5vw,32px);background:radial-gradient(ellipse at top right,#5c3151 0,transparent 50%),linear-gradient(130deg,#352038,#241928);border-color:#87536f}
+.salary-pay-label{color:#ffd0e0;font-size:14px;font-weight:650}
+.salary-pay-value{font-size:clamp(30px,4.4vw,66px);font-weight:750;letter-spacing:-.05em;line-height:1.12;color:#fff2f7;font-variant-numeric:tabular-nums;margin:6px 0}
+.salary-pay-meta{color:var(--sp-muted);font-size:14px}
+.salary-calc-block,.salary-rank-comparison{margin-top:20px}
+.salary-calc-block{padding:16px;border:1px solid var(--sp-line);border-radius:13px;background:#241927}
+.salary-calc-title,.salary-ladder-title{font-size:12px;color:#e8bdd3;font-weight:750;letter-spacing:.08em;text-transform:uppercase}
+.salary-calc-base{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:12px}
+.salary-calc-base>div{display:grid;gap:3px;min-width:90px}
+.salary-calc-base span,.salary-rank-comparison-head span{color:var(--sp-muted);font-size:12px}
+.salary-calc-base b{font-size:15px;font-variant-numeric:tabular-nums}
+.salary-calc-base i{font-style:normal;color:var(--sp-pink);font-weight:750}
+.salary-calc-base .bonus,.salary-bonus-row b{color:var(--sp-green)}
+.salary-calc-base .malus,.salary-malus-row b{color:#ff9aaf}
+.salary-calc-base .adjusted{border-left:2px solid var(--sp-pink);padding-left:9px}
+.salary-calc-equation{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;padding:11px;border-radius:10px;background:#1b131e;font-size:14px}
+.salary-calc-equation>b{border:1px solid #77576e;padding:4px 8px;border-radius:7px;color:#ffcfdf}
+.salary-calc-equation .equals{border-color:#427d53;color:var(--sp-green)}
+.salary-calc-block>p,.salary-proration-note,.salary-legacy-fixed,.salary-commission-adjustment{font-size:12px;color:var(--sp-muted);margin:9px 0 0}
+.salary-rank-comparison-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px}
+.salary-rank-compare-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.salary-rank-compare{display:grid;align-content:start;gap:4px;min-width:0;padding:10px 7px;border:1px solid var(--sp-line);border-radius:10px;background:#271b2a;text-align:center}
+.salary-rank-compare b{font-size:11px;color:var(--sp-muted)}
+.salary-rank-compare strong{font-size:13px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.salary-rank-compare small,.salary-rank-compare em{font-size:11px;color:var(--sp-muted);font-style:normal}
+.salary-rank-compare.current{border-color:#b58a4e;background:#382b24}
+.salary-rank-compare.next{border-color:#5c94ac;background:#20303b}
+.salary-next-explainer{margin-top:10px;border-left:3px solid var(--sp-pink);padding:9px 12px;background:#352437;border-radius:7px;color:var(--sp-muted);font-size:13px}
+.salary-next-explainer b{color:var(--sp-text)}
+.salary-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.salary-stat{padding:15px 13px}
+.salary-stat>div,.salary-stat small{color:var(--sp-muted);font-size:12px}
+.salary-stat strong{display:block;font-size:clamp(20px,2vw,30px);line-height:1.2;letter-spacing:-.03em;margin:4px 0;font-variant-numeric:tabular-nums}
+.salary-stat .late{color:#ff9aaf}.salary-stat .attendance{color:var(--sp-green)}.salary-stat .openings{color:#9edbff}
+.salary-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.salary-maluses-card,.salary-rank-card{padding:18px}
+.salary-section-heading{display:flex;align-items:center;gap:9px;margin-bottom:12px}
+.salary-section-heading h2{font-size:19px;letter-spacing:-.025em;margin:0}
+.salary-bonuses-card{border-top:2px solid var(--sp-green)}.salary-maluses-card:not(.salary-bonuses-card){border-top:2px solid #ff829e}
+.salary-maluses-list{display:grid;gap:7px;max-height:320px;overflow:auto}
+.salary-malus-row{display:flex;align-items:center;gap:8px;border:1px solid #51384d;background:#352437;padding:9px;border-radius:9px;font-size:13px}
+.salary-malus-date{color:var(--sp-muted);font-size:11px;flex:0 0 60px}
+.salary-malus-copy{flex:1;min-width:0}.salary-malus-row b{font-size:12px;text-align:right}
+.salary-malus-row.no-deduction b{color:var(--sp-muted)}
+.salary-empty{color:var(--sp-muted);font-size:13px;padding:16px 2px}
+.salary-tip{position:relative}.salary-tip button{border:1px solid var(--sp-line);border-radius:50%;width:25px;height:25px;background:var(--sp-raised);color:var(--sp-text);cursor:help}
+.salary-tipbox{position:absolute;top:30px;right:0;width:min(300px,70vw);padding:12px;background:#201523;border:1px solid var(--sp-line);border-radius:10px;box-shadow:0 6px 24px #0006;font-size:12px;visibility:hidden;opacity:0;z-index:3}
+.salary-tip:hover .salary-tipbox,.salary-tip:focus-within .salary-tipbox{visibility:visible;opacity:1}
+.salary-rank-head{text-align:center;padding-bottom:16px}
+.salary-rank-medal{display:grid;place-items:center;width:105px;height:105px;margin:0 auto 8px;border:1px solid #795373;border-radius:24px;background:radial-gradient(circle,#60384f,#291a2c)}
+.salary-rank-medal img{width:88px;height:88px;object-fit:contain}
+.salary-rank-name{font-size:25px;font-weight:750;letter-spacing:.02em}
+.salary-rank-coefficient,.salary-rank-next,.salary-rank-message{font-size:13px;color:var(--sp-muted)}
+.salary-rank-progress{height:9px;border-radius:99px;background:#50374c;overflow:hidden;margin:12px 0 4px}
+.salary-rank-progress span{display:block;height:100%;background:linear-gradient(90deg,#d44d89,var(--sp-pink));border-radius:inherit}
+.salary-rank-progress-label{display:flex;justify-content:space-between;color:var(--sp-muted);font-size:11px}
+.salary-ladder-title{border-top:1px solid var(--sp-line);padding:14px 0 8px}
+.salary-ladder-rows{display:grid;gap:5px}
+.salary-tier{display:flex;align-items:center;gap:8px;border:1px solid transparent;border-radius:10px;padding:5px;opacity:.7}
+.salary-tier.active{border-color:var(--sp-pink);background:#44283f;opacity:1}
+.salary-tier-icon img{width:42px;height:42px;object-fit:contain}
+.salary-tier-copy{flex:1;min-width:0}.salary-tier-copy b,.salary-tier-copy small{display:block}
+.salary-tier-copy b{font-size:14px}.salary-tier-copy small{font-size:11px;color:var(--sp-muted)}
+.salary-tier-check{color:var(--sp-green)}
+.salary-rank-footer{border-top:1px solid var(--sp-line);margin-top:12px;padding-top:12px;display:grid;gap:10px}
+.salary-rank-stat{display:flex;align-items:center;gap:8px}.salary-round{display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--sp-line);border-radius:10px;color:var(--sp-pink);font-size:12px}
+.salary-rank-stat small,.salary-rank-stat b{display:block}.salary-rank-stat small{font-size:10px;color:var(--sp-muted)}.salary-rank-stat b{font-size:13px}
+.salary-footer{padding:0 clamp(20px,3.5vw,52px) 22px;font-size:12px;color:var(--sp-muted)}
+@media(max-width:1050px){.salary-layout{grid-template-columns:minmax(0,1fr) 260px;gap:12px}.salary-detail-grid{grid-template-columns:1fr}.salary-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.salary-header{align-items:flex-start;flex-direction:column;gap:12px;padding:20px}.salary-header-actions{justify-content:flex-start}.salary-layout{grid-template-columns:1fr;padding:14px}.salary-rank-compare-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.salary-rank-compare:last-child{grid-column:1/-1}.salary-rank-card{padding:14px}}
+@media(prefers-reduced-motion:reduce){.salary-stage *{animation:none!important;transition:none!important}}

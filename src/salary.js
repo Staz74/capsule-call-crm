@@ -22,13 +22,13 @@
     let host=document.getElementById("crmSalaryPortal");
     if(host)return host;
     host=document.createElement("div");host.id="crmSalaryPortal";host.className="salary-stage";
-    host.innerHTML='<div class="salary-art" aria-hidden="true"><svg viewBox="0 0 1280 380" preserveAspectRatio="none"><path d="M180 380 520 190l50-30 40-10h40l50 10 50 30 360 190Z" fill="#2A1520"/><path d="m570 160 40-10h40l40 10-22 16-28-12-28 18-24-14Z" fill="#E8C6D0" fill-opacity=".75"/><path d="M0 380v-50c200-30 400 15 640-5s440 20 640-5v60Z" fill="#1A0D13"/></svg><svg class="salary-blossom-branch" viewBox="0 0 520 260"><defs><symbol id="salaryFlower" viewBox="-10 -10 20 20"><g fill="#F7B9CB"><ellipse cy="-5" rx="3.4" ry="5"/><ellipse cy="-5" rx="3.4" ry="5" transform="rotate(72)"/><ellipse cy="-5" rx="3.4" ry="5" transform="rotate(144)"/><ellipse cy="-5" rx="3.4" ry="5" transform="rotate(216)"/><ellipse cy="-5" rx="3.4" ry="5" transform="rotate(288)"/></g><circle r="1.8" fill="#C9506F"/></symbol></defs><path d="M-10 40C80 60 160 30 250 70s130 10 190 60M120 50c30 40 20 90 50 140" fill="none" stroke="#3B2220" stroke-width="9" stroke-linecap="round"/><use href="#salaryFlower" x="23" y="33" width="34" height="34"/><use href="#salaryFlower" x="75" y="42" width="40" height="40"/><use href="#salaryFlower" x="142" y="30" width="36" height="36"/><use href="#salaryFlower" x="194" y="45" width="42" height="42"/><use href="#salaryFlower" x="253" y="69" width="34" height="34"/><use href="#salaryFlower" x="310" y="72" width="40" height="40"/><use href="#salaryFlower" x="374" y="84" width="32" height="32"/><use href="#salaryFlower" x="427" y="110" width="36" height="36"/><use href="#salaryFlower" x="132" y="92" width="36" height="36"/><use href="#salaryFlower" x="146" y="156" width="38" height="38"/></svg></div><div class="salary-petals" aria-hidden="true"></div><header class="salary-header"><div class="salary-header-title"><div class="salary-month" id="salaryMonthLabel"></div><h1>MON SALAIRE</h1></div><div class="salary-header-actions"><div class="salary-select-wrap"><label for="salaryMonth">Mois</label><select id="salaryMonth"></select></div><div class="salary-user"><span id="salaryUserTag"></span></div><button type="button" id="salaryLogout">Déconnexion</button></div></header><main class="salary-layout"><section class="salary-left"><div id="salaryNotice" class="salary-notice" aria-live="polite"></div><div class="salary-stats" id="salaryStats"></div><section class="salary-card salary-pay-card" id="salaryPay"></section><section class="salary-card salary-maluses-card salary-bonuses-card"><div class="salary-section-heading"><h2>Bonus du mois</h2></div><div id="salaryBonuses" class="salary-maluses-list"></div></section><section class="salary-card salary-maluses-card"><div class="salary-section-heading"><h2>Malus du mois</h2><div class="salary-tip"><button type="button" aria-label="Comment sont calculés les malus">?</button><div class="salary-tipbox" id="salaryTip"></div></div></div><div id="salaryMaluses" class="salary-maluses-list"></div></section></section><aside class="salary-card salary-rank-card"><div id="salaryRank"></div><div class="salary-rank-ladder" id="salaryRankLadder"></div><div class="salary-rank-footer" id="salaryRankFooter"></div></aside></main><footer class="salary-footer">Estimation fondée sur les paramètres du CRM et les données enregistrées pour ta fiche. Le montant définitif reste confirmé par l’administration.</footer>';
+    host.innerHTML='<header class="salary-header"><div class="salary-header-title"><div class="salary-eyebrow"><span aria-hidden="true">✿</span> CAPSULE CALL · ESPACE PERSONNEL</div><h1>Mon salaire</h1><div class="salary-month" id="salaryMonthLabel">Rémunération mensuelle</div></div><div class="salary-header-actions"><div class="salary-select-wrap"><label for="salaryMonth">Période</label><select id="salaryMonth"></select></div><div class="salary-user"><span id="salaryUserTag"></span></div><button type="button" id="salaryLogout">Déconnexion</button></div></header><main class="salary-layout"><section class="salary-left"><div id="salaryNotice" class="salary-notice" aria-live="polite"></div><section class="salary-card salary-pay-card" id="salaryPay" aria-label="Estimation du salaire"></section><div class="salary-stats" id="salaryStats"></div><div class="salary-detail-grid"><section class="salary-card salary-maluses-card salary-bonuses-card"><div class="salary-section-heading"><h2>Bonus du mois</h2></div><div id="salaryBonuses" class="salary-maluses-list"></div></section><section class="salary-card salary-maluses-card"><div class="salary-section-heading"><h2>Malus du mois</h2><div class="salary-tip"><button type="button" aria-label="Comment sont calculés les malus">?</button><div class="salary-tipbox" id="salaryTip"></div></div></div><div id="salaryMaluses" class="salary-maluses-list"></div></section></div></section><aside class="salary-card salary-rank-card" aria-label="Progression des paliers"><div id="salaryRank"></div><div class="salary-rank-ladder" id="salaryRankLadder"></div><div class="salary-rank-footer" id="salaryRankFooter"></div></aside></main><footer class="salary-footer">Estimation fondée sur les paramètres du CRM et les données de ta fiche. Le montant définitif reste confirmé par l’administration.</footer>';
     document.body.appendChild(host);
     const picker=host.querySelector("#salaryMonth"),now=monthNow();
     for(let offset=0;offset<12;offset++){const date=new Date();date.setDate(1);date.setMonth(date.getMonth()-offset);const value=date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0");const option=document.createElement("option");option.value=value;option.textContent=monthLabel(value);picker.append(option)}
     picker.value=now;picker.addEventListener("change",load);
     host.querySelector("#salaryLogout").addEventListener("click",()=>window.crmCallerLogout?.());
-    spawnPetals(host);
+
     return host;
   }
   function spawnPetals(host){
@@ -39,12 +39,17 @@
 
   async function load(){
     const host=portalShell(currentProfile),notice=host.querySelector("#salaryNotice"),version=++requestNumber,month=host.querySelector("#salaryMonth").value||monthNow();
-    notice.textContent="Chargement de l’estimation…";notice.className="salary-notice";
-    const {data,error}=await window.crmSupabase.functions.invoke("my-salary",{body:{month}});
+    notice.textContent="Chargement de l’estimation…";notice.className="salary-notice loading";
+    host.classList.remove("salary-entered");
+    host.querySelectorAll("#salaryPay,#salaryStats,#salaryBonuses,#salaryMaluses,#salaryRank,#salaryRankLadder,#salaryRankFooter,#salaryTip").forEach(el=>el.replaceChildren());
+    host.querySelector("#salaryMonthLabel").textContent=monthLabel(month);
+    let data,error;
+    try { ({data,error}=await window.crmSupabase.functions.invoke("my-salary",{body:{month}})); } catch { error={}; }
     if(version!==requestNumber)return;
     if(error||data?.error){
       const message=data?.error||"Impossible de charger l’estimation pour le moment.";
       notice.textContent=message;notice.classList.add("error");
+      if(!error?.context?.status&&!error?.status){const retry=document.createElement("button");retry.type="button";retry.textContent="Réessayer";retry.addEventListener("click",load,{once:true});notice.append(" ",retry)}
       const status=error?.context?.status||error?.status;
       if(status===401||status===403||/accès réservé au compte collaborateur actif|fiche collaborateur liée à ce compte est introuvable/i.test(message)){
         notice.textContent="Cet accès Mon Salaire n’est plus actif. Fermeture de la session…";
@@ -52,6 +57,7 @@
       }
       return;
     }
+    notice.className="salary-notice";
     host.querySelector("#salaryMonthLabel").textContent=monthLabel(data.month);
     render(data,host);host.classList.add("salary-entered");
   }

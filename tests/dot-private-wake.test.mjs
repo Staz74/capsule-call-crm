@@ -32,7 +32,7 @@ test("private app target and retry reconciliation", async () => {
   const fetcher=async (url,opts) => {
     const path=new URL(url).pathname;
     const result=x=>new Response(JSON.stringify(x));
-    if(path.includes("/access_tokens")) return result({token:"fixture"});
+    if(path.includes("/access_tokens")) { assert.deepEqual(JSON.parse(opts.body),{repositories:["capsule-call-agent-coordination"],permissions:{issues:"write",pull_requests:"read"}}); return result({token:"fixture"}); }
     if(path.endsWith("/pulls/3")) return result({state:"open",draft:true,head:{ref:"dot-wake-only"}});
     if(path.endsWith("/comments")) {
       if(opts.method==="POST") { posts++; const c={body:JSON.parse(opts.body).body,performed_via_github_app:{id:12}};comments.push(c);return result(c); }
