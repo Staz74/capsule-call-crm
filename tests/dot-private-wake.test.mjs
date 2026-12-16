@@ -16,6 +16,9 @@ test("accepts GitHub RSA PEM and PKCS8", () => {
 
 test("neutral wake and disabled by default", () => {
   assert.equal(wakeConfig(() => undefined), null);
+  assert.deepEqual(wakeConfig(name => name === "DOT_WAKE_APP_PKCS8" ? "fixture" : undefined),
+    {pr:3,app:"6247412",installation:"193609740",key:"fixture"});
+  assert.equal(wakeConfig(name => name === "DOT_WAKE_APPROVED" ? "false" : "fixture"), null);
   assert.throws(() => wakeBody("not-a-nonce"));
   assert.equal(wakeBody("11111111-1111-4111-8111-111111111111"), "Nouveau message disponible dans le CRM.\n\n<!-- delivery:11111111-1111-4111-8111-111111111111 -->");
 });

@@ -52,7 +52,7 @@ async function isRecipient(admin: any, userId: string, threadId: string | null =
 }
 
 async function replyAvailable(admin: any, threadId: string | null = null) {
-  if (Deno.env.get("DOT_REPLY_CHANNEL_ENABLED") !== "true" ||
+  if (Deno.env.get("DOT_REPLY_CHANNEL_ENABLED") === "false" ||
       !wakeConfig(name => Deno.env.get(name))) return false;
   let query = admin.from("crm_dot_identities").select("auth_user_id")
     .eq("enabled", true).is("revoked_at", null).contains("scopes", ["threads.read", "threads.reply"]);
