@@ -282,18 +282,26 @@
         const textarea = document.createElement("textarea"); textarea.name = "message"; textarea.rows = 2; textarea.maxLength = 4000; textarea.required = true; textarea.placeholder = "Écrire à Dot…"; textarea.setAttribute("aria-label", "Réponse pour Dot");
         textarea.value = drafts.get(thread.id) || "";
         textarea.addEventListener("input", () => drafts.set(thread.id, textarea.value));
+        const topic = document.createElement("select");
+        topic.setAttribute("aria-label", "Sujet CRM");
+        const topicKey = "topic:" + thread.id;
+        for (const [value, label] of [["statistics","Statistiques"],["appointments","RDV / débriefs"],["employee","Collaborateur autorisé"],["alert","Alerte"],["listening","Écoute"],["quest","Quête"]]) {
+          const option = document.createElement("option"); option.value = value; option.textContent = label; topic.appendChild(option);
+        }
+        topic.value = drafts.get(topicKey) || "alert";
+        topic.addEventListener("change", () => drafts.set(topicKey, topic.value));
         const send = document.createElement("button"); send.type = "submit"; send.textContent = "Envoyer";
-        form.append(textarea, send);
+        form.append(topic, textarea, send);
         form.addEventListener("submit", async event => {
           event.preventDefault(); const message = textarea.value.trim(); if (!message) return;
           let pending = pendingSends.get(thread.id);
-          if (!pending || pending.message !== message) {
-            pending = { message, key: makeIdempotencyKey() }; pendingSends.set(thread.id, pending);
+          if (!pending || pending.message !== message || pending.topic !== topic.value) {
+            pending = { message, topic: topic.value, key: makeIdempotencyKey() }; pendingSends.set(thread.id, pending);
           }
           send.disabled = true;
           try {
-            await invoke("inbox-reply", { threadId: thread.id, message, idempotencyKey: pending.key });
-            pendingSends.delete(thread.id); drafts.delete(thread.id); await openThread(thread.id);
+            await invoke("inbox-reply", { threadId: thread.id, message, topic: pending.topic, idempotencyKey: pending.key });
+            pendingSends.delete(thread.id); drafts.delete(thread.id); drafts.delete(topicKey); await openThread(thread.id);
           } catch (error) { send.disabled = false; showError(error); }
         });
         content.appendChild(form);

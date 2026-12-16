@@ -1,0 +1,65 @@
+// GitHub receives only a neutral bell and a random delivery nonce, never CRM data.
+const repo = "Staz74/capsule-call-agent-coordination";
+const api = "https://api.github.com";
+const encode = bytes => btoa(String.fromCharCode(...bytes)).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
+const json64 = value => encode(new TextEncoder().encode(JSON.stringify(value)));
+export const wakeBody = nonce => {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(nonce)) throw Error("invalid_nonce");
+  return "Nouveau message disponible dans le CRM.\n\n<!-- delivery:" + nonce + " -->";
+};
+export function wakeConfig(env) {
+  const pr = Number(env("DOT_WAKE_PR"));
+  const app = env("DOT_WAKE_APP_ID"), installation = env("DOT_WAKE_INSTALLATION_ID"), key = env("DOT_WAKE_APP_PKCS8");
+  if (env("DOT_WAKE_APPROVED") !== "true" || !Number.isSafeInteger(pr) || pr < 1 ||
+      !/^\d+$/.test(app || "") || !/^\d+$/.test(installation || "") || !key) return null;
+  return { pr, app, installation, key };
+}
+export async function githubWake(config, nonce, fetcher = fetch) {
+  const pem = config.key.replace(/\\n/g,"\n").replace(/-----[^-]+-----|\s/g,"");
+  const der = Uint8Array.from(atob(pem), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8",der,{ name:"RSASSA-PKCS1-v1_5",hash:"SHA-256" },false,["sign"]);
+  const now = Math.floor(Date.now()/1000);
+  const unsigned = json64({alg:"RS256",typ:"JWT"}) + "." + json64({iat:now-60,exp:now+480,iss:config.app});
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5",key,new TextEncoder().encode(unsigned));
+  const jwt = unsigned + "." + encode(new Uint8Array(signature));
+  async function call(path, token, method="GET", body) {
+    const response = await fetcher(api+path,{method,signal:AbortSignal.timeout(12000),headers:{
+      Accept:"application/vnd.github+json",Authorization:"Bearer "+token,
+      "X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"
+    },...(body ? {body:JSON.stringify(body)} : {})});
+    if (!response.ok) throw Error("github_unavailable");
+    return response.json();
+  }
+  const token = await call("/app/installations/"+config.installation+"/access_tokens",jwt,"POST",{
+    repositories:["capsule-call-agent-coordination"],permissions:{issues:"write",pull_requests:"read"}
+  });
+  if (!token.token) throw Error("github_unavailable");
+  const base = "/repos/"+repo;
+  const repository = await call(base,token.token);
+  const pr = await call(base+"/pulls/"+config.pr,token.token);
+  if (!repository.private || pr.state !== "open" || !pr.draft || pr.head?.ref !== "dot-wake-only")
+    throw Error("unsafe_wake_target");
+  const body = wakeBody(nonce);
+  // Reconcile a successful POST whose response was lost before retrying.
+  for (let page=1;page<=10;page++) {
+    const comments = await call(base+"/issues/"+config.pr+"/comments?per_page=100&page="+page,token.token);
+    if (comments.some(c => c.body===body && String(c.performed_via_github_app?.id)===String(config.app))) return;
+    if (comments.length<100) {
+      const posted = await call(base+"/issues/"+config.pr+"/comments",token.token,"POST",{body});
+      if (String(posted.performed_via_github_app?.id)!==String(config.app)) throw Error("unexpected_github_actor");
+      return;
+    }
+  }
+  throw Error("wake_history_limit");
+}
+export async function drainWakes(admin, config) {
+  if (!config) return;
+  const {data,error} = await admin.rpc("crm_dot_claim_wakes");
+  if (error) throw Error("wake_claim_failed");
+  for (const row of data || []) {
+    let ok=false;
+    try { await githubWake(config,row.nonce); ok=true; } catch { /* Retain for retry, no sensitive logs. */ }
+    const result = await admin.rpc("crm_dot_finish_wake",{p_message:row.message_id,p_ok:ok});
+    if (result.error) throw Error("wake_finish_failed");
+  }
+}

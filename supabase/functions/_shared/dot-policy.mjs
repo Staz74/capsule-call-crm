@@ -5,6 +5,8 @@ export const DOT_SCOPES = Object.freeze([
   "threads.read",
   "threads.reply",
   "alerts.publish",
+  "signals.read",
+  "followups.read",
 ]);
 
 export function hasDotScope(identity, scope) {
