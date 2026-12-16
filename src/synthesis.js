@@ -69,7 +69,11 @@
     const m=$("meetingRules");m?.querySelectorAll(".control-row").forEach(row=>{const toggle=row.querySelector('[data-rule^="required."]');if(!toggle||row.dataset.scheduleInjected)return;row.dataset.scheduleInjected="1";const key=toggle.dataset.rule.split(".")[1],prop=key+"Days",values=rules.required[prop]||[];row.insertAdjacentHTML("beforeend",'<div class="control-weekday-group"><b>Jours de récurrence</b>'+dayChoices("required."+prop,values)+'<small data-schedule-count-for="required.'+prop+'">'+values.length+' jour(s) sélectionné(s)</small></div>');});
   }
   function installDailySchedules(){
+    if(window.ccDailySchedulesInstalled)return;
     const baseRender=window.renderControlModule,baseEnsure=window.ensureMandatoryTasks,baseSave=window.saveControlModule,baseSync=window.syncControlTaskAfterRecord;
+    if(typeof baseEnsure!=="function"||typeof baseSync!=="function")return;
+    window.ccDailySchedulesInstalled=true;
+    window.ccDailySchedulesOwnQuality=true;
     if(typeof baseRender==="function")window.renderControlModule=function(){baseRender();injectSchedules();};
     if(typeof baseSave==="function")window.saveControlModule=function(){
       const data=state(),rules=data.controlRules||{};injectSchedules();
@@ -77,22 +81,37 @@
       for(const key of ["dailyReport","morning","evening","trainingMeeting","urgentMeeting"]){const path="required."+key+"Days",toggle=document.querySelector('[data-rule="required.'+key+'"]'),host=document.querySelector('[data-schedule-path="'+path+'"]'),days=[...host?.querySelectorAll("[data-control-day]:checked")||[]].map(x=>Number(x.value));if(toggle?.checked&&!days.length){window.crmToast?.("Choisis au moins un jour pour chaque rapport ou réunion obligatoire.");return;}rules.required[key+"Days"]=days;}
       return baseSave();
     };
-    if(typeof baseSync==="function")window.syncControlTaskAfterRecord=function(taskId,kind,record){const task=(state().tasks||[]).find(x=>String(x.id)===String(taskId));if(task&&/^auto:(listen|coach):\d+:\d{4}-\d{2}-\d{2}:\d+$/.test(String(task.id))){window.finishTask?.(taskId,{date:record.date,employee:record.employee,summary:(kind==="quality"?"Écoute qualité":"Coaching")+" enregistré pour la journée."},kind==="quality"?"Écoute réalisée":"Coaching réalisé");return;}return baseSync(taskId,kind,record);};
+    if(typeof baseSync==="function")window.syncControlTaskAfterRecord=function(taskId,kind,record){
+      const data=state(),task=(data.tasks||[]).find(x=>String(x.id)===String(taskId));
+      if(task&&kind==="quality"&&String(task.id).startsWith("auto:listen:")){
+        record.qualityTaskId=String(task.id);
+        task.qualityObservationIds=[...new Set([...(task.qualityObservationIds||[]),String(record.id)])];
+        task.status="En cours";
+        localStorage.setItem("capsule_qualityHistory",JSON.stringify(data.qualityHistory||[]));
+        localStorage.setItem("capsule_tasks",JSON.stringify(data.tasks));
+        window.setTimeout(()=>window.ccReopenDailyQualityTask?.(task.id),0);
+        return;
+      }
+      if(task&&kind==="coaching"&&String(task.id).startsWith("auto:coach:")){
+        window.finishTask?.(taskId,{date:record.date,employee:record.employee,summary:"Coaching enregistré pour la journée."},"Coaching réalisé");return;
+      }
+      return baseSync(taskId,kind,record);
+    };
     if(typeof baseEnsure==="function")window.ensureMandatoryTasks=function(){
       const rules=state().controlRules||{},hidden=[];
       for(const key of ["dailyReport","morning","evening","trainingMeeting","urgentMeeting"]){const prop=key+"Days";if(Array.isArray(rules.required?.[prop])){hidden.push([prop,rules.required[prop]]);delete rules.required[prop];}}
       baseEnsure();
       hidden.forEach(([key,value])=>rules.required[key]=value);
+      if(!["admin","chef_plateau"].includes(String(window.crmCurrentRole?.()||"")))return;
       const data=state(),currentRules=data.controlRules;if(!currentRules)return;normalizeSchedules(currentRules);
-      const tasks=data.tasks||[],today=new Date(),todayKey=today.getFullYear()+"-"+String(today.getMonth()+1).padStart(2,"0")+"-"+String(today.getDate()).padStart(2,"0"),weekday=today.getDay()||7;
+      const tasks=data.tasks||[],todayKey=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()),weekday=new Date(todayKey+"T12:00:00Z").getUTCDay()||7;
       const oldWeekly=/^auto:(listen|coach):\d+:\d{4}-\d{2}-\d{2}$/;
-      for(let i=tasks.length-1;i>=0;i--){const id=String(tasks[i].id||"");if(oldWeekly.test(id)&&!(tasks[i].status==="Terminée"&&String(tasks[i].completedOn||tasks[i].completedAt||"").slice(0,10)===todayKey)){tasks.splice(i,1);continue;}const required=id.match(/^auto:(dailyReport|morning|evening|trainingMeeting|urgentMeeting):(\d{4}-\d{2}-\d{2})$/);if(required&&required[2]===todayKey&&!currentRules.required?.[required[1]+"Days"]?.includes(weekday))tasks.splice(i,1);}
       const upsert=task=>{const found=tasks.find(x=>String(x.id)===String(task.id));if(found){const status=found.status;Object.assign(found,task);if(["En cours","Terminée"].includes(status))found.status=status;}else tasks.push(task);};
       const reportKinds={dailyReport:"Rapport journalier",morning:"Réunion du matin",evening:"Réunion du soir",trainingMeeting:"Réunion formation",urgentMeeting:"Réunion urgence"};
       Object.entries(currentRules.required||{}).forEach(([key,on])=>{if(key.endsWith("Days")||!on)return;const days=currentRules.required[key+"Days"]||[];if(!days.includes(weekday))return;const kind=reportKinds[key];if(!kind||(data.reports||[]).some(x=>x.date===todayKey&&x.kind===kind))return;upsert({id:"auto:"+key+":"+todayKey,title:({dailyReport:"Valider le rapport journalier",morning:"Préparer la réunion du matin",evening:"Préparer la réunion du soir",trainingMeeting:"Préparer la réunion formation",urgentMeeting:"Préparer la réunion urgence"})[key],desc:"À réaliser aujourd’hui · ouvrir le formulaire et enregistrer le compte rendu.",owner:"Responsable",due:todayKey,status:"À faire",priority:"Normale",source:"Contrôle",action:key});});
-      for(const employee of data.employees||[]){if(employee.archivedAt||!["Actif","Débutant","Autonome"].includes(employee.status))continue;const stage=employee.status==="Débutant"?"beginner":"autonomy",cfg=currentRules.quality?.[stage]||{},owner=employee.manager||"Chef de plateau";
+      for(const employee of data.employees||[]){if(employee.archivedAt||!["Débutant","Autonome"].includes(employee.status))continue;const stage=employee.status==="Débutant"?"beginner":"autonomy",cfg=currentRules.quality?.[stage]||{},owner=employee.manager||"Chef de plateau";
         for(const [type,targetKey,daysKey,action,label,history] of [["listen","listens","listenDays","quality","Écoute qualité",data.qualityHistory||[]],["coach","coaching","coachingDays","coaching","Coaching",data.coachingHistory||[]]]){const target=Math.max(0,Number(cfg[targetKey])||0),days=(cfg[daysKey]||[]).slice().sort((a,b)=>a-b);if(!target||!days.length||!days.includes(weekday))continue;const dayIndex=days.indexOf(weekday),quota=Math.floor(target/days.length)+(dayIndex<target%days.length?1:0),done=history.filter(x=>x.employee===employee.name&&String(x.date||"").slice(0,10)===todayKey).length;
-          for(let slot=1;slot<=quota;slot++){const id="auto:"+type+":"+employee.id+":"+todayKey+":"+slot,title=(type==="listen"?"Finaliser les écoutes qualité":"Réaliser le coaching")+" · "+employee.name+(quota>1?" · "+slot+"/"+quota:""),found=tasks.some(x=>String(x.id)===id);upsert({id,title,desc:done>=slot?"Action réalisée aujourd’hui.":"À réaliser aujourd’hui · objectif hebdomadaire "+target+".",owner,due:todayKey,status:"À faire",priority:"Normale",source:"Contrôle",action,employee:employee.name,employeeId:employee.id});if(done>=slot)window.finishTask?.(id,{date:todayKey,employee:employee.name,summary:label+" enregistré pour la journée."},label+" réalisé");}
+          for(let slot=1;slot<=quota;slot++){const id="auto:"+type+":"+employee.id+":"+todayKey+":"+slot,title=(type==="listen"?"Finaliser les écoutes qualité":"Réaliser le coaching")+" · "+employee.name+(quota>1?" · "+slot+"/"+quota:"");upsert({id,title,desc:"À réaliser aujourd’hui · objectif hebdomadaire "+target+".",owner,due:todayKey,status:"À faire",priority:"Normale",source:"Contrôle",action,assignedRole:"chef_plateau",employee:employee.name,employeeId:employee.id});if(type==="coach"&&done>=slot)window.finishTask?.(id,{date:todayKey,employee:employee.name,summary:label+" enregistré pour la journée."},label+" réalisé");}
         }
       }
       saveKey("tasks",tasks);
@@ -100,7 +119,8 @@
     document.addEventListener("input",e=>{const count=e.target.closest('[data-rule^="quality."]');if(!count)return;const parts=count.dataset.rule.split(".");if(parts.length!==3||!["listens","coaching"].includes(parts[2]))return;const kind=parts[2]==="listens"?"listenDays":"coachingDays",path="quality."+parts[1]+"."+kind,host=document.querySelector('[data-schedule-path="'+path+'"]');if(!host)return;let checked=[...host.querySelectorAll("[data-control-day]:checked")].map(x=>Number(x.value)),wanted=Math.min(7,Math.max(0,Number(count.value)||0));for(const [day] of weekdays)if(checked.length<wanted&&!checked.includes(day))checked.push(day);if(checked.length>wanted)checked=checked.slice(0,wanted);host.querySelectorAll("[data-control-day]").forEach(x=>x.checked=checked.includes(Number(x.value)));const note=document.querySelector('[data-schedule-count-for="'+path+'"]');if(note)note.textContent=checked.length+" jour(s) sélectionné(s)";const title=host.closest(".control-weekday-group")?.querySelector("b");if(title)title.textContent=(kind==="listenDays"?"Jours des écoutes":"Jours des coachings")+" · "+(Number(count.value)||0)+" / semaine";});
     document.addEventListener("change",e=>{const day=e.target.closest("[data-control-day]");if(!day)return;const host=day.closest("[data-schedule-path]"),path=host?.dataset.schedulePath,note=path&&document.querySelector('[data-schedule-count-for="'+path+'"]');if(note)note.textContent=host.querySelectorAll("[data-control-day]:checked").length+" jour(s) sélectionné(s)";});
   }
-  installDailySchedules();
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",installDailySchedules,{once:true});
+  else installDailySchedules();
   let ccPhase8LoadPromise;
   function ensureCcPhase8Reporting(){
     if(ccPhase8LoadPromise)return ccPhase8LoadPromise;

@@ -1,0 +1,112 @@
+/* Recruitment V2 — scoped to the recruitment workspace. */
+#screen-recruitment{--rec-bg:#281728;--rec-line:#69405b;--rec-muted:#cdb4c7;--rec-text:#fff1fa;--rec-pink:#ff79b2;--rec-gold:#ffd179;color:var(--rec-text)}
+#ccRecruitmentRoot{font-family:Inter,Manrope,system-ui,sans-serif;display:grid;gap:14px;min-width:0}
+#ccRecruitmentRoot *{box-sizing:border-box}
+#ccRecruitmentRoot .cc-rec-head{position:relative;isolation:isolate;overflow:hidden;min-height:144px;align-items:center;padding:20px 25px 20px 90px;margin:0;border:1px solid #a54c79;border-radius:17px;background:#29152c url('../assets/sakura-dashboard-hero.jpg') center 49%/cover no-repeat;box-shadow:0 5px 22px #130a1880}
+#ccRecruitmentRoot .cc-rec-head:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#26132c 0%,#29152deb 29%,#29152d40 60%,#28162e20 100%)}
+#ccRecruitmentRoot .cc-rec-head:after{content:"";position:absolute;left:22px;top:50%;transform:translateY(-50%);width:51px;height:51px;border-radius:16px;background:#7c405957 url('../assets/capsule-call-emblem.png') center/34px no-repeat;border:1px solid #ad6384;box-shadow:0 0 20px #f477ac35}
+#ccRecruitmentRoot .cc-rec-head .eyebrow{font-size:11px;font-weight:800;letter-spacing:.16em;color:#ff97c4}
+#ccRecruitmentRoot .cc-rec-head h1{font-size:clamp(29px,2.7vw,42px);letter-spacing:-.045em;margin:5px 0;color:#fff4fa;line-height:1.12}
+#ccRecruitmentRoot .cc-rec-head p{font-size:14px;color:#f5dce9;text-shadow:0 1px 8px #28142e}
+#ccRecruitmentRoot .btn,#ccRecruitmentRoot button[data-rec-tab],#ccRecruitmentRoot .cc-rec-segment button,#ccRecruitmentRoot .cc-rec-announcement-filters button{font-family:inherit;cursor:pointer}
+#ccRecruitmentRoot .btn{border:1px solid #87516f;border-radius:10px;background:#392238;color:#ffe8f4;font-size:13px;font-weight:700;padding:9px 13px;white-space:normal}
+#ccRecruitmentRoot .btn:hover,#ccRecruitmentRoot button:hover{filter:brightness(1.13)}
+#ccRecruitmentRoot .btn.primary{background:linear-gradient(135deg,#ffadd0,#f465a2);border-color:#ff9bc4;color:#271123;box-shadow:0 3px 14px #ed4c8d36}
+#ccRecruitmentRoot :focus-visible{outline:2px solid #ffd179;outline-offset:3px}
+#ccRecruitmentRoot .cc-rec-tabs{background:#251526;border:1px solid #5e3654;margin:0;padding:5px;gap:6px;border-radius:13px;width:max-content;max-width:100%}
+#ccRecruitmentRoot .cc-rec-tabs button{color:#e2c9da;font-size:14px;font-weight:650;padding:10px 16px;border:1px solid transparent;border-radius:9px}
+#ccRecruitmentRoot .cc-rec-tabs button.active{background:linear-gradient(135deg,#ffadd0,#f36aa9);color:#291025;box-shadow:0 2px 13px #ee55924a}
+#ccRecruitmentContent{display:grid;gap:14px;min-width:0}
+#ccRecruitmentRoot .cc-rec-filters,#ccRecruitmentRoot .cc-rec-filter-row{margin:0;display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+#ccRecruitmentRoot .cc-rec-filters{padding:11px 14px;border:1px solid #59344f;border-radius:13px;background:#241524}
+#ccRecruitmentRoot .cc-rec-filters label,#ccRecruitmentRoot .cc-rec-filter-row label{font-size:12px;font-weight:650;color:#e4cadb;gap:5px}
+#ccRecruitmentRoot select,#ccRecruitmentRoot input:not([type=checkbox]):not([type=hidden]),#ccRecruitmentRoot textarea{font:inherit;color:#fff0f8;background:#301e30;border:1px solid #76506a;border-radius:9px;padding:9px 11px;color-scheme:dark}
+#ccRecruitmentRoot .rec-v2-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:11px}
+#ccRecruitmentRoot .rec-v2-kpi{display:flex;align-items:center;gap:12px;padding:15px;min-height:104px;border:1px solid color-mix(in srgb,var(--tone) 49%,#47283f);border-radius:15px;background:linear-gradient(140deg,color-mix(in srgb,var(--tone) 16%,#29162c),#241523 85%);box-shadow:inset 0 1px #ffffff0c}
+#ccRecruitmentRoot .tone-gold{--tone:#ffd179}#ccRecruitmentRoot .tone-blue{--tone:#79c8f5}#ccRecruitmentRoot .tone-violet{--tone:#bb98ff}#ccRecruitmentRoot .tone-red{--tone:#ff7087}#ccRecruitmentRoot .tone-green{--tone:#76e89b}#ccRecruitmentRoot .tone-pink{--tone:#ff79b2}
+#ccRecruitmentRoot .rec-v2-symbol{display:grid;place-items:center;flex:none;width:45px;height:45px;border-radius:14px;color:var(--tone,#ff9bc5);background:color-mix(in srgb,var(--tone,#ff79b2) 15%,#301c31)}
+#ccRecruitmentRoot .rec-v2-kpi .rec-v2-symbol{width:49px;height:49px}
+#ccRecruitmentRoot .cc-rec-icon{width:25px;height:25px;display:block}#ccRecruitmentRoot .rec-v2-kpi .cc-rec-icon{width:29px;height:29px}
+#ccRecruitmentRoot .rec-v2-kpi>div{display:grid;gap:2px;min-width:0}#ccRecruitmentRoot .rec-v2-kpi small{font-size:13px;font-weight:650;color:#fce8f4}#ccRecruitmentRoot .rec-v2-kpi strong{font-size:32px;line-height:1.1;color:#fff6fa;letter-spacing:-.05em}#ccRecruitmentRoot .rec-v2-kpi>div>span{font-size:11px;color:var(--rec-muted)}
+#ccRecruitmentRoot .rec-v2-overview-grid{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;min-width:0}
+#ccRecruitmentRoot .cc-rec-panel{margin:0;border:1px solid #69405b;border-radius:15px;background:linear-gradient(145deg,#301b30,#211421 80%);overflow:hidden;min-width:0}
+#ccRecruitmentRoot .cc-rec-panel>header,#ccRecruitmentRoot .rec-v2-section-head{padding:15px 17px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid #59334d;background:linear-gradient(100deg,#43223b88,transparent)}
+#ccRecruitmentRoot .rec-v2-heading{display:flex;align-items:center;gap:11px;min-width:0}#ccRecruitmentRoot .rec-v2-heading .rec-v2-symbol{width:38px;height:38px}
+#ccRecruitmentRoot h2{font-size:19px;letter-spacing:-.025em;color:#fff1f8;margin:0}#ccRecruitmentRoot .rec-v2-heading p,#ccRecruitmentRoot .cc-rec-panel header p{font-size:13px;color:var(--rec-muted);margin:3px 0 0;line-height:1.4}
+#ccRecruitmentRoot .rec-v2-trend{padding:14px 18px 12px;background:radial-gradient(ellipse at 50% 85%,#8a275436,transparent 65%)}
+#ccRecruitmentRoot .rec-v2-trend svg{display:block;width:100%;max-height:260px;overflow:visible}#ccRecruitmentRoot .rec-v2-trend svg text{fill:#d8bbce;font-size:12px}
+#ccRecruitmentRoot .rec-v2-chart-legend,#ccRecruitmentRoot .rec-v2-legend{display:flex;align-items:center;gap:10px;color:#e3cadb;font-size:12px}
+#ccRecruitmentRoot .rec-v2-chart-legend{justify-content:center;flex-wrap:wrap;gap:14px;padding:8px 0}#ccRecruitmentRoot .rec-v2-chart-legend span{display:flex;align-items:center;gap:6px}
+#ccRecruitmentRoot .rec-v2-chart-legend i,#ccRecruitmentRoot .rec-v2-legend i{height:9px;width:9px;display:inline-block;border-radius:50%;flex:none}
+#ccRecruitmentRoot .rec-v2-next-list{display:grid;gap:8px;padding:12px}
+#ccRecruitmentRoot .rec-v2-next{display:flex;align-items:center;gap:10px;text-align:left;width:100%;padding:10px;background:#382037;border:1px solid #613650;border-radius:11px;color:var(--rec-text);cursor:pointer}
+#ccRecruitmentRoot .rec-v2-next>span:nth-child(2){flex:1;min-width:0}#ccRecruitmentRoot .rec-v2-next b,#ccRecruitmentRoot .rec-v2-next small{display:block}#ccRecruitmentRoot .rec-v2-next small{color:var(--rec-muted);font-size:12px;margin-top:4px}#ccRecruitmentRoot .rec-v2-next em{font-size:22px;color:#ff8dbd;font-style:normal}
+#ccRecruitmentRoot .rec-v2-sources{padding:16px;display:grid;grid-template-columns:minmax(220px,.85fr) minmax(0,1.7fr);gap:16px;align-items:center}
+#ccRecruitmentRoot .rec-v2-source-chart{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+#ccRecruitmentRoot .rec-v2-donut{width:130px;height:130px;border-radius:50%;display:grid;place-items:center;flex:none;box-shadow:0 0 20px #f477ac20}
+#ccRecruitmentRoot .rec-v2-donut span{width:94px;height:94px;background:#261728;border-radius:50%;display:grid;place-content:center;text-align:center}#ccRecruitmentRoot .rec-v2-donut b{font-size:26px}#ccRecruitmentRoot .rec-v2-donut small{font-size:11px;color:var(--rec-muted)}
+#ccRecruitmentRoot .rec-v2-legend{margin:5px 0;gap:7px}#ccRecruitmentRoot .rec-v2-legend b{margin-left:auto;white-space:nowrap;color:#fff0f8}
+#ccRecruitmentRoot .rec-v2-stages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding:13px}
+#ccRecruitmentRoot .rec-v2-stage{display:flex;align-items:center;justify-content:space-between;gap:5px;background:#352035;border:1px solid #59364f;border-radius:10px;padding:9px 11px}
+#ccRecruitmentRoot .rec-v2-pill{--tone:#b99af8;display:inline-flex;align-items:center;padding:5px 9px;border-radius:99px;font-size:12px;font-weight:700;color:var(--tone);background:color-mix(in srgb,var(--tone) 14%,#29182b);border:1px solid color-mix(in srgb,var(--tone) 45%,#43283c);white-space:nowrap}
+#ccRecruitmentRoot .cc-rec-table-wrap{overflow-x:auto}#ccRecruitmentRoot .cc-rec-table{width:100%;border-collapse:collapse;min-width:650px}
+#ccRecruitmentRoot .cc-rec-table th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#e6c6d9;background:#40253a;padding:11px 13px;text-align:left}
+#ccRecruitmentRoot .cc-rec-table td{padding:12px 13px;border-bottom:1px solid #4d3046;color:#f9e8f3;font-size:13px;text-align:left}#ccRecruitmentRoot .cc-rec-table tr:hover td{background:#49243e80}#ccRecruitmentRoot .cc-rec-table td small{display:block;color:var(--rec-muted);font-size:12px;margin-top:3px}
+#ccRecruitmentRoot .rec-v2-person{display:flex;align-items:center;gap:10px}#ccRecruitmentRoot .rec-v2-avatar{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#fff0f7;background:linear-gradient(145deg,#b94079,#69395f);border:1px solid #e478a9;flex:none}
+#ccRecruitmentRoot .avatar-1,#ccRecruitmentRoot .avatar-4{background:linear-gradient(145deg,#804ab1,#4e336d);border-color:#b68aef}#ccRecruitmentRoot .avatar-2,#ccRecruitmentRoot .avatar-5{background:linear-gradient(145deg,#916331,#5e3b2c);border-color:#d9a65b}
+#ccRecruitmentRoot .cc-rec-filter-row{padding:12px 15px;justify-content:space-between;color:var(--rec-muted)}
+#ccRecruitmentRoot .rec-v2-empty,#ccRecruitmentRoot .cc-rec-empty{display:grid;justify-items:center;align-content:center;gap:8px;min-height:94px;padding:16px;color:#d8bdcf;text-align:center;font-size:13px}
+#ccRecruitmentRoot .rec-v2-empty .cc-rec-icon{width:30px;height:30px;color:#ed84b3}
+#ccRecruitmentRoot .cc-rec-footnote{display:block;padding:9px 12px;color:#c9aec1;font-size:11px}
+#ccRecruitmentRoot .cc-rec-announcement{margin:9px 13px;border:1px solid #70405f;border-radius:12px;background:#322034}#ccRecruitmentRoot .cc-rec-announcement>summary{cursor:pointer;padding:14px;display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:10px;align-items:center;list-style:none}
+#ccRecruitmentRoot .cc-rec-announcement>summary:before{content:"◈";color:#ffd179}#ccRecruitmentRoot .cc-rec-announcement>summary{grid-template-columns:auto minmax(0,1fr) auto auto auto}
+#ccRecruitmentRoot .cc-rec-announcement-title{display:grid;gap:3px}#ccRecruitmentRoot .cc-rec-announcement-title small,#ccRecruitmentRoot .cc-rec-announcement-meta{color:var(--rec-muted);font-size:12px}
+#ccRecruitmentRoot .cc-rec-announcement-body{padding:12px;border-top:1px solid #65415a}#ccRecruitmentRoot .cc-rec-announcement-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:6px}
+#ccRecruitmentRoot .cc-rec-announcement-stats>div{padding:8px;border:1px solid #5a3952;border-radius:9px;background:#3b253b;display:grid;gap:4px}#ccRecruitmentRoot .cc-rec-announcement-stats b{font-size:19px}#ccRecruitmentRoot .cc-rec-announcement-stats small{color:var(--rec-muted)}
+#ccRecruitmentRoot .cc-rec-announcement-actions,#ccRecruitmentRoot .cc-rec-calendar-actions,#ccRecruitmentRoot .cc-rec-calendar-toolbar{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin:9px 0}
+#ccRecruitmentRoot .cc-rec-counter-form{display:flex;gap:8px;align-items:end;flex-wrap:wrap;padding:10px;background:#382037;border-radius:9px}#ccRecruitmentRoot .cc-rec-counter-form label{display:grid;gap:4px}#ccRecruitmentRoot .cc-rec-counter-form small{flex-basis:100%;color:var(--rec-muted)}
+#ccRecruitmentRoot .cc-rec-announcement-filters,#ccRecruitmentRoot .cc-rec-segment{display:flex;gap:6px;padding:8px 13px}#ccRecruitmentRoot .cc-rec-announcement-filters button,#ccRecruitmentRoot .cc-rec-segment button{border:1px solid #69405b;border-radius:9px;padding:8px 12px;background:#382137;color:#e8cedf;font-weight:650}#ccRecruitmentRoot .cc-rec-announcement-filters button.active,#ccRecruitmentRoot .cc-rec-segment button.active{background:#f587b6;color:#291125;border-color:#ffb3d2}
+#ccRecruitmentRoot .rec-v2-calendar{padding-bottom:12px}#ccRecruitmentRoot .rec-v2-calendar .cc-rec-calendar-toolbar,#ccRecruitmentRoot .rec-v2-calendar .cc-rec-google-status{margin:10px 14px}#ccRecruitmentRoot .cc-rec-google-status{padding:9px 12px;background:#38253c;border-radius:9px;color:#e1c5d8;font-size:12px}
+#ccRecruitmentRoot .rec-v2-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));margin:12px 14px;border:1px solid #65405b;border-radius:11px;overflow:hidden;background:#241625}
+#ccRecruitmentRoot .rec-v2-calendar-grid.view-day{grid-template-columns:1fr}#ccRecruitmentRoot .rec-v2-day{min-height:140px;border-right:1px solid #503249;border-bottom:1px solid #503249;padding:8px;display:grid;align-content:start;gap:7px;min-width:0}#ccRecruitmentRoot .view-month .rec-v2-day{min-height:85px}#ccRecruitmentRoot .rec-v2-day>b{font-size:12px;color:#f0c8df}#ccRecruitmentRoot .rec-v2-no-event{color:#a88ca3;font-size:11px}
+#ccRecruitmentRoot .rec-v2-event{display:grid;gap:3px;text-align:left;color:#fcecff;padding:7px;border:1px solid #a863c1;border-radius:8px;background:#51305e;cursor:pointer;overflow-wrap:anywhere}#ccRecruitmentRoot .rec-v2-event.activity{border-color:#bb8e55;background:#543b31}#ccRecruitmentRoot .rec-v2-event small{color:#e4bedc}#ccRecruitmentRoot .rec-v2-event b{font-size:12px}
+#ccRecruitmentRoot .rec-v2-calendar-list{margin:10px 14px;border:1px solid #59374f;border-radius:10px;padding:10px}#ccRecruitmentRoot summary{cursor:pointer}#ccRecruitmentRoot .cc-rec-calendar-event{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px;margin:6px 0;border:1px solid #613a55;border-radius:9px;background:#332033}#ccRecruitmentRoot .cc-rec-calendar-event>div{flex:1;display:grid}#ccRecruitmentRoot .cc-rec-calendar-event small,#ccRecruitmentRoot .cc-rec-calendar-event time{color:var(--rec-muted);font-size:12px}
+#ccRecruitmentRoot .rec-v2-time-grid{margin:12px 14px;border:1px solid #67405b;border-radius:11px;overflow:auto;background:#241625}
+#ccRecruitmentRoot .rec-v2-time-headers,#ccRecruitmentRoot .rec-v2-time-body{display:grid;grid-template-columns:58px repeat(var(--days),minmax(100px,1fr));min-width:calc(58px + var(--days) * 100px);width:100%}
+#ccRecruitmentRoot .rec-v2-time-headers{background:#38203a;color:#edc8df;font-size:12px}#ccRecruitmentRoot .rec-v2-time-headers>*{padding:10px 6px;text-align:center;border-right:1px solid #634059}
+#ccRecruitmentRoot .rec-v2-time-labels>div{height:44px;text-align:right;padding:5px 6px;color:#c9adc0;font-size:11px;border-top:1px solid #513047}
+#ccRecruitmentRoot .rec-v2-time-column{position:relative;height:calc(var(--hours) * 44px);border-left:1px solid #59344f;background:repeating-linear-gradient(to bottom,#57354c 0,#57354c 1px,transparent 1px,transparent 44px)}
+#ccRecruitmentRoot .rec-v2-time-column .rec-v2-event{position:absolute;left:3px;right:3px;z-index:1;padding:4px 6px;line-height:1.2;box-shadow:0 2px 8px #16091970}
+#ccRecruitmentRoot .rec-v2-time-grid.view-day .rec-v2-time-body,#ccRecruitmentRoot .rec-v2-time-grid.view-day .rec-v2-time-headers{grid-template-columns:58px minmax(220px,1fr)}
+#ccRecruitmentRoot .cc-rec-dialog{background:linear-gradient(145deg,#352037,#211422);color:var(--rec-text);border:1px solid #a54c79;border-radius:17px;box-shadow:0 22px 70px #080510bb;padding:20px;width:min(850px,94vw);max-height:90vh;overflow:auto}
+#ccRecruitmentRoot .cc-rec-dialog::backdrop{background:#100a16b8;backdrop-filter:blur(3px)}#ccRecruitmentRoot .cc-rec-dialog-head{border-bottom:1px solid #65405b;padding-bottom:12px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center}#ccRecruitmentRoot .cc-rec-dialog-head small{color:#ff96c3;font-size:11px;letter-spacing:.12em}
+#ccRecruitmentRoot .cc-rec-form,#ccRecruitmentRoot .cc-rec-eval-form{display:grid;gap:12px}#ccRecruitmentRoot .cc-rec-form-grid,#ccRecruitmentRoot .cc-rec-detail-grid,#ccRecruitmentRoot .cc-rec-score-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#ccRecruitmentRoot .cc-rec-form label,#ccRecruitmentRoot .cc-rec-detail label,#ccRecruitmentRoot .cc-rec-eval-form label{display:grid;gap:5px;color:#e8cddd;font-size:13px}#ccRecruitmentRoot .cc-rec-form label.wide{grid-column:1/-1}#ccRecruitmentRoot .cc-rec-form input,#ccRecruitmentRoot .cc-rec-form select,#ccRecruitmentRoot .cc-rec-form textarea,#ccRecruitmentRoot .cc-rec-detail input,#ccRecruitmentRoot .cc-rec-detail select,#ccRecruitmentRoot .cc-rec-detail textarea{width:100%}
+#ccRecruitmentRoot .cc-rec-detail-summary,#ccRecruitmentRoot .cc-rec-detail-grid>section,#ccRecruitmentRoot .cc-rec-interview-box,#ccRecruitmentRoot .cc-rec-handoff{border:1px solid #65405b;border-radius:12px;padding:13px;background:#302034;margin-top:10px}#ccRecruitmentRoot .cc-rec-detail h3,#ccRecruitmentRoot .cc-rec-interview-box h3,#ccRecruitmentRoot .cc-rec-handoff h3{color:#ffd1e6;font-size:16px;margin:0 0 10px}#ccRecruitmentRoot .cc-rec-detail p,#ccRecruitmentRoot .cc-rec-form p{color:var(--rec-muted);font-size:13px;line-height:1.5}
+#ccRecruitmentRoot .cc-rec-score-grid label{display:grid;grid-template-columns:1fr auto 65px;align-items:center;gap:6px}#ccRecruitmentRoot .cc-rec-score-total{color:#ffd179;font-weight:700}#ccRecruitmentRoot .cc-rec-status{color:var(--rec-color,#a9efad);border:1px solid color-mix(in srgb,var(--rec-color,#a9efad) 50%,#55334b);border-radius:99px;padding:5px 9px;background:#352037;font-size:12px}
+body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-dialog{width:min(1020px,94vw);background:linear-gradient(145deg,#352037,#211422);border-color:#a54c79}
+body.cc-v2 #screen-recruitment #ccRecruitmentRoot :is(input,select,textarea){background:var(--cc-field-bg);color:var(--cc-field-text);border:1px solid var(--cc-field-border);border-radius:9px;color-scheme:dark}
+#ccRecruitmentRoot .rec-v2-profile-summary{display:flex;align-items:center;gap:14px;background:linear-gradient(110deg,#50233f,#302034 72%)}
+#ccRecruitmentRoot .rec-v2-profile-summary .rec-v2-avatar{width:54px;height:54px;font-size:19px}
+#ccRecruitmentRoot .rec-v2-profile-summary p{margin:4px 0}
+#ccRecruitmentRoot .cc-rec-detail-grid{grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr)}
+#ccRecruitmentRoot .cc-rec-score-grid{grid-template-columns:1fr;gap:5px}
+#ccRecruitmentRoot .cc-rec-score-grid label{padding:5px 0;border-bottom:1px solid #57354c}
+@media(max-width:1250px){#ccRecruitmentRoot .rec-v2-kpi{padding:10px;gap:8px}#ccRecruitmentRoot .rec-v2-kpi .rec-v2-symbol{width:37px;height:37px}#ccRecruitmentRoot .rec-v2-kpi strong{font-size:26px}}
+@media(max-width:900px){#ccRecruitmentRoot .rec-v2-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}#ccRecruitmentRoot .rec-v2-overview-grid,#ccRecruitmentRoot .rec-v2-sources{grid-template-columns:1fr}#ccRecruitmentRoot .cc-rec-head{flex-wrap:wrap}#ccRecruitmentRoot .rec-v2-calendar-grid{overflow:auto;grid-template-columns:repeat(7,minmax(92px,1fr))}}
+@media(max-width:600px){#ccRecruitmentRoot .rec-v2-kpis,#ccRecruitmentRoot .rec-v2-stages,#ccRecruitmentRoot .cc-rec-form-grid,#ccRecruitmentRoot .cc-rec-detail-grid,#ccRecruitmentRoot .cc-rec-score-grid{grid-template-columns:1fr 1fr}#ccRecruitmentRoot .cc-rec-head{padding:15px;min-height:120px}#ccRecruitmentRoot .cc-rec-head:after{display:none}#ccRecruitmentRoot .rec-v2-section-head{flex-wrap:wrap}#ccRecruitmentRoot .rec-v2-kpis,#ccRecruitmentRoot .rec-v2-stages{grid-template-columns:1fr 1fr}}
+/* Override the shared V2 masthead defaults only in this workspace. */
+body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-head{min-height:144px;padding:20px 25px;background:#29152c url('../assets/performance-hero.webp') center 26%/cover no-repeat;border:1px solid #a54c79}
+body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-head:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#26132c 0%,#29152deb 29%,#29152d40 60%,#28162e20 100%)}
+body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-head:after{display:none}
+body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-head{padding:20px 25px;gap:15px}
+#ccRecruitmentRoot .rec-v2-hero-icon{display:grid;place-items:center;width:56px;height:56px;flex:none;color:#ffd179;background:#7843539c;border:1px solid #c28b69;border-radius:16px;box-shadow:0 0 18px #ffc86b30}
+#ccRecruitmentRoot .rec-v2-hero-icon .cc-rec-icon{width:32px;height:32px}#ccRecruitmentRoot .rec-v2-hero-title{flex:1}
+body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-head h1{font-family:Inter,Manrope,system-ui,sans-serif;font-size:clamp(30px,2.7vw,42px);font-weight:800;letter-spacing:-.045em}
+body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-tabs{background:#29172c;border-color:#70415d}
+body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-tabs button.active{background:linear-gradient(135deg,#ffadd0,#f36aa9);color:#291025;border-color:#ff9fc6}
+body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-panel{background:linear-gradient(135deg,#351a35,#241426 85%);border-color:#75405f;box-shadow:inset 0 1px #ff9bca12}
+#ccRecruitmentRoot .rec-v2-sources{grid-template-columns:minmax(260px,1fr) minmax(0,1fr)}
+#ccRecruitmentRoot .rec-v2-source-table{border:1px solid #60364f;border-radius:10px;background:#2c192d;padding:12px;color:#f7c5df}
+#ccRecruitmentRoot .rec-v2-source-table[open]{grid-column:1/-1}
+@media(max-width:600px){body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-head{padding:15px;min-height:120px}}

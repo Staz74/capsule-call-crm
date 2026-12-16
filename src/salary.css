@@ -14,7 +14,7 @@
 .salary-header h1{margin:4px 0 0;color:#ffc9d8;font-family:"Playfair Display",Georgia,serif;font-size:clamp(34px,4vw,48px);font-weight:700;line-height:1;letter-spacing:.12em}
 .salary-header-actions{display:flex;align-items:flex-end;gap:14px}
 .salary-select-wrap{display:grid;gap:5px;color:var(--muted);font-size:10px}
-.salary-select-wrap select{min-width:145px;padding:10px 12px;border:1px solid #8a5a6b;border-radius:9px;background:#180c12;color:var(--ink);font:500 12px Inter,system-ui,sans-serif}
+.salary-select-wrap select{min-width:145px;padding:10px 12px;border:1px solid var(--cc-field-border);border-radius:9px;background:var(--cc-field-bg);color:var(--cc-field-text);font:500 12px Inter,system-ui,sans-serif}
 .salary-user{align-self:center;border:1px solid #e8a0b6;padding:11px 18px;background:rgba(24,12,18,.72);color:#ffc9d8;font-family:"Playfair Display",Georgia,serif;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
 .salary-header-actions>button{align-self:center;border:1px solid var(--line);border-radius:9px;padding:10px 13px;background:#1a1015;color:var(--muted);font:500 11px Inter,system-ui,sans-serif;cursor:pointer}
 .salary-header-actions>button:hover{border-color:#e8a0b6;color:#fff1f4}

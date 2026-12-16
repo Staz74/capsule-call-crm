@@ -18,6 +18,15 @@
   const personIdByName = (name) => { const e = people().find((x) => personName(x) === String(name || "")); return e ? String(e.id) : ""; };
   const currentUserName = () => window.crmCurrentProfile?.()?.username || window.crmCurrentProfile?.()?.display_name || "Équipe";
   let selectedByTheme = Object.create(null), openedSchedule = "", lastProfileId = "", lastProfileTab = "", agendaWeekOffset = 0;
+  function agendaIcon(name) {
+    const paths={
+      calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-13 4h2m4 0h2m-8 3h2"/>',
+      clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+      check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+      alert:'<path d="m12 3 10 18H2L12 3Zm0 6v5m0 3v1"/>'
+    };
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[name]||paths.calendar)+'</svg>';
+  }
 
   function addStyle() {
     if ($("ccFormationAgendaStyle")) return;
@@ -48,6 +57,12 @@
     ".cc-subtopic-list{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 11px}.cc-subtopic-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;border-radius:999px;padding:4px 7px;border:1px solid #504246;background:#2a2325;color:#e9dfe1;font:inherit;font-size:9px;line-height:1.25;text-align:left;cursor:pointer}.cc-subtopic-chip span{min-width:0}.cc-subtopic-chip small{flex:none;border-radius:999px;padding:1px 5px;background:#332a2c;color:inherit;font-size:9px;font-weight:800}.cc-subtopic-chip[data-priority=high]{border-color:#8a4e55;background:#382326;color:#f2b7bd}.cc-subtopic-chip[data-priority=medium]{border-color:#8a683e;background:#342a1e;color:#edca8e}.cc-subtopic-chip[data-priority=low]{border-color:#386b53;background:#203129;color:#a8ddbd}.cc-agenda-focus-list{display:grid;gap:8px;margin:9px 0;padding:11px 12px;border:1px solid #493b3e;border-radius:11px;background:#292223}.cc-agenda-focus-list>strong{color:#efced4;font-size:11px}.cc-agenda-focus-row{display:grid;grid-template-columns:minmax(110px,.65fr) minmax(0,1.35fr);gap:8px;align-items:start}.cc-agenda-focus-row>b{color:#f3e8e9;font-size:11px}.cc-agenda-focus-row>span{display:flex;flex-wrap:wrap;gap:5px}.cc-focus-chip{display:inline-flex;border-radius:999px;padding:4px 7px;background:#332a2c;color:#d5c5c8;font-size:10px;line-height:1.3}.cc-focus-chip[data-priority=high]{background:#382326;color:#f2b7bd}.cc-focus-chip[data-priority=medium]{background:#342a1e;color:#edca8e}.cc-focus-chip[data-priority=low]{background:#203129;color:#a8ddbd}.cc-subcategory-details{display:grid;gap:10px;margin-top:12px}.cc-subcategory-detail{padding:10px;border:1px solid #493b3e;border-left:3px solid #4aa678;border-radius:10px;background:#282122}.cc-subcategory-detail[data-priority=medium]{border-left-color:#dfa04e}.cc-subcategory-detail[data-priority=high]{border-left-color:#c85c68}.cc-subcategory-head{display:flex;justify-content:space-between;gap:10px;align-items:start;margin-bottom:8px}.cc-subcategory-head>b{color:#f2e7e8;font-size:12px}.cc-subcategory-head>small{color:#bcadaf;white-space:nowrap;font-size:10px}.cc-session-objective{margin:10px 0;padding:10px 12px;border:1px solid #493b3e;border-radius:10px;background:#292223}.cc-session-objective>b{color:#efced4;font-size:11px}.cc-session-objective p{margin:5px 0 0;color:#e2d4d6;white-space:pre-line}.cc-agenda-focus-preview{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-top:4px;color:#d3c2c5;font-size:10px;line-height:1.35}.cc-training-form .cc-agenda-focus-list{grid-column:1/-1}@media(max-width:600px){.cc-agenda-focus-row{grid-template-columns:1fr;gap:4px}.cc-subcategory-head{flex-direction:column;gap:3px}}",
     ].join("");
     document.head.append(style);
+    if (!document.querySelector('link[href*="synthesis-v2.css"]')) {
+      const link=document.createElement("link");link.rel="stylesheet";link.href="./src/synthesis-v2.css?v=20261215";document.head.append(link);
+    }
+    if (!document.querySelector('link[href*="formation-agenda-v2.css"]')) {
+      const link=document.createElement("link");link.rel="stylesheet";link.href="./src/formation-agenda-v2.css?v=20261215";document.head.append(link);
+    }
   }
 
   function mountNavigation() {
@@ -62,11 +77,22 @@
     }
     let screen=$("screen-formationAgenda");
     if(!screen){screen=document.createElement("section");screen.className="screen";screen.id="screen-formationAgenda";page.append(screen);}
+    screen.classList.add("cc-agenda-v2");
     if(!screen.querySelector("#ccAgendaList")||!screen.querySelector("#ccAgendaSummary")||!screen.querySelector("#ccAgendaCreate")){
       screen.innerHTML='<div class="head"><div><div class="eyebrow">ACCOMPAGNEMENT · FORMATION</div><h1>Formations & agenda</h1><div class="sub">Le calendrier commun des formations, les groupes prévus et les séances réalisées.</div></div><button class="btn primary" type="button" data-agenda-new>＋ Planifier une formation</button></div><div class="panel"><div class="panel-head"><div><div class="panel-title">Agenda partagé</div><div class="panel-desc">La RH et la chef de plateau peuvent planifier. La chef de plateau confirme les séances réalisées ; le directeur opérationnel les consulte.</div></div></div><div class="cc-agenda-toolbar" id="ccAgendaSummary"></div><div id="ccAgendaCreate"></div><div id="ccAgendaList"></div></div>';
     }
+    const agendaHead=screen.querySelector(".head");
+    if(agendaHead&&!agendaHead.querySelector(".cc-agenda-hero-icon")) {
+      const icon=document.createElement("span");icon.className="cc-agenda-hero-icon";icon.setAttribute("aria-hidden","true");icon.innerHTML=agendaIcon("calendar");
+      agendaHead.prepend(icon);
+    }
+    if(!screen.querySelector("#ccAgendaHistory")) {
+      const history=document.createElement("div");history.id="ccAgendaHistory";
+      screen.querySelector("#ccAgendaList")?.closest(".panel")?.insertAdjacentElement("afterend",history);
+    }
     const oldThemeHost=$("ccTrainingThemes"); if(oldThemeHost)oldThemeHost.remove();
     const synthesis=document.querySelector("#screen-synthesis");
+    synthesis?.classList.add("cc-synthesis-v2");
     if(synthesis&&!$("ccSynthesisExperience")){
       const subtitle=synthesis.querySelector(".head .sub");if(subtitle)subtitle.textContent="Regroupe les observations récurrentes, choisis les téléphonistes concernés et prépare les formations ciblées.";
       [".synthesis-filter-panel",".synthesis-summary","#synthesisList",".synthesis-meetings"].forEach((selector)=>{const node=synthesis.querySelector(selector);if(node){node.hidden=true;node.style.display="none";}});
@@ -84,6 +110,8 @@
   }
   function openDialog(title, body) {
     const dialog = ensureDialog();
+    dialog.toggleAttribute("data-synthesis",!!document.querySelector("#screen-synthesis.active"));
+    dialog.toggleAttribute("data-formation-v2",!!document.querySelector("#screen-formationAgenda.active"));
     dialog.innerHTML = '<div class="cc-dialog-inner"><div class="cc-dialog-head"><div><span class="cc-topic-origin">Capsule Call · Formation</span><h2>'+esc(title)+'</h2></div><button class="cc-dialog-close" type="button" data-training-dialog-close>Fermer</button></div>'+body+'</div>';
     if (typeof dialog.showModal === "function") { try { dialog.showModal(); } catch { dialog.setAttribute("open",""); } } else dialog.setAttribute("open","");
   }
@@ -231,16 +259,38 @@
     }).join("");
     return '<details class="cc-past-observations"><summary><span>Observations passées</span><b>' + records.length + '</b></summary><p>Les écoutes, coachings et comptes rendus originaux restent dans leurs historiques. Ces points ne comptent plus parmi les problématiques actives.</p><div class="cc-past-observations-list">' + rows + '</div></details>';
   }
+  const synthesisIcons = {
+    layers:'<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',
+    people:'<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 4a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5v2"/>',
+    book:'<path d="M12 6c-3-3-6-3-9-2v14c3-1 6-1 9 2 3-3 6-3 9-2V4c-3-1-6-1-9 2Zm0 0v14"/>'
+  };
+  function synthesisIcon(name) {
+    return '<span class="sy-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'+(synthesisIcons[name]||synthesisIcons.layers)+'</svg></span>';
+  }
+  function openThemeSelection(id) {
+    const group=themeGroups().find(x=>String(x.id)===String(id));if(!group)return;
+    const count=(selectedByTheme[id]||[]).length;
+    openDialog("Choisir les téléphonistes",'<p><b>'+esc(group.title)+'</b> · Sélectionne les participants de ce groupe.</p><div data-theme-selection="'+esc(id)+'">'+chips(group)+'</div><div class="cc-theme-foot"><span class="cc-theme-selection" data-theme-selection-count>'+count+' sélectionné(s)</span><button type="button" class="btn" data-training-dialog-close>Fermer</button><button type="button" class="btn primary" data-theme-plan="'+esc(id)+'">Préparer le groupe</button></div>');
+  }
   function renderThemes() {
     const host=$("ccThemeGroups");if(!host)return;
     ensureObservationArchiveBaseline();
     const groups=themeGroups();
-    const stats=$("ccSynthesisStats"),uniquePeople=new Set(groups.flatMap((g)=>g.employeeIds||[])),prepared=(state().trainingAgenda||[]).filter((x)=>x.status!=="completed"&&x.status!=="Terminée");
-    if(stats)stats.innerHTML='<div class="cc-synth-stat"><div><small>Thèmes à travailler</small><strong>'+groups.length+'</strong></div><em>'+groups.filter((x)=>x.priority==="high").length+' prioritaires</em></div><div class="cc-synth-stat"><div><small>Téléphonistes concernés</small><strong>'+uniquePeople.size+'</strong></div><em>sur les observations</em></div><div class="cc-synth-stat"><div><small>Groupes préparés</small><strong>'+prepared.length+'</strong></div><em>à l’agenda du directeur</em></div>';
+    const stats=$("ccSynthesisStats"),uniquePeople=new Set(groups.flatMap(g=>g.employeeIds||[])),prepared=(state().trainingAgenda||[]).filter(x=>x.status!=="completed"&&x.status!=="Terminée");
+    if(stats)stats.innerHTML=[
+      ["layers","Thèmes à travailler",groups.length,groups.filter(x=>x.priority==="high").length+" prioritaires"],
+      ["people","Téléphonistes concernés",uniquePeople.size,"sur les observations"],
+      ["book","Groupes préparés",prepared.length,"à l’agenda du directeur"]
+    ].map(([icon,label,value,note])=>'<article class="cc-synth-stat">'+synthesisIcon(icon)+'<div><small>'+esc(label)+'</small><strong>'+value+'</strong></div><em>'+esc(note)+'</em></article>').join("");
     const count=$("ccPreparedCount");if(count)count.textContent=prepared.length+" groupe(s)";
-    const preparedHost=$("ccPreparedTrainingList");if(preparedHost)preparedHost.innerHTML=prepared.length?'<div class="cc-prepared-list">'+prepared.map(agendaCard).join("")+'</div>':'<div class="cc-prepared-empty">Aucune formation préparée pour le moment. Sélectionne un thème, choisis les téléphonistes concernés, puis clique sur « Former le groupe ».</div>';
+    const preparedHost=$("ccPreparedTrainingList");if(preparedHost)preparedHost.innerHTML=prepared.length?'<div class="cc-prepared-list">'+prepared.map(agendaCard).join("")+'</div>':'<div class="cc-prepared-empty">Aucune formation préparée pour le moment. Sélectionne un thème et ses participants pour préparer un groupe.</div>';
     if(!groups.length){host.innerHTML='<div class="cc-prepared-empty">Aucune problématique active. Les nouvelles écoutes apparaîtront ici dès qu’elles signaleront un point à travailler.</div>'+pastObservationsMarkup();return;}
-    host.innerHTML=groups.map((g)=>{const selected=(selectedByTheme[g.id]||[]).length,label=g.priority==="high"?"Prioritaire":g.priority==="medium"?"À travailler":"Suivi léger",scope=g.suggested?g.employeeIds.length+" téléphoniste(s) concerné(s)":"Sélection libre des téléphonistes",summary=g.suggested?(g.subcategories.length+" problématique(s) regroupée(s) dans ce thème · "+g.items.length+" observation(s)."):(g.details||"Clique sur les noms pour composer un groupe ciblé.");return '<article class="cc-training-card" data-priority="'+esc(g.priority||"medium")+'"><div class="theme-head"><div><span class="cc-topic-origin">'+(g.suggested?g.items.length+' observation(s)':'Thème personnalisé')+' · '+scope+'</span><h3><button type="button" class="cc-theme-title" data-theme-detail="'+esc(g.id)+'">'+esc(g.title)+'</button></h3></div><span class="cc-theme-badge">'+label+'</span></div><p>'+esc(summary)+'</p>'+subcategoryChips(g)+'<small class="hint">Clique sur les noms pour choisir les participants</small>'+chips(g)+'<div class="cc-theme-foot"><span class="cc-theme-selection">'+selected+' sélectionné(s) sur '+(g.suggested?g.employeeIds.length:people().length)+'</span><button type="button" class="btn" data-theme-detail="'+esc(g.id)+'">Voir le détail</button><button class="btn primary" type="button" data-theme-plan="'+esc(g.id)+'">'+(selected?"Former le groupe ("+selected+")":"Choisir les téléphonistes")+'</button></div></article>';}).join("")+pastObservationsMarkup();
+    host.innerHTML=groups.map(g=>{
+      const selected=(selectedByTheme[g.id]||[]).length,label=g.priority==="high"?"Prioritaire":g.priority==="medium"?"À travailler":"Suivi léger";
+      const scope=g.suggested?g.employeeIds.length+" téléphoniste(s) concerné(s)":"Sélection libre des téléphonistes";
+      const summary=g.suggested?(g.subcategories.length+" problématique(s) regroupée(s) · "+g.items.length+" observation(s)."):(g.details||"Choisis les téléphonistes pour composer un groupe ciblé.");
+      return '<article class="cc-training-card" data-priority="'+esc(g.priority||"medium")+'"><div class="theme-head"><div><span class="cc-topic-origin">'+(g.suggested?g.items.length+' observation(s)':'Thème personnalisé')+' · '+esc(scope)+'</span><h3><button type="button" class="cc-theme-title" data-theme-detail="'+esc(g.id)+'">'+esc(g.title)+'</button></h3></div><span class="cc-theme-badge">'+label+'</span></div><p>'+esc(summary)+'</p>'+subcategoryChips(g)+chips(g)+'<div class="cc-theme-foot"><span class="cc-theme-selection">'+selected+' sélectionné(s) sur '+(g.suggested?g.employeeIds.length:people().length)+'</span><button type="button" class="btn" data-theme-detail="'+esc(g.id)+'">Voir le détail</button><button type="button" class="btn primary" data-theme-select="'+esc(g.id)+'">Choisir les téléphonistes</button>'+(selected?'<button type="button" class="btn" data-theme-plan="'+esc(g.id)+'">Préparer le groupe</button>':'')+'</div></article>';
+    }).join("")+pastObservationsMarkup();
   }
   function agendaItems() {
     const trainings=(state().trainingAgenda||[]).map((item)=>({...item,_agendaType:"training"}));
@@ -300,11 +350,16 @@
     if($("screen-formationAgenda")?.classList.contains("active")&&$("crumb"))$("crumb").textContent="Formations & agenda";
     const all=agendaItems(),done=all.filter(isDone),notDone=all.filter(isNotDone),pending=all.filter((x)=>!isResolved(x));
     const todays=pending.filter((x)=>String(x.date||"").slice(0,10)===today()).length;
-    const summary=$("ccAgendaSummary");if(summary)summary.innerHTML='<span class="cc-agenda-count">'+todays+' aujourd’hui</span><span class="cc-agenda-count">'+pending.length+' planifiée(s)</span><span class="cc-agenda-count">'+done.length+' réalisée(s)</span><span class="cc-agenda-count">'+notDone.length+' non faite(s)</span>';
+    const summary=$("ccAgendaSummary");if(summary)summary.innerHTML=[
+      ["calendar",todays,"aujourd’hui","today"],["clock",pending.length,"planifiée(s)","planned"],
+      ["check",done.length,"réalisée(s)","done"],["alert",notDone.length,"non faite(s)","not-done"]
+    ].map(([icon,count,label,tone])=>'<span class="cc-agenda-count '+tone+'">'+agendaIcon(icon)+'<b>'+count+'</b> '+label+'</span>').join("");
     const form=$("ccAgendaCreate");if(form)form.innerHTML=newAgendaForm();
     const range=agendaWeekBounds(),weekDays=Array.from({length:5},(_,i)=>{const dateObj=new Date(range.start+"T12:00:00");dateObj.setDate(dateObj.getDate()+i);const date=isoDate(dateObj),events=all.filter((x)=>String(x.date||"").slice(0,10)===date).sort((a,b)=>String(a.time||"").localeCompare(String(b.time||"")));return '<div class="cc-agenda-week-day"><div class="cc-agenda-week-dayhead"><strong>'+esc(new Intl.DateTimeFormat("fr-FR",{weekday:"long"}).format(dateObj))+'</strong>'+esc(new Intl.DateTimeFormat("fr-FR",{day:"numeric",month:"short"}).format(dateObj))+'</div><div class="cc-agenda-week-events">'+(events.length?events.map(agendaWeekCard).join(""):'<div class="cc-week-empty">Aucune séance</div>')+'</div></div>';}).join("");
     const upcoming=pending.slice(0,5);
     host.innerHTML='<div class="cc-agenda-week-layout"><div class="cc-agenda-week-main"><div class="cc-agenda-week-toolbar"><div><strong>Agenda des formations</strong><small>Du '+esc(dateLabel(range.start))+' au '+esc(dateLabel(range.end))+'</small></div><div class="cc-agenda-week-controls"><button type="button" data-agenda-week-nav="-1" aria-label="Semaine précédente">‹</button><button type="button" data-agenda-week-nav="0">Cette semaine</button><button type="button" data-agenda-week-nav="1" aria-label="Semaine suivante">›</button></div></div><div class="cc-agenda-week-grid-wrap"><div class="cc-agenda-week-grid">'+weekDays+'</div></div></div><aside class="cc-agenda-side"><h3>Prochaines séances</h3><p>Les formations et réunions planifiées par les comptes autorisés apparaissent ici.</p><div class="cc-agenda-upcoming-list">'+(upcoming.length?upcoming.map(agendaUpcomingCard).join(""):'<div class="cc-agenda-empty-week">Aucune séance planifiée pour le moment.</div>')+'</div></aside></div>'+renderTrainingHistory();
+    const historyHost=$("ccAgendaHistory"),historySection=host.querySelector(".cc-training-history");
+    if(historyHost&&historySection)historyHost.replaceChildren(historySection);
     renderThemes();
   }
   function eventById(id) {
@@ -504,7 +559,10 @@
     nav?.addEventListener("click",(e)=>{const b=e.target.closest('[data-page="formationAgenda"]');if(!b)return;queueMicrotask(()=>{renderAgenda();const crumb=$("crumb");if(crumb)crumb.textContent="Formations & agenda";});});
     document.addEventListener("click",(e)=>{
       const person=e.target.closest("[data-theme-person]");
-      if(person){const id=person.dataset.themePerson,employeeId=String(person.dataset.employeeId),current=selectedByTheme[id]||[];selectedByTheme[id]=current.includes(employeeId)?current.filter((x)=>x!==employeeId):[...current,employeeId];renderThemes();return;}
+      if(person){const id=person.dataset.themePerson,employeeId=String(person.dataset.employeeId),current=selectedByTheme[id]||[];selectedByTheme[id]=current.includes(employeeId)?current.filter((x)=>x!==employeeId):[...current,employeeId];
+        const inDialog=person.closest("[data-theme-selection]");renderThemes();
+        if(inDialog){const group=themeGroups().find(x=>String(x.id)===String(id));if(group){inDialog.innerHTML=chips(group);const count=$("ccTrainingDialog")?.querySelector("[data-theme-selection-count]");if(count)count.textContent=selectedByTheme[id].length+" sélectionné(s)";[...inDialog.querySelectorAll("[data-employee-id]")].find(x=>x.dataset.employeeId===employeeId)?.focus();}}return;}
+      const choose=e.target.closest("[data-theme-select]");if(choose){openThemeSelection(choose.dataset.themeSelect);return;}
       const add=e.target.closest("[data-theme-add]");if(add){openDialog("Ajouter un thème",themeCreateForm());return;}
       const newAgenda=e.target.closest("[data-agenda-new]");if(newAgenda){if(manager())openDialog("Planifier une formation",agendaCreateForm());return;}
       const plan=e.target.closest("[data-theme-plan]");if(plan){const group=themeGroups().find((x)=>String(x.id)===String(plan.dataset.themePlan));const selected=selectedByTheme[plan.dataset.themePlan]||[];if(!selected.length){window.crmToast?.("Clique sur au moins un téléphoniste pour composer le groupe.");return;}if(group)openDialog("Préparer une formation",themeScheduleForm(group));return;}

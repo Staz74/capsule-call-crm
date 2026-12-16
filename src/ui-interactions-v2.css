@@ -1,0 +1,168 @@
+/* Shared control and dialog system. Module styles retain layout and semantic states. */
+:root {
+  --cc-field-bg:#291a2b;
+  --cc-field-text:#fff1f8;
+  --cc-field-muted:#c6afbf;
+  --cc-field-border:#755168;
+  --cc-field-hover:#ae6b90;
+  --cc-field-focus:#ff91c1;
+  --cc-ui-panel:#302033;
+  --cc-ui-surface:#251727;
+  --cc-ui-line:#86516e;
+  --cc-ui-pink:#f477ac;
+  --cc-ui-gold:#f2cc77;
+  --cc-ui-error:#ff758d;
+  --cc-ui-success:#79d99a;
+}
+
+body.cc-v2 :where(input:not([type]),input[type=text],input[type=search],input[type=email],input[type=password],input[type=number],input[type=tel],input[type=url],input[type=date],input[type=time],input[type=datetime-local],input[type=month],input[type=week],select,textarea) {
+  --cc-field-bg:#291a2b;
+  --cc-field-border:#755168;
+  color:var(--cc-field-text);
+  background-color:var(--cc-field-bg);
+  border-color:var(--cc-field-border);
+  border-radius:9px;
+  color-scheme:dark;
+  caret-color:var(--cc-field-focus);
+}
+body.cc-v2 :where(input,select,textarea):hover:not(:disabled):not([readonly]) {
+  --cc-field-border:var(--cc-field-hover);
+}
+body.cc-v2 :where(input,select,textarea):focus-visible {
+  --cc-field-border:var(--cc-field-focus);
+  outline:2px solid var(--cc-field-focus);
+  outline-offset:2px;
+}
+body.cc-v2 :where(input,textarea)::placeholder { color:var(--cc-field-muted); opacity:1; }
+body.cc-v2 :where(input,select,textarea):disabled,
+body.cc-v2 :where(input,textarea)[readonly] {
+  --cc-field-bg:#302332;
+  --cc-field-border:#594455;
+  --cc-field-text:#bba9b7;
+  cursor:not-allowed;
+}
+body.cc-v2 :where(input,select,textarea)[readonly] { cursor:default; }
+body.cc-v2 :where(input,select,textarea)[aria-invalid=true] {
+  --cc-field-border:var(--cc-ui-error);
+}
+body.cc-v2 :where(select option,select optgroup) { background:#302033; color:var(--cc-field-text); }
+body.cc-v2 :where(select option:checked) { background:#61324e; color:#fff2fa; }
+body.cc-v2 :where(input[type=checkbox],input[type=radio],input[type=range],progress) { accent-color:var(--cc-ui-pink); }
+body.cc-v2 :where(input,textarea,select):-webkit-autofill {
+  -webkit-text-fill-color:var(--cc-field-text);
+  box-shadow:0 0 0 1000px var(--cc-field-bg) inset;
+  caret-color:var(--cc-field-focus);
+}
+body.cc-v2 :where(input[type=date],input[type=time],input[type=datetime-local])::-webkit-calendar-picker-indicator { opacity:.9; cursor:pointer; }
+body.cc-v2 :where(input[type=file]) { color:var(--cc-field-text); }
+body.cc-v2 :where(input[type=file])::file-selector-button {
+  background:var(--cc-ui-panel); color:var(--cc-field-text); border:1px solid var(--cc-field-border);
+  border-radius:8px; padding:7px 12px; margin-right:8px; cursor:pointer;
+}
+
+/* Legacy shared window. Content scrolls while title and actions remain visible. */
+body.cc-v2 #modalbg {
+  padding:16px; background:#110b17bb; backdrop-filter:blur(5px);
+}
+body.cc-v2 #modalbg .modal {
+  width:min(var(--cc-dialog-width,720px),calc(100vw - 32px));
+  max-width:100%; max-height:90vh; max-height:90dvh;
+  display:flex; flex-direction:column; overflow:hidden;
+  background:var(--cc-ui-surface); color:var(--cc-field-text);
+  border:1px solid #bd7298; border-radius:15px;
+  box-shadow:0 22px 70px #100917a8;
+}
+body.cc-v2 #modalbg[data-ui-size=S] { --cc-dialog-width:440px; }
+body.cc-v2 #modalbg[data-ui-size=M] { --cc-dialog-width:720px; }
+body.cc-v2 #modalbg[data-ui-size=L] { --cc-dialog-width:1040px; }
+body.cc-v2 #modalbg .modalhead,
+body.cc-v2 #modalbg .modalfoot {
+  flex:none; background:var(--cc-ui-panel); border-color:var(--cc-ui-line);
+  padding:15px 20px;
+}
+body.cc-v2 #modalbg .modalhead b { color:var(--cc-field-text); font-size:20px; }
+body.cc-v2 #modalbg #modalForm { display:flex; flex-direction:column; min-height:0; }
+body.cc-v2 #modalbg .modalbody { overflow:auto; min-height:0; padding:20px; overscroll-behavior:contain; background:var(--cc-ui-surface); }
+body.cc-v2 #modalbg .modalfoot { display:flex; justify-content:flex-end; gap:9px; border-top:1px solid var(--cc-ui-line); }
+body.cc-v2 #modalbg[data-ui-size=S] .formgrid { grid-template-columns:minmax(0,1fr); }
+body.cc-v2 #modalbg .formgrid { gap:14px; }
+body.cc-v2 #modalbg .formgrid > .formgrid { grid-column:1/-1; }
+body.cc-v2 #modalbg[data-ui-size=L] .field:has(textarea) { grid-column:1/-1; }
+body.cc-v2 #modalbg .field label:has(input[type=checkbox],input[type=radio]) {
+  display:flex; align-items:center; gap:8px;
+}
+body.cc-v2 #modalbg .field input:is([type=checkbox],[type=radio]) { width:16px; height:16px; flex:none; margin:0; }
+body.cc-v2 #modalbg .field label { color:#e9d1e0; font-size:13px; }
+body.cc-v2 #modalbg .modalhead .btn { padding:5px 9px; }
+body.cc-v2 #modalbg .modalfoot .btn { min-height:36px; padding:8px 15px; }
+body.cc-v2 :is(#modalbg,dialog[open],.qj-dialog,.cc-manager-dialog) :is(input,select,textarea):not([type=checkbox]):not([type=radio]):not([type=hidden]) {
+  font-size:14px;
+}
+body.cc-v2 #modalbg .field > label { font-size:14px; font-weight:600; }
+body.cc-v2 #modalbg .field :is(input,select):not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]) {
+  min-height:38px;
+}
+
+/* Native and independently rendered dialogs keep their existing actions. */
+body.cc-v2 :where(dialog[open],.qj-dialog,.cc-manager-dialog,.quality-modal,.cc-schedule-dialog) {
+  color:var(--cc-field-text); border-color:var(--cc-ui-line);
+  color-scheme:dark;
+}
+body.cc-v2 :where(dialog[open])::backdrop { background:#110b17bb; backdrop-filter:blur(5px); }
+body.cc-v2 :where(.btn.primary) { color:#291423; }
+body.cc-v2 :where([role=menu],[role=listbox],.menu-popover,.select-menu) {
+  background:var(--cc-ui-panel); color:var(--cc-field-text); border-color:var(--cc-ui-line);
+}
+body.cc-v2 :where([role=option][aria-selected=true],[role=menuitem]:hover,.dropdown-item:hover,.menu-item:hover) {
+  background:#58304a; color:#fff1f8;
+}
+body.cc-v2 :is(.qj-dialog,.cc-manager-dialog) {
+  box-sizing:border-box; max-width:100%; max-height:90vh; max-height:90dvh;
+  display:flex; flex-direction:column; overflow:hidden;
+  background:var(--cc-ui-surface); color:var(--cc-field-text);
+  border:1px solid #bd7298; border-radius:15px;
+}
+body.cc-v2 :is(.qj-dialog,.cc-manager-dialog)>header,
+body.cc-v2 :is(.qj-dialog,.cc-manager-dialog)>footer {
+  flex:none; background:var(--cc-ui-panel);
+}
+body.cc-v2 .qj-dialog :is(.qj-dialog-content),
+body.cc-v2 .cc-manager-dialog .cc-manager-dialog-body {
+  overflow:auto; min-height:0; overscroll-behavior:contain;
+}
+body.cc-v2 .cc-manager-dialog { padding:16px; }
+body.cc-v2 .cc-manager-dialog :is(input,select,textarea),
+body.cc-v2 .qj-dialog :is(input,select,textarea) { font-size:13px; }
+body.cc-v2 .cc-manager-dialog input:is([type=checkbox],[type=radio]) { width:16px; height:16px; }
+body.cc-v2 #ccRecruitmentRoot .cc-rec-dialog { box-sizing:border-box; }
+body.cc-v2 .cc-rec-dialog-head {
+  position:sticky; top:-18px; z-index:1; background:var(--cc-ui-surface);
+}
+body.cc-v2 .cc-rec-dialog-actions {
+  position:sticky; bottom:-18px; background:var(--cc-ui-surface);
+}
+body.cc-v2 :where([role=tooltip],.tooltip) {
+  background:#39233a; border-color:var(--cc-ui-line); color:var(--cc-field-text);
+}
+body.cc-v2 :where(.btn):focus-visible,
+body.cc-v2 :where(button,[role=tab]):focus-visible {
+  outline:2px solid var(--cc-field-focus); outline-offset:2px;
+}
+@media(max-width:680px) {
+  body.cc-v2 #modalbg { padding:10px; }
+  body.cc-v2 #modalbg .modal { width:min(var(--cc-dialog-width,720px),calc(100vw - 20px)); }
+  body.cc-v2 #modalbg .formgrid { grid-template-columns:minmax(0,1fr); }
+  body.cc-v2 #modalbg .modalbody { padding:14px; }
+  body.cc-v2 #modalbg .modalhead,body.cc-v2 #modalbg .modalfoot { padding:12px 14px; }
+  body.cc-v2 #ccRecruitmentRoot .cc-rec-dialog { width:calc(100vw - 20px); padding:12px; }
+  body.cc-v2 #ccRecruitmentRoot :is(.cc-rec-form-grid,.cc-rec-detail-grid,.cc-rec-score-grid) {
+    grid-template-columns:minmax(0,1fr);
+  }
+  body.cc-v2 #ccRecruitmentRoot .cc-rec-score-grid label {
+    grid-template-columns:minmax(0,1fr) auto minmax(42px,65px);
+  }
+  body.cc-v2 .cc-manager-dialog .cc-manager-form-row { grid-template-columns:minmax(0,1fr); }
+}
+@media(prefers-reduced-motion:reduce) {
+  body.cc-v2 #modalbg,body.cc-v2 #modalbg .modal { transition:none; animation:none; }
+}

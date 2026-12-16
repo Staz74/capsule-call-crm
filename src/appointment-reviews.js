@@ -41,7 +41,7 @@ async function syncDailyReviewTasks() {
   if(!isCoveredToday(sync,today))return;
   const rows=[];
   for(let from=0;from<100000;from+=500){
-    let query=db.from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,booked_date,appointment_date,appointment_time,status_value,status_label,campaign,appointment_type").eq("booked_date",today).order("appointment_date",{ascending:true}).range(from,from+499);
+    let query=db.from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,booked_date,appointment_date,appointment_time,status_value,status_label,campaign,appointment_type").eq("campaign","LPP").eq("booked_date",today).order("appointment_date",{ascending:true}).range(from,from+499);
     const {data,error}=await query;if(error)throw error;rows.push(...(data||[]));if(!data||data.length<500)break;
   }
   const employees = employeePool(state);
@@ -73,18 +73,12 @@ async function syncDailyReviewTasks() {
   if(dayRecords.length){
     if(!task){task={id:taskId,title,owner:"Chef de plateau",due:today,status:"À faire",priority:"Normale",source:"Contrôle Brokerlink",action:"appointmentReview",assignedRole:"chef_plateau",reviewSource:"brokerlink_exact"};tasks.push(task);}
     for(const record of dayRecords)record.reviewTaskId=taskId;
-    Object.assign(task,{title,desc:counts.pending?counts.pending+" rendez-vous individuels restent à écouter et valider.":counts.total+" rendez-vous individuels contrôlés.",owner:"Chef de plateau",due:today,status:counts.pending?"À faire":"Terminée",priority:"Normale",source:"Contrôle Brokerlink",action:"appointmentReview",assignedRole:"chef_plateau",reviewSource:"brokerlink_exact",reviewDate:today,reviewCount:counts.total,reviewValidCount:counts.valid,reviewInvalidCount:counts.invalid,reviewPendingCount:counts.pending,reviewEmployeeCount:names.length,reviewEmployees:names,reviewAppointmentIds:dayRecords.map(record=>record.brokerlinkAppointmentId)});
-    if(counts.pending){delete task.completedOn;delete task.completedAt;delete task.completedBy;delete task.summary;}
-    else{
-      const latest=dayRecords.filter(record=>record.reviewedAt).sort((a,b)=>String(b.reviewedAt).localeCompare(String(a.reviewedAt)))[0];
-      const completedAt=latest?.reviewedAt||new Date().toISOString(),completedOn=dateOf(completedAt)||today;
-      const summary=counts.total+" rendez-vous individuels contrôlés · "+counts.valid+" valables · "+counts.invalid+" non valables · "+names.length+" collaborateur(s).";
-      task.completedOn=completedOn;task.completedAt=completedAt;task.completedBy=latest?.reviewedBy||"Chef de plateau";task.summary=summary;
-      const details={appointmentReview:true,reviewSource:"brokerlink_exact",reviewTaskId:taskId,date:today,total:counts.total,valid:counts.valid,invalid:counts.invalid,pending:0,employees:names,appointmentIds:dayRecords.map(record=>record.brokerlinkAppointmentId)};
-      let entry=history.find(item=>String(item.taskId)===taskId);
-      if(!entry){entry={id:"appointment-review-history:"+today,taskId,title,owner:task.completedBy,source:"Contrôle des rendez-vous Brokerlink",completedAt,completedOn,details,summary};history.unshift(entry);}
-      else Object.assign(entry,{title,owner:task.completedBy,source:"Contrôle des rendez-vous Brokerlink",completedAt,completedOn,details,summary});
-    }
+    const ids=dayRecords.map(record=>String(record.brokerlinkAppointmentId)).sort();
+    const completedIds=(task.reviewCompletedIds||[]).map(String).sort();
+    const explicitlyCompleted=task.status==="Terminée"&&!counts.pending&&(!task.reviewCompletedIds||JSON.stringify(ids)===JSON.stringify(completedIds));
+    const status=explicitlyCompleted?"Terminée":task.status==="En cours"||task.status==="Terminée"?"En cours":"À faire";
+    Object.assign(task,{title,desc:counts.pending?counts.pending+" rendez-vous restent à vérifier.":counts.total+" rendez-vous vérifiés · clôture à confirmer.",owner:"Chef de plateau",due:today,status,priority:"Normale",source:"Contrôle Brokerlink",action:"appointmentReview",assignedRole:"chef_plateau",reviewSource:"brokerlink_exact",reviewDate:today,reviewCount:counts.total,reviewValidCount:counts.valid,reviewInvalidCount:counts.invalid,reviewPendingCount:counts.pending,reviewEmployeeCount:names.length,reviewEmployees:names,reviewAppointmentIds:ids});
+    if(!explicitlyCompleted){delete task.completedOn;delete task.completedAt;delete task.completedBy;delete task.summary;}
   }else if(task&&task.status!=="Annulée"){
     task.status="Annulée";task.cancelled_reason="Aucun rendez-vous contrôlable ne reste pour ce jour selon les statuts Brokerlink actuellement synchronisés.";task.desc=task.cancelled_reason;
   }
@@ -114,13 +108,19 @@ function ensureReviewModal() {
   document.body.appendChild(modal);
   return modal;
 }
-function reviewCounts(records) {
-  return {total:records.length,valid:records.filter(record=>record.status==="valid").length,invalid:records.filter(record=>record.status==="invalid").length,pending:records.filter(record=>record.status!=="valid"&&record.status!=="invalid").length};
+export function reviewCounts(records) {
+  return {total:records.length,valid:records.filter(record=>record.status==="valid").length,invalid:records.filter(record=>record.status==="invalid").length,unavailable:records.filter(record=>record.status==="unavailable").length,pending:records.filter(record=>!["valid","invalid","unavailable"].includes(record.status)).length};
+}
+export function canFinishAppointmentReview(records) {
+  const counts=reviewCounts(records||[]);
+  return counts.total>0&&counts.pending===0;
 }
 function setReviewStatus(recordId,status) {
-  if(!["chef_plateau","admin"].includes(currentRole())||!["valid","invalid","pending"].includes(status))return;
+  if(!["chef_plateau","admin"].includes(currentRole())||!["valid","invalid","unavailable","pending"].includes(status))return;
   const state=getState(),records=getReviews(state),record=records.find(item=>String(item.id)===String(recordId));
   if(!record)return;
+  const task=getTasks(state).find(item=>String(item.id)===String(record.reviewTaskId));
+  if(task?.status==="À faire")window.moveTaskToInProgress?.(task.id);
   record.status=status;
   record.reviewedAt=status==="pending"?"":new Date().toISOString();
   record.reviewedBy=status==="pending"?"":String(document.getElementById("headerUserName")?.textContent||"").replace(/^@/,"").trim()||"Chef de plateau";
@@ -147,29 +147,39 @@ function showReviewTask(taskId) {
   for(const record of records){const key=String(record.employeeId??record.collaboratorId??record.employee??"");if(!groups.has(key))groups.set(key,{name:String(record.employee||"Collaborateur"),records:[]});groups.get(key).records.push(record);}
   const groupMarkup=(items,verified=false)=>[...items.values()].map(group=>{
     const rows=group.records.map(record=>{
-      const status=record.status==="valid"?"valid":record.status==="invalid"?"invalid":"pending";
-      const label=status==="valid"?"Écouté · valable":status==="invalid"?"Écouté · non valable":"À écouter et valider";
+      const status=["valid","invalid","unavailable"].includes(record.status)?record.status:"pending";
+      const label=status==="valid"?"Écouté · valable":status==="invalid"?"Écouté · non valable":status==="unavailable"?"Enregistrement indisponible":"À écouter et valider";
       const appointmentLabel=record.brokerlinkAppointmentId?"RDV Brokerlink "+record.brokerlinkAppointmentId:"Rendez-vous historique";
       const metadata=[record.appointmentDate?dateLabel(record.appointmentDate):"",record.appointmentTime||"",record.appointmentStatus||""].filter(Boolean).join(" · ");
       const actions=verified
         ? '<button type="button" data-rdv-review-id="'+escapeHtml(record.id)+'" data-status="pending"'+(canEdit?"":" disabled")+' title="Réouvrir cette vérification">À revoir</button>'
-        : '<button type="button" data-rdv-review-id="'+escapeHtml(record.id)+'" data-status="valid"'+(canEdit?"":" disabled")+' aria-pressed="false">Valable</button><button type="button" data-rdv-review-id="'+escapeHtml(record.id)+'" data-status="invalid"'+(canEdit?"":" disabled")+' aria-pressed="false">Non valable · −'+escapeHtml(penalty.toLocaleString("fr-FR"))+' Ar</button>';
+        : '<button type="button" data-rdv-review-id="'+escapeHtml(record.id)+'" data-status="valid"'+(canEdit?"":" disabled")+' aria-pressed="false">Valider</button><button type="button" data-rdv-review-id="'+escapeHtml(record.id)+'" data-status="invalid"'+(canEdit?"":" disabled")+' aria-pressed="false">Refuser · −'+escapeHtml(penalty.toLocaleString("fr-FR"))+' Ar</button><button type="button" data-rdv-review-id="'+escapeHtml(record.id)+'" data-status="unavailable"'+(canEdit?"":" disabled")+' aria-pressed="false">Sans enregistrement</button>';
       return '<div class="cc-rdv-review-row"><div><strong>'+escapeHtml(appointmentLabel)+'</strong><small>'+escapeHtml(metadata)+'</small><span class="cc-rdv-review-state '+status+'">'+label+'</span></div><div class="cc-rdv-review-actions">'+actions+'</div></div>';
     }).join("");
     return '<section class="cc-rdv-review-group"><header><strong>'+escapeHtml(group.name)+'</strong><span>'+group.records.length+' rendez-vous</span></header>'+rows+'</section>';
   }).join("");
-  const pendingGroups=new Map([...groups].map(([key,group])=>[key,{name:group.name,records:group.records.filter(record=>!["valid","invalid"].includes(record.status))}]).filter(([,group])=>group.records.length));
-  const checkedGroups=new Map([...groups].map(([key,group])=>[key,{name:group.name,records:group.records.filter(record=>["valid","invalid"].includes(record.status))}]).filter(([,group])=>group.records.length));
+  const pendingGroups=new Map([...groups].map(([key,group])=>[key,{name:group.name,records:group.records.filter(record=>!["valid","invalid","unavailable"].includes(record.status))}]).filter(([,group])=>group.records.length));
+  const checkedGroups=new Map([...groups].map(([key,group])=>[key,{name:group.name,records:group.records.filter(record=>["valid","invalid","unavailable"].includes(record.status))}]).filter(([,group])=>group.records.length));
   const pendingHtml=groupMarkup(pendingGroups),checkedHtml=groupMarkup(checkedGroups,true);
   const segments=records.map(record=>'<span class="cc-rdv-progress-segment '+(record.status==="valid"?"valid":record.status==="invalid"?"invalid":"pending")+'" title="'+escapeHtml(record.employee+" · RDV "+(record.brokerlinkAppointmentId||"historique"))+'"></span>').join("");
-  const summary=counts.pending?counts.pending+" rendez-vous restent à écouter et valider.":counts.total+" rendez-vous vérifiés : "+counts.valid+" valables, "+counts.invalid+" non valables.";
+  const summary=counts.pending?counts.pending+" rendez-vous restent à vérifier.":counts.total+" rendez-vous traités : "+counts.valid+" valables, "+counts.invalid+" non valables, "+counts.unavailable+" sans enregistrement.";
   modal.innerHTML='<section class="cc-rdv-review-dialog" role="dialog" aria-modal="true" aria-label="Contrôle des rendez-vous"><header><div><small>Contrôle quotidien · '+escapeHtml(dateLabel(date))+'</small><h2>'+counts.total+' rendez-vous · '+new Set(records.map(record=>String(record.employeeId??record.collaboratorId))).size+' collaborateur(s)</h2></div><button type="button" class="cc-rdv-close" data-rdv-review-close>Fermer</button></header>'+
     '<p class="cc-rdv-review-note">La liste est alimentée par les rendez-vous individuels synchronisés depuis Brokerlink. Écoute les appels dans Brokerlink, puis marque chaque rendez-vous comme valable ou non valable. Les contrôles terminés restent dans « Déjà vérifiés ».</p>'+
-    '<div class="cc-rdv-progress" role="progressbar" aria-valuenow="'+(counts.valid+counts.invalid)+'" aria-valuemin="0" aria-valuemax="'+counts.total+'" aria-label="Progression du contrôle">'+segments+'</div>'+
-    '<div class="cc-rdv-review-summary"><b>'+ (counts.valid+counts.invalid)+' / '+counts.total+' vérifiés</b> · '+counts.valid+' valables · '+counts.invalid+' non valables · '+counts.pending+' à faire</div>'+
+    '<div class="cc-rdv-progress" role="progressbar" aria-valuenow="'+(counts.valid+counts.invalid+counts.unavailable)+'" aria-valuemin="0" aria-valuemax="'+counts.total+'" aria-label="Progression du contrôle">'+segments+'</div>'+
+    '<div class="cc-rdv-review-summary"><b>'+ (counts.valid+counts.invalid+counts.unavailable)+' / '+counts.total+' traités</b> · '+counts.valid+' valables · '+counts.invalid+' non valables · '+counts.unavailable+' sans enregistrement · '+counts.pending+' à faire</div>'+
     (pendingHtml||'<div class="cc-rdv-profile-empty">Aucun rendez-vous à contrôler.</div>')+
     (checkedHtml?'<details class="cc-rdv-checked"><summary>Déjà vérifiés · '+(counts.valid+counts.invalid)+'</summary>'+checkedHtml+'</details>':"")+
-    '<p class="cc-rdv-review-summary">'+escapeHtml(summary)+(canEdit?"":" · Consultation uniquement pour ce rôle.")+'</p></section>';
+    '<p class="cc-rdv-review-summary">'+escapeHtml(summary)+(canEdit?"":" · Consultation uniquement pour ce rôle.")+'</p>'+
+    (canEdit&&task.status!=="Terminée"?'<footer class="cc-rdv-review-actions"><button type="button" data-review-finish '+(counts.pending||!counts.total?"disabled":"")+'>Terminer le contrôle</button></footer>':"")+'</section>';
+  modal.querySelector("[data-review-finish]")?.addEventListener("click",async()=>{
+    const current=getReviews(getState()).filter(record=>exactReview(record)&&!record.reviewExcluded&&record.reviewTaskId===taskId);
+    const final=reviewCounts(current);if(!canFinishAppointmentReview(current))return;
+    task.reviewCompletedIds=current.map(record=>String(record.brokerlinkAppointmentId)).sort();
+    window.finishTask?.(taskId,{appointmentReview:true,date,total:final.total,valid:final.valid,invalid:final.invalid,unavailable:final.unavailable,appointmentIds:task.reviewCompletedIds,summary:final.total+" rendez-vous traités"},"Contrôle terminé");
+    modal.style.display="none";modal.innerHTML="";
+    const saved=await Promise.all(["tasks","taskHistory","appointmentReviewHistory"].map(key=>window.crmFlushState?.(key)));
+    if(saved.some(value=>value===false))window.crmToast?.("La synchronisation du contrôle reste à confirmer.");
+  });
   modal.style.display="flex";
   modal.querySelector("[data-rdv-review-close]")?.focus();
 }

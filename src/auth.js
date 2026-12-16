@@ -951,6 +951,8 @@
     const allowed = role === "admin" ? [...pages.admin] : role === "caller" ? [...pages.caller] : [...new Set(requested
       .filter((page) => !restrictedPages.has(page) && page !== "salaryAccess" && (page !== "recruitment" || ["admin","rh","imperator"].includes(role)))
       .map((page) => page === "kpi" || page === "assiduity" ? "performance" : page))];
+    // Appointment access follows existing performance/quality permissions.
+    if (allowed.includes("performance") || allowed.includes("quality")) allowed.push("appointments");
     if (role === "imperator" && !allowed.includes("payroll")) allowed.push("payroll");
     if (salaryAccess && role !== "admin" && !allowed.includes("settings")) allowed.push("settings");
     document.querySelectorAll("[data-payroll-only]").forEach((element) => { element.hidden = !["admin","imperator"].includes(role); });
@@ -1764,7 +1766,7 @@
       const findTask = id => tasks.find(task => String(task.id)===String(id));
       const upsert = next => {
         const existing=findTask(next.id);
-        if(existing){const wasDone=isDone(existing),absence=existing.absenceReason;Object.assign(existing,next);existing.absenceReason=absence||next.absenceReason||"";existing.status=wasDone?"Terminée":"À faire";return existing}
+        if(existing){const previousStatus=existing.status,absence=existing.absenceReason;Object.assign(existing,next);existing.absenceReason=absence||next.absenceReason||"";existing.status=isDone({status:previousStatus})?"Terminée":previousStatus==="En cours"?"En cours":"À faire";return existing}
         tasks.push(next);return next;
       };
       const controls=state.controlRules||{}, reports=Array.isArray(state.reports)?state.reports:[];
@@ -1791,7 +1793,7 @@
       const rules=controls.quality||{};
       const qualityHistory=(Array.isArray(state.qualityHistory)?state.qualityHistory:[]).filter(record=>record.listenType!=="appointment_validation");
       const coachingHistory=Array.isArray(state.coachingHistory)?state.coachingHistory:[];
-      for(const employee of employees){
+      for(const employee of window.ccDailySchedulesOwnQuality?[]:employees){
         const stage=employee.status==="Débutant"?"beginner":"autonomy",rule=rules[stage]||{};
         const listenTarget=Math.max(0,Math.floor(Number(rule.listens)||0));
         const coachingTarget=Math.max(0,Math.floor(Number(rule.coaching)||0));
@@ -2037,7 +2039,7 @@
     if(typeof originalOpenTask==="function"){
       window.openTaskAction=function(id,...args){
         const state=window.crmGetLocalState?.(),task=state?.tasks?.find(item=>String(item.id)===String(id));
-        if(!["chef_plateau","responsable_formation"].includes(taskRole())||(task&&!["chef_plateau","responsable_formation"].includes(task.assignedRole)))return;
+        if(!shouldSeeTasks()||(task&&!visibleTaskList([task]).length))return;
         return originalOpenTask.call(this,id,...args);
       };
     }
@@ -2167,7 +2169,7 @@ function setupTaskBoardEnhancements() {
     let select=card.querySelector("#profileAppointmentsMonth");
     const options=profileRdvMonthOptions();
     if(!select){
-      select=document.createElement("select");select.id="profileAppointmentsMonth";select.setAttribute("aria-label","Mois des rendez-vous pris");select.style.cssText="margin-top:8px;padding:6px 9px;border:1px solid #594747;border-radius:8px;background:#292323;color:#f3ecea;font:inherit";
+      select=document.createElement("select");select.id="profileAppointmentsMonth";select.setAttribute("aria-label","Mois des rendez-vous pris");select.style.cssText="margin-top:8px;padding:6px 9px;border:1px solid var(--cc-field-border,#755168);border-radius:8px;background:var(--cc-field-bg,#291a2b);color:var(--cc-field-text,#fff1f8);font:inherit";
       value.insertAdjacentElement("afterend",select);
     }
     const current=options.map(item=>item.value), saved=sessionStorage.getItem("ccProfileRdvMonth")||currentProfileRdvMonth();
@@ -2333,8 +2335,9 @@ function setupTaskBoardEnhancements() {
   async function ensureAppointmentReviewModule() {
     if (!appointmentReviewModulePromise) {
       const script = Array.from(document.scripts).find(item => String(item.src || "").includes("/src/auth.js"));
-      const moduleUrl = script ? new URL("appointment-reviews.js",script.src).href : new URL("./src/appointment-reviews.js",document.baseURI).href;
-      appointmentReviewModulePromise = import(moduleUrl).then(module => { module.setupAppointmentReviewModule(); return true; }).catch(error => { appointmentReviewModulePromise = null; throw error; });
+      const moduleUrl = script ? new URL("appointment-reviews.js",script.src) : new URL("./src/appointment-reviews.js",document.baseURI);
+      if(script)moduleUrl.searchParams.set("v",new URL(script.src).searchParams.get("v")||"20261216-task-workflow");
+      appointmentReviewModulePromise = import(moduleUrl.href).then(module => { module.setupAppointmentReviewModule(); return true; }).catch(error => { appointmentReviewModulePromise = null; throw error; });
     }
     return appointmentReviewModulePromise;
   }
@@ -2492,7 +2495,7 @@ function setupTaskBoardEnhancements() {
       #crmLoginModeSelector button{border:1px solid #514244;border-radius:11px;padding:11px 10px;background:#211d1d;color:#c5b9b7;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;transition:.18s}
       #crmLoginModeSelector button[aria-pressed="true"]{background:linear-gradient(110deg,#f4d7db,#e8c4ca);border-color:#edc7cd;color:#1b1515;box-shadow:0 4px 15px #0004}
       #crmLoginModeHint{grid-column:1/-1;margin:0;color:#a99c99;font-size:11px;line-height:1.45}
-      .cc-employee-schedule{margin-top:14px}.cc-schedule-form{display:grid;gap:14px;padding:4px 2px 0}.cc-schedule-group{display:grid;gap:8px}.cc-schedule-group>strong{color:#f1d9df;font-size:12px}.cc-schedule-grid{display:grid;grid-template-columns:repeat(2,minmax(120px,1fr));gap:10px}.cc-schedule-field{display:grid;gap:6px;color:#cbbec0;font-size:11px}.cc-schedule-field input{width:100%;min-height:40px;padding:8px 10px;border:1px solid #55464a;border-radius:9px;background:#211c1d;color:#f5e8eb;color-scheme:dark;font:500 13px Inter,system-ui,sans-serif}.cc-schedule-footer{display:flex;align-items:center;justify-content:space-between;gap:12px}.cc-schedule-status{color:#b9a8ab;font-size:11px;line-height:1.45}@media(max-width:600px){.cc-schedule-footer{align-items:stretch;flex-direction:column}.cc-schedule-footer .btn{width:100%}}
+      .cc-employee-schedule{margin-top:14px}.cc-schedule-form{display:grid;gap:14px;padding:4px 2px 0}.cc-schedule-group{display:grid;gap:8px}.cc-schedule-group>strong{color:#f1d9df;font-size:12px}.cc-schedule-grid{display:grid;grid-template-columns:repeat(2,minmax(120px,1fr));gap:10px}.cc-schedule-field{display:grid;gap:6px;color:#cbbec0;font-size:11px}.cc-schedule-field input{width:100%;min-height:40px;padding:8px 10px;border:1px solid var(--cc-field-border,#755168);border-radius:9px;background:var(--cc-field-bg,#291a2b);color:var(--cc-field-text,#fff1f8);color-scheme:dark;font:500 13px Inter,system-ui,sans-serif}.cc-schedule-footer{display:flex;align-items:center;justify-content:space-between;gap:12px}.cc-schedule-status{color:#b9a8ab;font-size:11px;line-height:1.45}@media(max-width:600px){.cc-schedule-footer{align-items:stretch;flex-direction:column}.cc-schedule-footer .btn{width:100%}}
       #dashEmployees .person b,#employeesTable .profile-name-button .person b{color:#f3e2e6!important;font-size:13px!important;font-weight:700;line-height:1.35;letter-spacing:.1px;text-shadow:0 1px 3px #0008}
       #ccLoginPetalsCanvas{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:10020;opacity:1;transition:opacity .44s ease}
       #ccLoginTransitionCurtain{position:fixed;inset:0;z-index:10019;display:grid;place-items:center;padding:24px;pointer-events:none;overflow:hidden;background:radial-gradient(ellipse at 50% 45%,rgba(88,43,59,.66),rgba(28,15,21,.92) 72%),rgba(18,10,13,.65);backdrop-filter:blur(9px) saturate(1.12);opacity:0;animation:ccCurtainReveal .48s cubic-bezier(.22,.72,.24,1) forwards}
