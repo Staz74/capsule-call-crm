@@ -239,15 +239,16 @@ Deno.serve(async (request: Request) => {
     if (!body || typeof body !== "object" || Array.isArray(body)) throw statusError("Requête invalide.", 400);
     if (JSON.stringify(body).length > 12000) throw statusError("Requête trop volumineuse.", 413);
     if (body.action === "wake-retry") {
-      const expected = Deno.env.get("DOT_WAKE_RETRY_SECRET") || "";
       const supplied = request.headers.get("x-dot-wake-secret") || "";
-      const hash = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))).join(",");
-      if (expected.length < 32 || await hash(expected) !== await hash(supplied)) throw statusError("Accès refusé.", 403);
+      if (!/^[a-f0-9]{64}$/.test(supplied)) throw statusError("Accès refusé.", 403);
       const projectUrl = Deno.env.get("SUPABASE_URL") || "";
       let serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
       try { serviceKey ||= JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}").default || ""; } catch { /* unavailable */ }
       if (!projectUrl || !serviceKey) throw statusError("Service indisponible.", 503);
-      await drainWakes(createClient(projectUrl, serviceKey, { auth: { persistSession: false } }), wakeConfig(name => Deno.env.get(name)));
+      const admin = createClient(projectUrl, serviceKey, { auth: { persistSession: false } });
+      const { data: allowed, error } = await admin.rpc("crm_dot_wake_retry_allowed", { p_secret: supplied });
+      if (error || allowed !== true) throw statusError("Accès refusé.", 403);
+      await drainWakes(admin, wakeConfig(name => Deno.env.get(name)));
       return json(request, { ok: true });
     }
     const projectUrl = Deno.env.get("SUPABASE_URL") || "";
