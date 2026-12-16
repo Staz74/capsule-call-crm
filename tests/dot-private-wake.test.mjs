@@ -1,10 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { wakeBody, wakeConfig, githubWake } from "../supabase/functions/_shared/dot-wake.mjs";
+import { wakeBody, wakeConfig, githubWake, privateKeyDer } from "../supabase/functions/_shared/dot-wake.mjs";
+import { generateKeyPairSync, createPrivateKey } from "node:crypto";
+
+test("accepts GitHub RSA PEM and PKCS8", () => {
+  const {privateKey} = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const rsa = privateKey.export({type:"pkcs1",format:"pem"});
+  const pkcs8 = privateKey.export({type:"pkcs8",format:"pem"});
+  for (const value of [rsa, rsa.replace(/\n/g,"\\n"), pkcs8]) {
+    const restored = createPrivateKey({key:Buffer.from(privateKeyDer(value)),format:"der",type:"pkcs8"});
+    assert.deepEqual(restored.export({format:"der",type:"pkcs8"}),privateKey.export({format:"der",type:"pkcs8"}));
+  }
+});
 
 test("neutral wake and disabled by default", () => {
   assert.equal(wakeConfig(() => undefined), null);
+  assert.deepEqual(wakeConfig(name => name === "DOT_WAKE_APP_PKCS8" ? "fixture" : undefined),
+    {pr:3,app:"6247412",installation:"193609740",key:"fixture"});
+  assert.equal(wakeConfig(name => name === "DOT_WAKE_APPROVED" ? "false" : "fixture"), null);
   assert.throws(() => wakeBody("not-a-nonce"));
   assert.equal(wakeBody("11111111-1111-4111-8111-111111111111"), "Nouveau message disponible dans le CRM.\n\n<!-- delivery:11111111-1111-4111-8111-111111111111 -->");
 });
