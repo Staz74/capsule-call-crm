@@ -244,7 +244,15 @@
     try{
       const {data,error}=await client.rpc("crm_brokerlink_appointment_kpis",{p_from:from,p_to:to});
       if(error)throw error;
-      const result=Array.isArray(data)?data:[];
+      let result=Array.isArray(data)?data:[];
+      if((window.crmPerformanceContext?.().employees||[]).some(e=>e.occupation==="conseiller")){
+        const internal=await client.rpc("crm_brokerlink_internal_counselor_kpis",{p_from:from,p_to:to});
+        const scoped=internal.error?[]:(internal.data||[]);
+        result=[...result.filter(r=>r.row_type!=="counselor"),...scoped.filter(r=>r.row_type==="counselor")];
+        const syncRow=result.find(r=>r.row_type==="sync");
+        if(syncRow){const meta=scoped.find(r=>r.row_type==="sync")?.feedback_summary;
+          syncRow.internalCoverage=meta?.unknownSource??null;syncRow.internalTreated=meta?.internalTreated??null;}
+      }
       const sync=result.find(item=>item.row_type==="sync")||null;
       if(requestId!==appointmentLoadId)return appointmentCache;
       appointmentCache={key,fetchedAt:Date.now(),rows:result.filter(item=>item.row_type!=="sync"),sync,error:""};
@@ -285,15 +293,15 @@
       const r=row||zero,quality=association==="caller"?rejected.filter(x=>String(x?.employeeId??x?.collaboratorId??"")===String(person.id)):[];
       const qualityRefusalsExcluded=Number(r.feedback_summary?.qualityRefusalsExcluded||0);
       const unmatchedQualityRefusals=Math.max(0,quality.length-qualityRefusalsExcluded);
-      return {...r,available:linked(person),denominator:Number(r.honored||0)+Number(r.no_show||0)+Number(r.reports||0),
+      return {...r,available:association==="counselor"?linked(person)&&!!row:linked(person),internalCoverage:sync.internalCoverage,internalTreated:sync.internalTreated,denominator:Number(r.honored||0)+Number(r.no_show||0)+Number(r.reports||0),
         qualityValid:association==="caller"?reviews.filter(x=>String(x?.employeeId??x?.collaboratorId??"")===String(person.id)&&inRangeReview(x)&&x.status==="valid").length:0,
         qualityRejected:quality.length,qualityRefusalsExcluded,unmatchedQualityRefusals,
         unsafe:stale||Number(r.unknown_status||0)>0||Number(r.cancelled||0)>0||unmatchedQualityRefusals>0};
     };
     const active=employees.filter(e=>selected.has(String(e.id)));
     const all=[...(context.employees||[]),...(context.archivedEmployees||[])];
-    const counselors=all.filter(e=>/conseiller/.test(normalize(e.role||""))&&linked(e));
-    const callers=active.filter(e=>!/conseiller/.test(normalize(e.role||"")));
+    const counselors=all.filter(e=>e.occupation==="conseiller"&&selected.has(String(e.id)));
+    const callers=active.filter(e=>e.occupation==="teleprospection"||(!e.occupation&&/^Appointment setter (LPP|maladie|3P)$/i.test(e.role||"")));
     const renderTable=(title,people,association)=>{
       const dataRows=people.map(person=>({person,summary:aggregate(person,association)}));
       const total=dataRows.reduce((acc,item)=>{
@@ -301,11 +309,14 @@
         acc.unavailable||=!item.summary.available;acc.unsafe||=item.summary.unsafe;return acc;
       },{honored:0,signed:0,no_show:0,reports:0,cancelled:0,unknown_status:0,non_argumented:0,reflection:0,qualityValid:0,qualityRejected:0,denominator:0,unavailable:false,unsafe:false});
       const rate=(summary,n,d)=>!summary.available||summary.unsafe||!d?"Données indisponibles":appointmentRate(n,d);
-      const body=dataRows.length?dataRows.map(({person,summary})=>'<tr><td><button type="button" class="assiduity-person-link" data-open-performance-profile="'+esc(person.id)+'">'+esc(person.name)+'</button></td><td>'+(summary.available?Number(summary.honored||0):"—")+'</td><td>'+(summary.available?Number(summary.signed||0):"—")+'</td><td>'+(summary.available?Number(summary.no_show||0):"—")+'</td><td>'+(summary.available?Number(summary.reports||0):"—")+'</td><td>'+rate(summary,Number(summary.honored||0),summary.denominator)+'</td><td>'+rate(summary,Number(summary.signed||0),Number(summary.honored||0))+'</td><td>'+(association==="counselor"?"—":(summary.available?summary.qualityValid+" / "+summary.qualityRejected:"—"))+'</td></tr>').join(""):'<tr><td colspan="8"><div class="cc-empty-note">'+(association==="counselor"?"Aucun conseiller interne relié à une fiche collaborateur. Les rendez-vous sans correspondance restent non attribués.":"Aucun collaborateur dans la sélection.")+'</div></td></tr>';
+      const counselorRate=summary=>association==="counselor"?(summary.internalCoverage===0&&summary.internalTreated===0&&!stale?"En attente d’activité conseiller":
+        summary.internalCoverage!==0||summary.unsafe||summary.feedback_summary?.incompleteFeedback||!summary.feedback_summary?.eligibleArgumented?"Données insuffisantes":
+        appointmentRate(summary.feedback_summary.eligibleSigned,summary.feedback_summary.eligibleArgumented)+" · "+summary.feedback_summary.eligibleSigned+"/"+summary.feedback_summary.eligibleArgumented+" RDV éligibles"):null;
+      const body=dataRows.length?dataRows.map(({person,summary})=>'<tr><td><button type="button" class="assiduity-person-link" data-open-performance-profile="'+esc(person.id)+'">'+esc(person.name)+'</button></td><td>'+(summary.available?Number(summary.honored||0):association==="counselor"&&summary.internalCoverage===0&&summary.internalTreated===0&&!stale?"En attente d’activité conseiller":"—")+'</td><td>'+(summary.available?Number(summary.signed||0):"—")+'</td><td>'+(summary.available?Number(summary.no_show||0):"—")+'</td><td>'+(summary.available?Number(summary.reports||0):"—")+'</td><td>'+rate(summary,Number(summary.honored||0),summary.denominator)+'</td><td>'+(association==="counselor"?counselorRate(summary):rate(summary,Number(summary.signed||0),Number(summary.honored||0)))+'</td><td>'+(association==="counselor"?"—":(summary.available?summary.qualityValid+" / "+summary.qualityRejected:"—"))+'</td></tr>').join(""):'<tr><td colspan="8"><div class="cc-empty-note">'+(association==="counselor"?"Aucun conseiller interne relié à une fiche collaborateur. Les rendez-vous sans correspondance restent non attribués.":"Aucun collaborateur dans la sélection.")+'</div></td></tr>';
       const periodUnmapped=Number(association==="caller"?sync.unmapped_callers:sync.unmapped_counselors)||0;
       const totalIncomplete=total.unavailable||periodUnmapped>0||stale||total.unsafe;
       const totalLabel=totalIncomplete?"Total incomplet · masqué":"Total attribué";
-      return '<h4>'+esc(title)+'</h4><div class="table-wrap"><table><thead><tr><th>Collaborateur</th><th>Honorés</th><th>Signés · RDV</th><th>Lapins</th><th>Reports</th><th>Présence</th><th>Transformation</th><th>Contrôle qualité · valables / refusés</th></tr></thead><tbody>'+body+'</tbody>'+(dataRows.length?'<tfoot><tr><td>'+totalLabel+'</td><td>'+(totalIncomplete?"—":total.honored)+'</td><td>'+(totalIncomplete?"—":total.signed)+'</td><td>'+(totalIncomplete?"—":total.no_show)+'</td><td>'+(totalIncomplete?"—":total.reports)+'</td><td>'+(total.unsafe||total.unavailable||!total.denominator?"Données indisponibles":appointmentRate(total.honored,total.denominator))+'</td><td>'+(total.unsafe||total.unavailable||!total.honored?"Données indisponibles":appointmentRate(total.signed,total.honored))+'</td><td>'+(association==="counselor"?"—":total.qualityValid+" / "+total.qualityRejected)+'</td></tr></tfoot>':'')+'</table></div>';
+      return '<h4>'+esc(title)+'</h4><div class="table-wrap"><table><thead><tr><th>Collaborateur</th><th>Honorés</th><th>Signés · RDV</th><th>Lapins</th><th>Reports</th><th>Présence</th><th>Transformation</th><th>Contrôle qualité · valables / refusés</th></tr></thead><tbody>'+body+'</tbody>'+(dataRows.length?'<tfoot><tr><td>'+totalLabel+'</td><td>'+(totalIncomplete?"—":total.honored)+'</td><td>'+(totalIncomplete?"—":total.signed)+'</td><td>'+(totalIncomplete?"—":total.no_show)+'</td><td>'+(totalIncomplete?"—":total.reports)+'</td><td>'+(total.unsafe||total.unavailable||!total.denominator?"Données indisponibles":appointmentRate(total.honored,total.denominator))+'</td><td>'+(association==="counselor"?"Voir les cohortes individuelles":total.unsafe||total.unavailable||!total.honored?"Données indisponibles":appointmentRate(total.signed,total.honored))+'</td><td>'+(association==="counselor"?"—":total.qualityValid+" / "+total.qualityRejected)+'</td></tr></tfoot>':'')+'</table></div>';
     };
     content.innerHTML=renderTable("Téléprospecteurs",callers,"caller")+renderTable("Conseillers internes",counselors,"counselor");
     if(Number(sync.unmapped_callers||0)>0)content.insertAdjacentHTML("beforeend",'<p class="cc-kpi-muted">Sur la période sélectionnée : '+Number(sync.unmapped_callers)+' rendez-vous LPP sans téléprospecteur CRM relié. Les totaux correspondants sont masqués pour ne pas les présenter comme complets.</p>');
@@ -482,7 +493,12 @@
     const selected = selectedIds("performance", choices), { from, to } = dateRange("performance");
     const rows = context.kpiRows || [];
     renderKpiIntegrity(context, employees, selected, rows, from, to);
-    const records = employees.filter((employee) => selected.has(String(employee.id))).map((employee) => {
+    const counselors=employees.filter(e=>selected.has(String(e.id))&&e.occupation==="conseiller");
+    const table=host.closest("table"),anchor=table?.parentElement;
+    let counselorNote=document.querySelector("#ccCounselorPerformanceNote");
+    if(anchor&&!counselorNote){counselorNote=document.createElement("p");counselorNote.id="ccCounselorPerformanceNote";counselorNote.className="cc-kpi-muted";anchor.insertAdjacentElement("beforebegin",counselorNote);}
+    if(counselorNote){counselorNote.hidden=!counselors.length;counselorNote.textContent="Conseillers · Référence : 2 ouvertures par jour travaillé. Les ouvertures nécessitent une attribution confirmée. Voir le suivi interne ci-dessous pour les rendez-vous et la transformation.";}
+    const records = employees.filter((employee) => selected.has(String(employee.id))&&employee.occupation!=="conseiller").map((employee) => {
       const matching = rows.filter((row) => rowMatchesEmployee(row, employee) && inPeriod(field(row, aliases.date), from, to));
       return { employee, files: sumField(matching, aliases.files), calls: sumField(matching, aliases.calls), responded: sumField(matching, aliases.responded), appointments: sumField(matching, aliases.appointments), lppOpenings: sumLppOpenings(matching), lcaSignatures: sumLcaSignatures(matching) };
     });
@@ -564,6 +580,7 @@
     const performancePane = $("#performanceKpiTable")?.closest("[data-performance-pane]");
     if (!performancePane || !performancePane.hidden) { updateAppointmentMetrics(context, employees, selected, period.from, period.to); renderObjectives(context, employees); }
     renderAttendance(context, employees);
+    window.dispatchEvent(new Event("cc:performance-view-rendered"));
   }
   function setTab(tab) {
     document.querySelectorAll("[data-performance-tab]").forEach((button) => {
@@ -619,4 +636,47 @@
   const workScheduleEnhancement = document.createElement("script");
   workScheduleEnhancement.src = "./src/work-schedules.js?v=20261106";
   document.head.appendChild(workScheduleEnhancement);
+})();
+
+// Keep the native date inputs and their existing change handlers. The visible
+// label is independent of the browser's date-language setting.
+(() => {
+  const format = new Intl.DateTimeFormat("fr-FR", {
+    timeZone: "UTC", day: "numeric", month: "short", year: "numeric"
+  });
+  function init() {
+    document.querySelectorAll(
+      "#screen-performance :is(#performanceFrom,#performanceTo,#attendanceFrom,#attendanceTo)"
+    ).forEach(input => {
+      if (input.parentElement.classList.contains("perf-date-wrap")) return;
+      const wrap = document.createElement("div"), label = document.createElement("span");
+      wrap.className = "perf-date-wrap";
+      label.className = "perf-date-display";
+      label.setAttribute("aria-hidden", "true");
+      input.before(wrap);
+      wrap.append(label, input);
+      input.lang = "fr";
+      const refresh = () => {
+        const date = input.value ? new Date(input.value + "T12:00:00Z") : null;
+        label.textContent = date && Number.isFinite(date.getTime())
+          ? format.format(date) : "Choisir une date";
+      };
+      input.addEventListener("input", refresh);
+      input.addEventListener("change", refresh);
+      input.addEventListener("focus", refresh);
+      input.addEventListener("click", () => {
+        if (typeof input.showPicker === "function") {
+          try { input.showPicker(); } catch { /* Native picker remains available. */ }
+        }
+      });
+      window.addEventListener("cc:kpi-updated", refresh);
+      window.addEventListener("cc:performance-view-rendered", refresh);
+      document.querySelectorAll("[data-performance-tab]").forEach(tab =>
+        tab.addEventListener("click", refresh)
+      );
+      refresh();
+    });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, {once:true});
+  else init();
 })();

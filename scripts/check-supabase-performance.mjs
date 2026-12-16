@@ -20,7 +20,7 @@ assert.equal((auth.match(/createClient\s*\(/g)||[]).length, 1, "reuse one Supaba
 assert.equal((auth.match(/onAuthStateChange\s*\(/g)||[]).length, 1, "register one Auth listener");
 assert.doesNotMatch(recruitment, /DOMContentLoaded[^;]{0,100}shell\(\)/, "recruitment must not eagerly load on DOM ready");
 assert.match(recruitment, /ccInitRecruitment\s*=\s*shell/, "router remains the lazy entry point");
-assert.match(recruitment, /busy\)\{realtimePending=true;return\}/, "do not lose changes during an in-flight read");
+assert.match(recruitment, /busy\)\{realtimePending=true;return;?\}/, "do not lose changes during an in-flight read");
 assert.match(recruitment, /recruitmentRelevantVisible\(\)/, "refresh only while recruitment is needed");
 assert.match(recruitment, /removeChannel\(channel\)/, "close the hidden recruitment channel");
 assert.match(reports, /select\("status"\)\.limit\(1000\)/, "dashboard preparations use a narrow projection");
@@ -28,7 +28,7 @@ assert.match(reports, /ccLoadPhase8DashboardSnapshot\s*=\s*loadDashboardSnapshot
 assert.match(reports, /phase8ScreenVisible\(\)/, "reports Realtime is page-scoped");
 assert.match(reports, /removeChannel\(realtimeChannel\)/, "close hidden reports channel");
 assert.match(taskManager, /removeChannel\(channel\)/, "close hidden task channel");
-assert.match(taskManager, /if\(loading\)\{pendingTaskRefresh=true;return\}/, "deduplicate simultaneous task reads");
+assert.match(taskManager, /if\(loading\)\{pendingTaskRefresh=true;pendingTaskWritesAllowed \|\|= !readOnly;return\}/, "deduplicate simultaneous task reads without losing write intent");
 assert.match(taskManager, /crypto\.randomUUID\(\)/, "task retries use request identifiers");
 assert.match(quests, /classList\.contains\("active"\).*crmCloudIsReady/, "quest Realtime requires active visible journal");
 assert.match(quests, /removeChannel\(channel\)/, "close hidden quest channel");

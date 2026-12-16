@@ -1,0 +1,101 @@
+/* Capsule Call V2 — Formations & agenda */
+#screen-formationAgenda.cc-agenda-v2 {
+  --ag-ink:#fff5f8;--ag-muted:#d4bdcd;--ag-pink:#ff80ac;--ag-gold:#ffd477;
+  --ag-green:#83e58c;--ag-red:#ff627d;--ag-line:#925372;--ag-surface:#291b2b;
+  color:var(--ag-ink);font-family:Inter,Manrope,ui-sans-serif,system-ui,sans-serif;
+}
+body.cc-v2 #screen-formationAgenda.cc-agenda-v2 > .head,
+#screen-formationAgenda.cc-agenda-v2 > .head {
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:17px;
+  min-height:132px;padding:18px 23px;margin:0 0 13px;border:1px solid #b664888c;border-radius:16px;
+  background-color:#27162b!important;
+  background-image:linear-gradient(90deg,#261329 0%,#261329f2 27%,#26132977 51%,#2613290d 80%),url('../assets/rapports-meetings-hero.webp')!important;
+  background-position:center,right 34%!important;background-size:cover,76% auto!important;background-repeat:no-repeat!important;
+  box-shadow:0 5px 19px #10081755,inset 0 1px #ffc6e426;
+}
+#screen-formationAgenda .cc-agenda-hero-icon {color:var(--ag-gold);display:grid;place-items:center;width:45px;filter:drop-shadow(0 0 9px #ffb83c77)}
+#screen-formationAgenda .cc-agenda-hero-icon svg {width:38px;height:38px}
+#screen-formationAgenda.cc-agenda-v2 > .head .eyebrow {color:var(--ag-pink);font-size:11px;font-weight:800;letter-spacing:.13em}
+body.cc-v2 #screen-formationAgenda.cc-agenda-v2 > .head h1,
+#screen-formationAgenda.cc-agenda-v2 > .head h1 {font:800 clamp(27px,2.2vw,35px)/1.12 Inter,Manrope,ui-sans-serif,system-ui,sans-serif;letter-spacing:-.035em;color:var(--ag-ink);margin:5px 0}
+#screen-formationAgenda.cc-agenda-v2 > .head .sub {color:#f1dce9;font-size:14px}
+#screen-formationAgenda.cc-agenda-v2 > .head .btn {
+  border:1px solid #ffafd0;border-radius:11px;background:linear-gradient(120deg,#ff9fc3,#ed5b97);
+  color:#291321;font-weight:800;box-shadow:0 4px 16px #ed5b9740;white-space:nowrap;
+}
+#screen-formationAgenda.cc-agenda-v2 > .panel,
+#screen-formationAgenda.cc-agenda-v2 .cc-training-history {
+  border:1px solid #995573a6;border-radius:15px;background:linear-gradient(135deg,#322034,#251a29 75%);
+  box-shadow:0 5px 18px #11091640,inset 0 1px #ffb5ce18;
+}
+#screen-formationAgenda.cc-agenda-v2 > .panel {padding:0;overflow:hidden;margin:0 0 13px}
+#screen-formationAgenda.cc-agenda-v2 .panel-head {padding:14px 18px;border-bottom:1px solid #854b696e;background:linear-gradient(100deg,#40243b77,transparent)}
+#screen-formationAgenda .panel-title,#screen-formationAgenda .cc-training-history-head h3,
+#screen-formationAgenda .cc-agenda-week-toolbar strong,#screen-formationAgenda .cc-agenda-side h3 {
+  color:var(--ag-ink);font-size:19px;font-weight:800;line-height:1.25;
+}
+#screen-formationAgenda .panel-desc,#screen-formationAgenda .cc-training-history-head p,
+#screen-formationAgenda .cc-agenda-side>p {color:var(--ag-muted);font-size:13px;line-height:1.45}
+#screen-formationAgenda .cc-agenda-toolbar {display:flex;flex-wrap:wrap;gap:10px;padding:12px 17px 0}
+#screen-formationAgenda .cc-agenda-count {
+  display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border:1px solid #a85e828f;
+  border-radius:10px;background:linear-gradient(130deg,#40243a,#2b1d2c);color:var(--ag-ink);font-size:13px;font-weight:650;
+}
+#screen-formationAgenda .cc-agenda-count svg {width:22px;height:22px;color:var(--ag-pink)}
+#screen-formationAgenda .cc-agenda-count b {font-size:17px;font-variant-numeric:tabular-nums}
+#screen-formationAgenda .cc-agenda-count.planned svg {color:var(--ag-gold)}
+#screen-formationAgenda .cc-agenda-count.done svg {color:var(--ag-green)}
+#screen-formationAgenda .cc-agenda-count.not-done svg {color:var(--ag-red)}
+#screen-formationAgenda .cc-agenda-week-layout {grid-template-columns:minmax(0,2.3fr) minmax(230px,1fr);gap:14px;padding:14px 17px 17px}
+#screen-formationAgenda .cc-agenda-week-main,#screen-formationAgenda .cc-agenda-side {
+  border:1px solid #88516d;border-radius:13px;background:linear-gradient(145deg,#382237,#281c2b);min-width:0;
+}
+#screen-formationAgenda .cc-agenda-week-toolbar {background:transparent;border-bottom:1px solid #76476080;padding:13px 14px}
+#screen-formationAgenda .cc-agenda-week-toolbar small,#screen-formationAgenda .cc-week-empty,
+#screen-formationAgenda .cc-agenda-empty-week {color:var(--ag-muted);font-size:13px}
+#screen-formationAgenda .cc-agenda-week-controls button {
+  background:#392337;border:1px solid #a46384;border-radius:8px;color:var(--ag-ink);padding:7px 10px;font-size:13px;
+}
+#screen-formationAgenda .cc-agenda-week-controls button:hover {border-color:var(--ag-pink);background:#522941}
+#screen-formationAgenda .cc-agenda-week-grid {min-width:530px;grid-template-columns:repeat(5,minmax(0,1fr))}
+#screen-formationAgenda .cc-agenda-week-day {min-height:142px;border-color:#71445e78;padding:10px}
+#screen-formationAgenda .cc-agenda-week-dayhead {border-color:#71445e78;color:var(--ag-muted);font-size:12px}
+#screen-formationAgenda .cc-agenda-week-dayhead strong {color:var(--ag-ink);font-size:14px}
+#screen-formationAgenda .cc-week-empty {padding:8px 0;font-size:12px}
+#screen-formationAgenda .cc-week-event,#screen-formationAgenda .cc-agenda-upcoming {
+  border:1px solid #925372;background:linear-gradient(135deg,#492b41,#302032);color:var(--ag-ink);border-radius:9px;
+}
+#screen-formationAgenda .cc-week-event.done {border-color:#509769;background:#253b30}
+#screen-formationAgenda .cc-week-event.not-done {border-color:#b65371;background:#402332}
+#screen-formationAgenda .cc-week-event-time,#screen-formationAgenda .cc-agenda-upcoming-date {color:var(--ag-gold)}
+#screen-formationAgenda .cc-week-event strong,#screen-formationAgenda .cc-agenda-upcoming-title {font-size:13px}
+#screen-formationAgenda .cc-week-event small,#screen-formationAgenda .cc-agenda-upcoming-meta {color:var(--ag-muted);font-size:12px}
+#screen-formationAgenda .cc-agenda-side {padding:14px}
+#screen-formationAgenda .cc-agenda-side .cc-agenda-empty-week {text-align:center;padding:18px 5px}
+#screen-formationAgenda .cc-agenda-upcoming-date {background:#512b44}
+#screen-formationAgenda .cc-training-history {margin:0;padding:15px 18px}
+#screen-formationAgenda .cc-training-history-head {align-items:center}
+#screen-formationAgenda .cc-training-history-list {gap:6px;max-height:520px}
+#screen-formationAgenda .cc-training-history-row {min-height:52px;grid-template-columns:142px minmax(0,1fr) auto;gap:13px;padding:8px 12px;border-color:#81506a80;background:linear-gradient(110deg,#382337,#2b1d2b);color:var(--ag-ink)}
+#screen-formationAgenda .cc-training-history-row:hover {border-color:var(--ag-pink);background:#41243b}
+#screen-formationAgenda .cc-training-history-row .cc-agenda-date {font-size:13px;color:var(--ag-ink);border-color:#80536c}
+#screen-formationAgenda .cc-training-history-row .cc-agenda-date small,
+#screen-formationAgenda .cc-training-history-detail small,#screen-formationAgenda .cc-training-history-detail em {font-size:12px;color:var(--ag-muted)}
+#screen-formationAgenda .cc-training-history-detail strong {font-size:14px}
+#screen-formationAgenda .cc-result-pill {font-size:12px;border:1px solid #ae6583;border-radius:999px;padding:5px 10px;background:#522a40;color:#ffd4e5}
+#screen-formationAgenda .cc-result-pill.done {color:#a9f3b5;background:#224334;border-color:#4c9f69}
+#screen-formationAgenda .cc-result-pill.not-done {color:#ffd4df;background:#56283b;border-color:#bd5477}
+#screen-formationAgenda .cc-result-pill.pending {color:#ffe2a1;background:#453522;border-color:#977447}
+#ccTrainingDialog[data-formation-v2] {background:linear-gradient(145deg,#302033,#221824);border:1px solid #aa6486;color:#fff5f8;font-family:Inter,Manrope,ui-sans-serif,system-ui,sans-serif}
+#ccTrainingDialog[data-formation-v2] .cc-dialog-head {border-color:#80516a}
+#ccTrainingDialog[data-formation-v2] .cc-training-form :is(input,select,textarea) {background:var(--cc-field-bg);border:1px solid var(--cc-field-border);color:var(--cc-field-text);border-radius:8px}
+#ccTrainingDialog[data-formation-v2] .cc-person-chip {background:#382337;border-color:#85516c;color:#fff5f8}
+#screen-formationAgenda :is(button,a):focus-visible,#ccTrainingDialog[data-formation-v2] :is(button,input,textarea,select):focus-visible {outline:2px solid #ff9fc3;outline-offset:2px}
+@media(max-width:1050px){#screen-formationAgenda .cc-agenda-week-layout{grid-template-columns:1fr}#screen-formationAgenda .cc-agenda-week-grid{min-width:530px}}
+@media(max-width:700px){
+  body.cc-v2 #screen-formationAgenda.cc-agenda-v2 > .head,#screen-formationAgenda.cc-agenda-v2 > .head{grid-template-columns:auto 1fr;gap:10px;padding:14px;background-size:cover,auto 100%!important}
+  #screen-formationAgenda.cc-agenda-v2 > .head .btn{grid-column:1/-1;justify-self:start}
+  #screen-formationAgenda .cc-agenda-week-layout{padding:10px}
+  #screen-formationAgenda .cc-agenda-week-toolbar{flex-wrap:wrap}
+  #screen-formationAgenda .cc-training-history-row{grid-template-columns:1fr auto}
+}

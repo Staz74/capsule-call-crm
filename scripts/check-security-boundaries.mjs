@@ -72,7 +72,8 @@ assert.match(taskManager, /tasks=\[\.\.\.structuredTasks,\.\.\.legacyTasks\]/);
 assert.match(taskManager, /window\.renderTaskHistory\?\.\(\)/);
 console.log("Security boundary, module wiring, and Brokerlink sync guards passed.");
 assert.ok(!index.includes("data:image/png;base64,"));
-assert.ok(index.includes("./assets/auth-visual.svg"));
+assert.ok(index.includes("./assets/capsule-call-emblem.png"), "the optimized Capsule Call emblem must be referenced as a cacheable static asset.");
+assert.ok(!index.includes("./assets/kc-logo-transparent.png"), "the unrelated Karmine Corp emblem must not be shown as Capsule Call identity.");
 assert.ok(index.includes("./assets/brokerlink-logo.svg"));
 assert.ok(authVisual.includes("data:image/webp;base64,"));
 assert.ok(brokerLogo.includes("data:image/webp;base64,"));
@@ -82,8 +83,16 @@ const [taskRecurrence, recruitmentHandoff, recruitment] = await Promise.all([
   read("../src/recruitment-handoff.js"),
   read("../src/recruitment.js")
 ]);
-assert.match(index, /<script defer src="\.\/src\/task-recurrence\.js[^"]*"><\/script><script defer src="\.\/src\/task-manager\.js/);
 const scriptPosition = (file) => index.indexOf(`<script defer src="./src/${file}`);
+const taskScripts = ["task-recurrence.js", "task-workspace-view.js", "task-manager.js"];
+let previousTaskScript = -1;
+for (const file of taskScripts) {
+  const marker = `<script defer src="./src/${file}`;
+  const position = scriptPosition(file);
+  assert.ok(position > previousTaskScript, `Task dependency ${file} must load in order.`);
+  assert.equal(index.split(marker).length - 1, 1, `Task dependency ${file} must load once.`);
+  previousTaskScript = position;
+}
 assert.ok(scriptPosition("recruitment-handoff.js") >= 0, "recruitment handoff must be loaded.");
 assert.ok(scriptPosition("crm-time.js") >= 0 && scriptPosition("crm-time.js") < scriptPosition("recruitment.js"), "recruitment date helpers must load before the module.");
 assert.ok(scriptPosition("recruitment-model.js") >= 0 && scriptPosition("recruitment-model.js") < scriptPosition("recruitment.js"), "recruitment data helpers must load before the module.");
