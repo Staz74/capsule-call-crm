@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Cache-Control" content="no-store">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://sfetljjrbwlxigcneiib.supabase.co; img-src 'self' data:; object-src 'none'; upgrade-insecure-requests">
+  <title>Capsule Call · Lecture Dot</title>
+  <style>
+    :root{color-scheme:dark;--bg:#170f1c;--panel:#241322;--card:#321c2d;--surface:#49243d;--pink:#ff80ac;--pink-light:#ffb5ce;--gold:#ffd477;--green:#83e58c;--red:#ff627d;--text:#fff5f8;--muted:#c9b7c5;--line:#a54c79}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 82% 0%,#512041 0,transparent 42%),var(--bg);color:var(--text);font:15px/1.5 Inter,Manrope,system-ui,sans-serif}
+    main{width:min(100%,700px)}header{display:flex;align-items:center;gap:14px;margin:0 0 20px}.cat{width:54px;height:54px;border:1px solid var(--line);border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,var(--panel),var(--surface));font-size:29px;box-shadow:0 0 24px #ff80ac33}.eyebrow{color:var(--pink-light);font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}h1{margin:3px 0 0;font-size:28px;line-height:1.15}
+    .card{padding:24px;border:1px solid #a54c79aa;border-radius:20px;background:linear-gradient(145deg,#321c2df2,#241322f5);box-shadow:0 18px 60px #0005,0 0 28px #e94c8b12}h2{margin:0 0 5px;font-size:20px}.muted{margin:0 0 18px;color:var(--muted)}.notice{margin:16px 0 20px;padding:12px 14px;border:1px solid #a54c7966;border-radius:12px;background:#49243d66;color:#f9dce9;font-size:13px}
+    label{display:block;margin:12px 0 6px;font-size:13px;font-weight:700}input{width:100%;padding:12px 13px;border:1px solid var(--line);border-radius:10px;background:#211521;color:var(--text);font:inherit;outline:none}input:focus{border-color:var(--pink);box-shadow:0 0 0 3px #ff80ac2a}input::placeholder{color:#bfaaba}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px}button{padding:11px 16px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--text);font:700 14px Inter,Manrope,system-ui,sans-serif;cursor:pointer}button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}button.primary{border-color:var(--pink-light);background:linear-gradient(110deg,#f477ac,#ff9acb);color:#261323}button:disabled{opacity:.6;cursor:wait}.status{min-height:24px;margin:12px 0 0;color:var(--gold);font-size:13px}.status[data-kind=error]{color:var(--red)}.status[data-kind=success]{color:var(--green)}
+    [hidden]{display:none!important}.metric{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:18px;padding:18px;border:1px solid var(--line);border-radius:15px;background:var(--panel)}.metric strong{color:var(--green);font-size:36px;line-height:1.1}.metric small{display:block;margin-top:5px;color:var(--muted)}.meta{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.meta div{padding:11px;border:1px solid #a54c794d;border-radius:12px;background:var(--panel)}.meta b{display:block;margin-bottom:3px;color:var(--muted);font-size:12px}.meta span{font-variant-numeric:tabular-nums}footer{margin:15px 4px 0;color:var(--muted);font-size:12px;text-align:center}
+    @media(max-width:520px){body{padding:14px}.card{padding:18px}h1{font-size:24px}.row,.meta{grid-template-columns:1fr}.metric{align-items:flex-start;flex-direction:column}.metric strong{font-size:32px}}
+    select,textarea{width:100%;padding:12px 13px;border:1px solid var(--line);border-radius:10px;background:#211521;color:var(--text);font:inherit}textarea{min-height:76px;resize:vertical}select:focus,textarea:focus{outline:2px solid var(--pink)}
+  </style>
+  <script defer src="./src/supabase-config.js"></script>
+  <script defer src="./src/dot-reader.js?v=2"></script>
+</head>
+<body>
+  <main>
+    <header><div class="cat" aria-hidden="true">🐈‍⬛</div><div><div class="eyebrow">Capsule Call · Accès Dot</div><h1>Lecture des indicateurs LPP</h1></div></header>
+    <section class="card" aria-labelledby="loginTitle">
+      <div id="loginView">
+        <h2 id="loginTitle">Connexion sécurisée</h2>
+        <p class="muted">Connectez l’identité Dot dédiée pour consulter les agrégats autorisés.</p>
+        <div class="notice">Accès limité à la présence LPP agrégée, après vérification du compte et de son autorisation. Aucun salaire, nom, dossier RH ou détail client n’est affiché. La session reste dans le stockage de ce profil de navigateur pour faciliter les visites suivantes ; utilisez uniquement le profil cloud de Dot, jamais un profil partagé. Ce stockage navigateur n’est pas un coffre de jetons certifié, et la réutilisation par la tâche planifiée reste à vérifier.</div>
+        <form id="loginForm" autocomplete="on">
+          <label for="email">Adresse de l’identité Dot</label><input id="email" name="username" type="email" autocomplete="username" required>
+          <label for="password">Mot de passe</label><input id="password" name="password" type="password" autocomplete="current-password" required>
+          <div class="actions"><button class="primary" id="loginButton" type="submit">Se connecter</button></div>
+        </form>
+      </div>
+      <div id="readView" hidden>
+        <div class="actions" style="justify-content:space-between;margin-top:0"><div><h2>Présence aux rendez-vous LPP</h2><p class="muted" style="margin:4px 0 0">Rendez-vous honorés ÷ (honorés + lapins), sur la période choisie.</p></div><button id="logoutButton" type="button">Déconnexion</button></div>
+        <form id="periodForm"><div class="row"><div><label for="from">Du</label><input id="from" type="date" required></div><div><label for="to">Au</label><input id="to" type="date" required></div></div>
+          <div class="actions"><button class="primary" id="readButton" type="submit">Lire les données</button><span class="muted" style="margin:0;font-size:12px">Lecture agrégée · accès révocable</span></div>
+        </form>
+        <div id="metricResult" hidden aria-live="polite">
+          <div class="metric"><div><b>Résultat sur la période</b><small id="availability"></small></div><strong id="presenceValue">—</strong></div>
+          <div class="meta"><div><b>RDV honorés / dénominateur</b><span id="volume">—</span></div><div><b>Total de lignes LPP</b><span id="records">—</span></div><div><b>Données actualisées</b><span id="freshness">Indisponible</span></div><div><b>Lecture exécutée</b><span id="generated">—</span></div></div>
+        </div>
+        <section id="messageArea" hidden style="margin-top:24px;border-top:1px solid #a54c79;padding-top:16px">
+          <h2>Messagerie privée</h2>
+          <p class="muted">Les messages restent dans le fil du destinataire autorisé.</p>
+          <form id="sendForm">
+            <label for="recipient">Destinataire autorisé</label><select id="recipient" required></select>
+            <label for="kind">Type</label><select id="kind"><option value="message">Message de suivi</option><option value="alert">Alerte</option></select>
+            <label for="subject">Titre</label><input id="subject" maxlength="180" required>
+            <label for="message">Message</label><textarea id="message" maxlength="1800" required></textarea>
+            <div class="actions"><button class="primary" type="submit">Publier dans le fil privé</button></div>
+          </form>
+          <div class="actions"><button id="pendingButton" type="button">Lire les réponses en attente</button></div>
+          <div id="pendingMessages" aria-live="polite"></div>
+        </section>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </section>
+    <footer>Lecture seule · Authentification Supabase · Révocable par l’administrateur</footer>
+  </main>
+</body>
+</html>
