@@ -206,13 +206,15 @@
     if(!value)return {type:null,id:null};
     try{const [type,id]=JSON.parse(decodeURIComponent(value));return {type:String(type),id:String(id)}}catch{return {type:null,id:null}}
   }
-  async function openCreateTask(questId=""){
+  async function openCreateTask(questId="",prefill={}){
     if(!canUse())return;
     let taskType=role()==="rh"?"recruitment":"operations";
     try{await loadAssignees(taskType)}catch(error){setNotice(error.message||"Impossible de charger les responsables.",true);return}
     const canChooseType=leadership();
      const modal=modalShell(questId?"Créer une tâche pour cette quête":"Créer une tâche",`<form id="ccManagerTaskForm" class="cc-manager-form"><input type="hidden" name="request_id" value="${esc(crypto.randomUUID())}"><input type="hidden" name="quest_id" value="${esc(questId)}">${canChooseType?`<label>Périmètre<select name="task_type"><option value="operations">Opérationnel</option><option value="recruitment">Recrutement</option></select></label>`:`<input type="hidden" name="task_type" value="${taskType}">`}<label>Titre *<input name="title" maxlength="200" required></label><label>Description<textarea name="description" rows="3"></textarea></label><label>Associer à un élément existant (facultatif)<select name="related_link">${taskLinks(taskType)}</select><small>Le CRM conserve le lien vers l’élément d’origine, sans le recopier.</small></label><div class="cc-manager-form-row"><label>Responsable<select name="assigned_to_profile_id"></select></label><label>Échéance<input type="date" name="due_at"></label></div><div class="cc-manager-form-row"><label>Priorité<select name="priority"><option value="normal">Normale</option><option value="high">Haute</option><option value="urgent">Urgente</option><option value="low">Basse</option></select></label><label>Fréquence<select name="frequency"><option value="">Aucune</option><option value="daily">Chaque jour travaillé</option><option value="weekly">Chaque semaine</option><option value="monthly">Chaque mois</option></select></label></div><label>Participants (facultatif)<select name="participants" multiple size="3"></select><small>Les tâches partagées restent visibles dans leurs comptes.</small></label><div class="cc-manager-weekdays" hidden>${[1,2,3,4,5,6,0].map(day=>`<label><input type="checkbox" name="weekday" value="${day}" ${day>0&&day<6?"checked":""}>${["D","L","M","M","J","V","S"][day]}</label>`).join("")}</div></form>`,`<button type="button" class="btn" data-task-close>Annuler</button><button type="submit" form="ccManagerTaskForm" class="btn primary">Créer la tâche</button>`);
     const form=$("#ccManagerTaskForm",modal),frequency=$("[name=frequency]",form),days=$(".cc-manager-weekdays",form);
+    if(prefill.title)form.elements.title.value=String(prefill.title).slice(0,200);
+    if(prefill.description)form.elements.description.value=String(prefill.description);
     const assigneeSelect=$("[name=assigned_to_profile_id]",form),participantSelect=$("[name=participants]",form);
     const populateAssignees=()=>{
       assigneeSelect.innerHTML=assignees.map(person=>`<option value="${esc(person.profile_id)}" ${String(person.profile_id)===String(profile().id)?"selected":""}>${esc(person.display_name)} · ${esc(person.role)}</option>`).join("");
@@ -620,6 +622,7 @@
     };
   }
   window.ccOpenTaskCreateForQuest=questId=>void openCreateTask(String(questId||""));
+  window.ccOpenTaskCreateForAppointment=({id,metric}={})=>void openCreateTask("",{title:"Investigation qualité · "+String(metric||"Rendez-vous"),description:"Rendez-vous Brokerlink : "+String(id||"")+". Vérifier deux cas représentatifs et un cas de comparaison avant de confirmer une lacune."});
   window.addEventListener("cc:crm-cloud-ready",()=>{isolateRecruitmentRole();window.setTimeout(()=>{if(canUse())void refresh()},500)});
   isolateRecruitmentRole();
   ensureToolbar();

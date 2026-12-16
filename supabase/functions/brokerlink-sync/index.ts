@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
+import { collectAppointments } from "../_shared/brokerlink-appointments.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -102,11 +103,13 @@ Deno.serve(async (request: Request) => {
     });
 
     let scheduledRun = false;
+    const appointmentsOnly = body.scope === "appointments";
     if (cronSecret) {
       const { data: validSecret, error: secretError } = await storageClient.rpc("validate_brokerlink_sync_cron_secret", { p_candidate: cronSecret });
       if (secretError || validSecret !== true) return reply({ error: "Authentification de synchronisation invalide." }, 401);
       scheduledRun = true;
-      const syncCutoff = "2026-09-01";
+      // Historical appointment backfills never rewrite payroll daily statistics.
+      const syncCutoff = appointmentsOnly ? "2026-03-02" : "2026-09-01";
       const scheduledFromInput = parseDate(body.from);
       const scheduledTo = parseDate(body.to);
       const scheduledFrom = scheduledFromInput && scheduledFromInput < syncCutoff ? syncCutoff : scheduledFromInput;
@@ -182,7 +185,7 @@ Deno.serve(async (request: Request) => {
       : rawApiKey.trim();
     if (!apiKey) return reply({ error: "La clé API Brokerlink n’est pas encore configurée côté serveur." }, 503);
 
-    const cutoff = "2026-09-01";
+    const cutoff = appointmentsOnly ? "2026-03-02" : "2026-09-01";
     const requestedFrom = parseDate(body.from);
     const from = requestedFrom && requestedFrom < cutoff ? cutoff : requestedFrom;
     const to = parseDate(body.to);
@@ -226,14 +229,18 @@ Deno.serve(async (request: Request) => {
     }
     // Pull the individual LPP appointment records independently. A failure here
     // must not hide the still-usable daily-statistics snapshot.
+    const ambiguousEmails = [...crmOwnersByEmail.entries()].filter(([, owners]) => owners.size > 1).map(([email]) => email);
+    if (ambiguousEmails.length) {
+      return reply({ error: "Une adresse Brokerlink est attribuée à plusieurs fiches CRM. Corrige les liaisons avant la synchronisation.", ambiguousMappings: ambiguousEmails.length }, 409);
+    }
+
     let appointmentsSync: Record<string, unknown> = { ok: false, error: "Synchronisation des rendez-vous non effectuée." };
     try {
       const appointmentEndpoint = new URL("/api/integrations/capsule-call/appointments", base);
       appointmentEndpoint.searchParams.set("from", from);
       appointmentEndpoint.searchParams.set("to", to);
       appointmentEndpoint.searchParams.set("date_type", "rdv");
-      appointmentEndpoint.searchParams.set("per_page", "200");
-      const collected = new Map<string, Record<string, unknown>>();
+      appointmentEndpoint.searchParams.set("per_page", "1000");
       const appointmentStats = { sourceRows: 0, lppRows: 0, otherCampaignRows: 0, missingCaller: 0, unmappedCaller: 0, mappedCallers: 0, missingCounselor: 0, unmappedCounselor: 0, mappedCounselors: 0 };
       const employeeIdByEmail = new Map<string, string>();
       for (const state of linkedStateRows || []) {
@@ -246,121 +253,61 @@ Deno.serve(async (request: Request) => {
           }
         }
       }
-      const allowedFeedback = (value: unknown) => {
-        const raw = value && typeof value === "object" && !Array.isArray(value) ? String((value as Record<string, unknown>).value ?? "").trim().toLowerCase() : "";
-        return /^[a-z0-9_-]{1,80}$/.test(raw) ? raw : null;
-      };
-      const safeDate = (value: unknown) => {
-        const raw = String(value ?? "");
-        return parseDate(raw.slice(0, 10)) || null;
-      };
-      const safeTime = (value: unknown) => {
-        const raw = String(value ?? "").trim();
-        return /^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(raw) ? raw : null;
-      };
-      const statusLabels: Record<string, string> = {
-        effectue_signe: "Signé", lapin: "Lapin", annule: "Annulé",
-        effectue_non_signe: "Non signé", non_argumente: "Non argumenté",
-        pending: "En attente", effectue_delai: "En réflexion", deplace: "Reporté",
-      };
-      let lastPage = 0, expectedTotal = -1;
-      for (let page = 1; page <= Math.max(1, lastPage || 1); page++) {
-        appointmentEndpoint.searchParams.set("page", String(page));
-        const result = await brokerlinkJson(appointmentEndpoint, apiKey);
-        if (!Array.isArray(result?.data) || !result?.meta || Number(result.meta.page) !== page) {
-          throw new Error("Réponse appointments incomplète : pagination ou données absentes.");
-        }
-        const reportedLastPage = Number(result.meta.last_page);
-        const reportedTotal = Number(result.meta.total);
-        if (!Number.isSafeInteger(reportedTotal) || reportedTotal < 0) throw new Error("Réponse appointments incomplète : total invalide.");
-        if (!Number.isSafeInteger(reportedLastPage) || reportedLastPage < 1 || reportedLastPage > 100) {
-          throw new Error("Réponse appointments incomplète : pagination invalide.");
-        }
-        if (lastPage === 0) { lastPage = reportedLastPage; expectedTotal = reportedTotal; }
-        else if (lastPage !== reportedLastPage || expectedTotal !== reportedTotal) throw new Error("Réponse appointments incomplète : pagination modifiée pendant la lecture.");
-        const batch = result.data as Record<string, unknown>[];
-        appointmentStats.sourceRows += batch.length;
-        for (const raw of batch) {
-          const campaign = String(raw?.campagne ?? "").trim().toLocaleUpperCase("fr");
-          if (campaign !== "LPP") { appointmentStats.otherCampaignRows++; continue; }
-          appointmentStats.lppRows++;
-          const id = String(raw?.id ?? "").trim();
-          const appointmentDate = safeDate(raw?.date_rdv);
-          if (!id || id.length > 120 || !appointmentDate || appointmentDate < from || appointmentDate > to) {
-            throw new Error("Rendez-vous LPP incomplet ou hors période : aucune donnée n’a été remplacée.");
-          }
-          const callerEmail = normalizeEmail(raw?.email);
-          const counselorEmail = normalizeEmail(raw?.conseiller_email);
-          const callerId = callerEmail ? employeeIdByEmail.get(callerEmail) || null : null;
-          const counselorId = counselorEmail ? employeeIdByEmail.get(counselorEmail) || null : null;
-          if (!callerEmail) appointmentStats.missingCaller++;
-          else if (callerId) appointmentStats.mappedCallers++;
-          else appointmentStats.unmappedCaller++;
-          if (!counselorEmail) appointmentStats.missingCounselor++;
-          else if (counselorId) appointmentStats.mappedCounselors++;
-          else appointmentStats.unmappedCounselor++;
-          const status = raw?.statut && typeof raw.statut === "object" ? raw.statut as Record<string, unknown> : {};
-          const statusValueRaw = String(status.value ?? "").trim().toLowerCase();
-          const statusValue = /^[a-z0-9_-]{1,80}$/.test(statusValueRaw) ? statusValueRaw : null;
-          const feedback = raw?.feedback && typeof raw.feedback === "object" ? raw.feedback as Record<string, unknown> : {};
-          const submittedAtRaw = String(feedback.submitted_at ?? "");
-          const submittedAt = submittedAtRaw && Number.isFinite(Date.parse(submittedAtRaw)) ? new Date(submittedAtRaw).toISOString() : null;
-          const appointment: Record<string, unknown> = {
-            brokerlink_appointment_id: id,
-            campaign: "LPP",
-            appointment_type: ["visio", "physique"].includes(String(raw?.type ?? "").toLowerCase()) ? String(raw.type).toLowerCase() : null,
-            caller_employee_id: callerId,
-            counselor_employee_id: counselorId,
-            booked_date: safeDate(raw?.pris_le),
-            appointment_date: appointmentDate,
-            appointment_time: safeTime(raw?.heure),
-            status_value: statusValue,
-            status_label: statusValue ? statusLabels[statusValue] || null : null,
-            feedback_contact: allowedFeedback(feedback.contact),
-            feedback_argumentation: allowedFeedback(feedback.argumentation),
-            feedback_argumentation_reason: allowedFeedback(feedback.argumentation_non_raison),
-            feedback_result: allowedFeedback(feedback.resultat),
-            feedback_non_signature_reason: allowedFeedback(feedback.raison_non_signe),
-            feedback_submitted_at: submittedAt,
-          };
-          if (collected.has(id)) throw new Error("Identifiant de rendez-vous dupliqué dans la réponse Brokerlink.");
-          collected.set(id, appointment);
-        }
-        if (page < lastPage) await sleep(550);
+      // Reconcile both current appointment dates and booking cohorts. A moved
+      // appointment may no longer be in the original appointment-date window.
+      const { collected, sourceRows } = await collectAppointments({from,to,employeeIdByEmail,pause:sleep,
+        fetchPage: async (dateType: string,page: number) => {
+          appointmentEndpoint.searchParams.set("date_type", dateType);
+          appointmentEndpoint.searchParams.set("page", String(page));
+          return await brokerlinkJson(appointmentEndpoint, apiKey);
+        }});
+      appointmentStats.sourceRows = sourceRows;
+      for (const row of collected.values()) {
+        if (row.campaign !== "LPP") { appointmentStats.otherCampaignRows++; continue; }
+        appointmentStats.lppRows++;
+        if (row.caller_employee_id) appointmentStats.mappedCallers++;
+        else appointmentStats.unmappedCaller++;
+        if (row.counselor_employee_id) appointmentStats.mappedCounselors++;
+        else appointmentStats.unmappedCounselor++;
       }
-      if (appointmentStats.sourceRows !== expectedTotal) throw new Error("Réponse appointments incomplète : le nombre reçu ne correspond pas au total annoncé.");
 
       const records = await Promise.all([...collected.values()].map(async (record) => {
         const canonical = JSON.stringify(record);
         const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
         const hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-        return { ...record, record_hash: hash };
+        return { ...record, brokerlink_appointment_id: String(record.brokerlink_appointment_id), record_hash: hash };
       }));
-      const { data: existingAppointments, error: existingAppointmentsError } = await storageClient
-        .from("crm_brokerlink_appointments")
-        .select("brokerlink_appointment_id,record_hash")
-        .gte("appointment_date", from)
-        .lte("appointment_date", to);
-      if (existingAppointmentsError) throw existingAppointmentsError;
-      const currentHashes = new Map((existingAppointments || []).map((item: Record<string, unknown>) => [String(item.brokerlink_appointment_id), String(item.record_hash)]));
+      // Look up by stable ID, including records moved outside the date window.
+      const currentHashes = new Map<string, string>();
+      for (let offset = 0; offset < records.length; offset += 100) {
+        const ids = records.slice(offset, offset + 100).map(row => String(row.brokerlink_appointment_id));
+        const { data, error } = await storageClient.from("crm_brokerlink_appointments")
+          .select("brokerlink_appointment_id,record_hash").in("brokerlink_appointment_id", ids);
+        if (error) throw error;
+        for (const item of data || []) currentHashes.set(String(item.brokerlink_appointment_id), String(item.record_hash));
+      }
       const changedRecords = records.filter((record) => currentHashes.get(String(record.brokerlink_appointment_id)) !== String(record.record_hash));
       for (let offset = 0; offset < changedRecords.length; offset += 100) {
         const { error } = await storageClient.from("crm_brokerlink_appointments").upsert(changedRecords.slice(offset, offset + 100), { onConflict: "brokerlink_appointment_id" });
         if (error) throw error;
       }
-      const { data: syncMetadata, error: syncStatusError } = await storageClient.rpc("crm_brokerlink_appointment_sync_merge", {
-        p_from: from,
-        p_to: to,
-        p_appointment_count: records.length,
-        p_mapped_callers: appointmentStats.mappedCallers,
-        p_unmapped_callers: appointmentStats.missingCaller + appointmentStats.unmappedCaller,
-        p_mapped_counselors: appointmentStats.mappedCounselors,
-        p_unmapped_counselors: appointmentStats.missingCounselor + appointmentStats.unmappedCounselor,
-      });
-      if (syncStatusError) throw syncStatusError;
+      let syncMetadata: { covered_from?: string; covered_to?: string } | null = null;
+      if (!appointmentsOnly) {
+        const { data, error } = await storageClient.rpc("crm_brokerlink_appointment_sync_merge", {
+          p_from: from, p_to: to, p_appointment_count: appointmentStats.lppRows,
+          p_mapped_callers: appointmentStats.mappedCallers,
+          p_unmapped_callers: appointmentStats.missingCaller + appointmentStats.unmappedCaller,
+          p_mapped_counselors: appointmentStats.mappedCounselors,
+          p_unmapped_counselors: appointmentStats.missingCounselor + appointmentStats.unmappedCounselor,
+        });
+        if (error) throw error;
+        syncMetadata = data;
+      }
+      const { error: markError } = await storageClient.rpc("crm_brokerlink_appointment_v12_mark", { p_from: from, p_to: to });
+      if (markError) throw markError;
       appointmentsSync = {
         ok: true, coveredFrom: syncMetadata?.covered_from || from, coveredTo: syncMetadata?.covered_to || to,
-        sourceRows: appointmentStats.sourceRows, lppRows: records.length,
+        sourceRows: appointmentStats.sourceRows, lppRows: appointmentStats.lppRows,
         changedRows: changedRecords.length, otherCampaignRows: appointmentStats.otherCampaignRows,
         unmappedCallers: appointmentStats.missingCaller + appointmentStats.unmappedCaller,
         unmappedCounselors: appointmentStats.missingCounselor + appointmentStats.unmappedCounselor,
@@ -374,16 +321,14 @@ Deno.serve(async (request: Request) => {
       const failureCode = Number((appointmentError as { status?: number })?.status) || 502;
       try {
         await storageClient.from("crm_brokerlink_appointment_sync")
-          .update({ last_attempt_at: new Date().toISOString(), last_failure_at: new Date().toISOString(), last_failure_code: failureCode })
+          .update(appointmentsOnly ? { v12_last_failure_at: new Date().toISOString() } :
+            { last_attempt_at: new Date().toISOString(), last_failure_at: new Date().toISOString(), last_failure_code: failureCode, v12_last_failure_at: new Date().toISOString() })
           .eq("scope", "LPP");
       } catch {}
       appointmentsSync = { ok: false, error: message.slice(0, 240), status: failureCode };
     }
 
-    const ambiguousEmails = [...crmOwnersByEmail.entries()].filter(([, owners]) => owners.size > 1).map(([email]) => email);
-    if (ambiguousEmails.length) {
-      return reply({ error: "Une adresse Brokerlink est attribuée à plusieurs fiches CRM. Corrige les liaisons avant la synchronisation.", ambiguousMappings: ambiguousEmails.length, appointmentsSync }, 409);
-    }
+    if (appointmentsOnly) return reply({ ok: appointmentsSync.ok === true, from, to, appointmentsSync }, appointmentsSync.ok === true ? 200 : 502);
 
     const rows: Record<string, unknown>[] = [];
     const seenSourceKeys = new Set<string>();
