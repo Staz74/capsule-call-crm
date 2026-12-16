@@ -1,5 +1,17 @@
 # Intégration Dot Capsule Call — état de mise en œuvre
 
+## État de production — 16 décembre 2026
+
+- Migration additive `20261216130000_dot_private_assistant` appliquée au projet `capsule-call-crm`.
+- Edge Function `dot-api` déployée, version 1, `verify_jwt=true`.
+- Vérification de schéma : six tables Dot présentes; aucune identité Dot et aucun destinataire activé (`0` ligne dans chaque registre).
+- Vérification de privilèges : `anon` et `authenticated` ne peuvent ni lire les tables Dot, ni exécuter les projections; `service_role` le peut. Les deux fonctions SQL Dot sont `SECURITY INVOKER`.
+- Appel HTTP sans JWT vérifié : `401 Unauthorized`.
+- La vraie Dot n’a pas encore appelé cette API. Aucune lecture LPP réelle n’a été effectuée; aucun fil/alerte CRM n’a été créé; les réponses ne sont pas raccordées.
+- Les commutateurs API de publication et de réponse n’autorisent une action que si leurs variables serveur valent exactement `true`. Aucun compte ni destinataire n’existant, l’API n’accorde actuellement aucun accès. Le connecteur disponible ne permet pas d’inspecter les secrets du projet.
+
+Le code de l’interface est poussé sur `feat/dot-assistant`; il n’a pas été déployé sur le site CRM. Le push de cette branche ne déclenche pas la publication web.
+
 ## Point d’accès préparé
 
 `POST https://sfetljjrbwlxigcneiib.supabase.co/functions/v1/dot-api`
@@ -50,7 +62,7 @@ Les calculs ne renvoient jamais les noms, e-mails, téléphones, notes, observat
 3. Une fois l’UID connu, l’administrateur l’inscrit dans `crm_dot_identities` avec uniquement les scopes que Dot a effectivement testés. Les destinataires privés sont activés séparément dans `crm_dot_recipients`.
 4. Après preuve d’un cycle cloud Dot réel (lecture, publication idempotente, puis lecture de la réponse), les commutateurs de publication et de réponse peuvent être configurés selon la validation de déploiement existante.
 
-À ce stade, ces fichiers sont une préparation locale de l’intégration. La migration et l’Edge Function n’ont pas été appliquées ni déployées sur le CRM de production, aucun utilisateur Dot n’a été créé, et la vraie Dot n’a encore appelé ce nouvel endpoint.
+La base et l’API sont en place, mais l’accès reste fermé jusqu’à la création d’une identité Auth dédiée, à son inscription dans `crm_dot_identities` avec le seul scope `metrics.lpp.read`, et à un appel réel de Dot depuis son cloud. Les secrets d’authentification doivent être remis directement dans un coffre auquel Dot peut accéder; ni ChatGPT, ni Codex, ni GitHub ne doivent les recevoir.
 
 ## Repli privé déjà accessible — coordination, pas synchronisation CRM
 
