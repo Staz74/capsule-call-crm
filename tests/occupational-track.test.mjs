@@ -58,7 +58,7 @@ test('partner and unknown appointments are never attributed internally; stable I
   assert.equal(result.rows[0].synced_at,'2');
 });
 test('SQL projection excludes partners and preserves payroll isolation',()=>{
-  const sql=read('supabase/migrations/20261216150000_occupational_tracks.sql');
+  const sql=read('supabase/migrations/20261216153440_occupational_tracks.sql');
   assert.match(sql,/feedback_details ->> 'source' = 'interne'/);
   assert.match(sql,/security invoker/i);
   assert.match(sql,/unknownSource/);

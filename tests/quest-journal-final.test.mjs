@@ -65,7 +65,7 @@ test("audiences, direct access and admin-only deletion", {skip:!process.env.PGLI
     }
     await db.query("insert into public.crm_quests(id,stable_key,quest_type,scope,status) values($1,'phase4:main:presence','main','operations','active'),($2,'rec','main','recruitment','active')",[ids.ops,ids.rec]);
     await db.query("insert into public.crm_quests(id,quest_type,scope,parent_quest_id,status) values($1,'side','operations',$2,'active')",[ids.side,ids.ops]);
-    await db.exec(await readFile(new URL("../supabase/migrations/20261216160000_quest_journal_final.sql",import.meta.url),"utf8"));
+    await db.exec(await readFile(new URL("../supabase/migrations/20261216153457_quest_journal_final.sql",import.meta.url),"utf8"));
     await db.exec("create policy quest_read on public.crm_quests for select to authenticated using(public.crm_quest_can_read(id)); create policy quest_update on public.crm_quests for update to authenticated using(public.crm_quest_can_manage(id)) with check(public.crm_quest_can_manage(id));");
     const login=async(id,role)=>{
       await db.exec("reset role");
