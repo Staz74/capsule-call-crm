@@ -36,22 +36,39 @@ export function privateKeyDer(value) {
   return der(0x30,join(Uint8Array.of(0x02,0x01,0x00),rsaAlgorithm,der(0x04,bytes)));
 }
 export async function githubWake(config, nonce, fetcher = fetch) {
-  const der = privateKeyDer(config.key);
-  const key = await crypto.subtle.importKey("pkcs8",der,{ name:"RSASSA-PKCS1-v1_5",hash:"SHA-256" },false,["sign"]);
+  let key;
+  try {
+    const der = privateKeyDer(config.key);
+    key = await crypto.subtle.importKey("pkcs8",der,{ name:"RSASSA-PKCS1-v1_5",hash:"SHA-256" },false,["sign"]);
+  } catch { throw Error("key_import"); }
   const now = Math.floor(Date.now()/1000);
   const unsigned = json64({alg:"RS256",typ:"JWT"}) + "." + json64({iat:now-60,exp:now+480,iss:config.app});
   const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5",key,new TextEncoder().encode(unsigned));
   const jwt = unsigned + "." + encode(new Uint8Array(signature));
   async function call(path, token, method="GET", body) {
-    const response = await fetcher(api+path,{method,signal:AbortSignal.timeout(12000),headers:{
+    const stage = path.startsWith("/app/installations/") ? "token" : path.includes("/pulls/") ? "pr" : path.includes("/comments") ? (method === "POST" ? "post" : "comments") : "repo";
+    let response;
+    try { response = await fetcher(api+path,{method,signal:AbortSignal.timeout(12000),headers:{
       Accept:"application/vnd.github+json",Authorization:"Bearer "+token,
       "X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"
     },...(body ? {body:JSON.stringify(body)} : {})});
-    if (!response.ok) throw Error("github_unavailable");
+    } catch { throw Error("github_"+stage+"_network"); }
+    if (!response.ok) {
+      if (response.status === 403) {
+        const detail = await response.json().catch(() => ({}));
+        const msg = String(detail.message || "");
+        const reason = /resource not accessible by integration/i.test(msg) ? "permission" :
+          /rate limit|abuse|spam|secondary/i.test(msg) ? "rate" :
+          /locked|archived|disabled/i.test(msg) ? "locked" :
+          /saml|sso/i.test(msg) ? "sso" : "other";
+        throw Error("github_"+stage+"_403_"+reason);
+      }
+      throw Error("github_"+stage+"_"+response.status);
+    }
     return response.json();
   }
   const token = await call("/app/installations/"+config.installation+"/access_tokens",jwt,"POST",{
-    repositories:["capsule-call-agent-coordination"],permissions:{issues:"write",pull_requests:"read"}
+    repositories:["capsule-call-agent-coordination"],permissions:{pull_requests:"write"}
   });
   if (!token.token) throw Error("github_unavailable");
   const base = "/repos/"+repo;
@@ -78,7 +95,11 @@ export async function drainWakes(admin, config) {
   if (error) throw Error("wake_claim_failed");
   for (const row of data || []) {
     let ok=false;
-    try { await githubWake(config,row.nonce); ok=true; } catch { /* Retain for retry, no sensitive logs. */ }
+    try { await githubWake(config,row.nonce); ok=true; } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      const safe = /^(github_(token|pr|comments|post|repo)_([1-5][0-9]{2}(_(permission|rate|locked|sso|other))?|network)|key_import|unsafe_wake_target|unexpected_github_actor|wake_history_limit|invalid_nonce|github_unavailable)$/.test(message) ? message : "unexpected";
+      console.error("dot_wake_delivery_failed:"+safe);
+    }
     const result = await admin.rpc("crm_dot_finish_wake",{p_message:row.message_id,p_ok:ok});
     if (result.error) throw Error("wake_finish_failed");
   }
