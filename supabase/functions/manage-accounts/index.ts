@@ -129,6 +129,10 @@ Deno.serve(async (req: Request) => {
       return json({ deactivated: ids.length });
     }
 
+    if (body.action === "salary-access-reset" && (profile.role !== "admin" || user.app_metadata?.role !== "admin")) {
+      return json({ error: "Seul un administrateur peut modifier un mot de passe." }, 403);
+    }
+
     if (body.action === "salary-access-list" || body.action === "salary-access-reset") {
       let allowed = profile.role === "admin";
       if (!allowed) {
@@ -247,4 +251,3 @@ Deno.serve(async (req: Request) => {
     return json({ error: "La demande n’a pas abouti. Réessaie ou vérifie les paramètres du compte." }, 400);
   }
 });
-

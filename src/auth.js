@@ -1004,7 +1004,7 @@
       </div>`).join("") : '<div class="empty"><b>Aucun compte CRM créé</b>Crée ici un accès RH, chef de plateau ou direction.</div>';
     renderSalaryAccessRegistry();
   }
-  const issuedSalaryPasswords = new Map();
+
   function salaryAccessRoleAllowed(role=currentProfile?.role) {
     if(role==="admin")return true;
     try { const access=JSON.parse(localStorage.getItem("capsule_appPermissions")||"{}")?.moduleAccess?.[role]; return Array.isArray(access)&&access.includes("salaryAccess"); } catch { return false; }
@@ -1053,17 +1053,17 @@
     employees = employees.filter(employee => !employee.archivedAt && employee.status !== "Sorti");
     const accounts = new Map(accountCache.filter(user => user.role === "caller" && user.employee_id).map(user => [String(user.employee_id), user]));
     const rows = employees.map(employee => {
-      const id = String(employee.id), account = accounts.get(id), issued = issuedSalaryPasswords.get(id);
+      const id = String(employee.id), account = accounts.get(id);
       const status = !account ? "Aucun accès créé" : account.is_active ? "Actif" : "Désactivé";
       const credentials = account
-        ? '<code>@' + escapeHtml(account.username) + '</code><small class="cc-salary-access-status">' + (issued ? "Mot de passe temporaire visible dans cette session." : "Mot de passe non récupérable. Génère-en un nouveau pour le copier.") + '</small>' + (issued ? '<div class="cc-salary-access-actions" style="margin-top:7px"><code>' + escapeHtml(issued) + '</code><button type="button" class="btn" data-copy-salary-password="' + escapeHtml(id) + '">Copier identifiant + mot de passe</button><button type="button" class="btn" data-hide-salary-password="' + escapeHtml(id) + '">Masquer</button></div>' : "")
+        ? '<code>@' + escapeHtml(account.username) + '</code><small class="cc-salary-access-status">Mot de passe protégé. Définis-en un nouveau pour le consulter.</small>'
         : '<span>' + (currentProfile?.role==="admin" ? "—" : "Aucun accès Mon Salaire créé") + '</span>';
       const action = account
-        ? '<button type="button" class="btn" data-reset-salary-access="' + escapeHtml(account.id) + '" data-employee-id="' + escapeHtml(id) + '">' + (account.is_active ? "Générer un mot de passe" : "Réactiver + définir un mot de passe") + '</button>'
+        ? (currentProfile?.role !== "admin" ? '<span class="cc-salary-access-status">Modification réservée à l’administrateur</span>' : '<button type="button" class="btn" data-reset-salary-access="' + escapeHtml(account.id) + '" data-employee-id="' + escapeHtml(id) + '">' + (account.is_active ? "Définir un mot de passe" : "Réactiver + définir un mot de passe") + '</button>')
         : (currentProfile?.role==="admin" ? '<button type="button" class="btn primary" data-open-salary-access="' + escapeHtml(id) + '">Créer l’accès</button>' : '<span class="cc-salary-access-status">À créer par l’administrateur</span>');
       return '<tr><td><b>' + escapeHtml(employee.name || "Collaborateur") + '</b></td><td>' + credentials + '</td><td>' + status + '</td><td>' + action + '<small class="cc-salary-access-status" data-salary-status="' + escapeHtml(id) + '" aria-live="polite"></small></td></tr>';
     }).join("");
-    pane.innerHTML = '<div class="cc-salary-access-panel"><h2>Accès Mon Salaire</h2><p class="cc-salary-access-note">Liste des collaborateurs actifs et de leur identifiant. Un mot de passe déjà défini ne peut pas être récupéré. Génère-en un nouveau pour l’afficher et copier ensemble l’identifiant et le mot de passe. Le nouveau mot de passe reste visible dans cette session seulement.</p>' +
+    pane.innerHTML = '<div class="cc-salary-access-panel"><h2>Accès Mon Salaire</h2><p class="cc-salary-access-note">Liste des collaborateurs actifs et de leur identifiant. Les mots de passe existants sont protégés. Pour en consulter un, définis un nouveau mot de passe puis utilise l’icône œil. Il sera affichable uniquement dans la fenêtre de modification.</p>' +
       (rows ? '<div class="tablewrap"><table class="cc-salary-access-table"><thead><tr><th>COLLABORATEUR ACTIF</th><th>IDENTIFIANT ET MOT DE PASSE</th><th>ACCÈS</th><th>ACTION</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<div class="cc-salary-access-empty">Aucun collaborateur actif.</div>') + '</div>';
   }
   function setupSalaryAccessSettingsRouting() {
@@ -2936,6 +2936,7 @@ function setupTaskBoardEnhancements() {
       ? '<div class="cc-access-topline">Accès Mon salaire : <b>@'+escapeHtml(access.username)+'</b> · '+(access.is_active?"actif":"désactivé")+'</div><form id="ccUpdateEmployeeSalaryAccess" data-account-id="'+escapeHtml(access.id)+'"><div class="cc-access-grid"><label>Statut de l’accès<select name="active"><option value="true" '+(access.is_active?"selected":"")+'>Actif</option><option value="false" '+(!access.is_active?"selected":"")+'>Désactivé</option></select></label><label>Remplacer le mot de passe (facultatif)<input name="password" type="password" minlength="8" maxlength="72" autocomplete="new-password" placeholder="8 caractères minimum"></label></div><p class="cc-access-note">L’identifiant actuel est @'+escapeHtml(access.username)+'. Communique tout nouveau mot de passe directement au collaborateur.</p><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px"><button class="btn primary" type="submit">Enregistrer l’accès</button><span class="cc-access-status" aria-live="polite"></span></div></form>'
       : '<form id="ccCreateEmployeeSalaryAccess"><div class="cc-access-grid"><label>Identifiant à communiquer<input name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autocomplete="username" value="'+escapeHtml(String(employee.name||"collaborateur").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9._-]+/g,".").replace(/^[^a-z0-9]+|[^a-z0-9]+$/g,"").slice(0,32)||"collaborateur")+'"></label><label>Mot de passe temporaire<input name="password" type="password" required minlength="8" maxlength="72" autocomplete="new-password" placeholder="8 caractères minimum"></label></div><p class="cc-access-note">Cet accès ouvrira uniquement la page Mon salaire associée à la fiche de '+escapeHtml(employee.name)+'.</p><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px"><button class="btn primary" type="submit">Créer l’accès Mon salaire</button><span class="cc-access-status" aria-live="polite"></span></div></form>';
     card.innerHTML='<div class="panel-head"><div><div class="panel-title">Accès collaborateur · Mon salaire</div><div class="panel-desc">Crée et gère l’accès personnel lié à cette fiche.</div></div></div><div class="cc-access-body">'+body+'</div>';
+    window.CrmPasswordUI.decorate(card.querySelector('input[name="password"]'), generateTemporaryPassword);
   }
 
   function setupOnboardingStatusControls() {
@@ -3028,6 +3029,7 @@ function setupTaskBoardEnhancements() {
   }
 
   document.addEventListener("DOMContentLoaded", async () => {
+    window.CrmPasswordUI.decorate($("newUserPassword"), generateTemporaryPassword);
     setupLoginModePicker(); trackEmployeeProfile(); setupOnboardingStatusControls(); setupEmployeeUiSimplification();
     $("loginForm")?.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -3143,35 +3145,19 @@ function setupTaskBoardEnhancements() {
       }
       const open = event.target.closest("[data-open-salary-access]");
       if (open) { window.crmOpenEmployeeProfile?.(Number(open.dataset.openSalaryAccess), "attendance"); return; }
-      const hidePassword = event.target.closest("[data-hide-salary-password]");
-      if (hidePassword) { issuedSalaryPasswords.delete(String(hidePassword.dataset.hideSalaryPassword)); showSalaryAccessRegistry(); return; }
-      const copyPassword = event.target.closest("[data-copy-salary-password]");
-      if (copyPassword) {
-        const employeeId=String(copyPassword.dataset.copySalaryPassword),value=issuedSalaryPasswords.get(employeeId);
-        if (!value) return;
-        const account=accountCache.find(item=>String(item.employee_id)===employeeId),status=document.querySelector('[data-salary-status="'+CSS.escape(employeeId)+'"]');
-        const credentials="Identifiant : @"+String(account?.username||"")+"\nMot de passe : "+value;
-        try { await navigator.clipboard.writeText(credentials); if(status)status.textContent="Identifiant et mot de passe copiés."; }
-        catch { if(status)status.textContent="Copie impossible depuis ce navigateur. Sélectionne les deux informations affichées."; }
-        return;
-      }
       const reset = event.target.closest("[data-reset-salary-access]");
       if (reset) {
-        const employeeId = String(reset.dataset.employeeId), status = document.querySelector('[data-salary-status="' + CSS.escape(employeeId) + '"]');
-        const password = generateTemporaryPassword(); reset.disabled = true;
-        if (status) status.textContent = "Remplacement du mot de passe…";
-        try {
-          if(currentProfile?.role==="admin") await invokeAdmin({ action:"update", id:reset.dataset.resetSalaryAccess, role:"caller", isActive:true, password });
-          else await invokeAdmin({ action:"salary-access-reset", id:reset.dataset.resetSalaryAccess, password });
-          issuedSalaryPasswords.set(employeeId, password);
-          if(currentProfile?.role==="admin") await listAccounts();
-          showSalaryAccessRegistry();
-          const updatedStatus = document.querySelector('[data-salary-status="' + CSS.escape(employeeId) + '"]');
-          if (updatedStatus) updatedStatus.textContent = "Mot de passe remplacé. Transmets-le au collaborateur.";
-        } catch (error) {
-          if (status) status.textContent = error.message || "Impossible de remplacer le mot de passe.";
-          reset.disabled = false;
-        }
+        const employeeId = String(reset.dataset.employeeId);
+        const account = accountCache.find(item => String(item.employee_id) === employeeId);
+        window.CrmPasswordUI.open({
+          title:"Définir le mot de passe Mon Salaire", username:account?.username || "",
+          generate:generateTemporaryPassword,
+          save:async password => {
+            await invokeAdmin({action:"update",id:reset.dataset.resetSalaryAccess,role:"caller",isActive:true,password});
+            if(currentProfile?.role==="admin") await listAccounts().catch(error=>console.warn("Actualisation des comptes:",error));
+            showSalaryAccessRegistry();
+          }
+        });
       }
     });
     const logout = async () => { cloudReady = false; await client.auth.signOut({ scope: "local" }); currentUser = currentProfile = null; location.reload(); };
@@ -3207,7 +3193,9 @@ function setupTaskBoardEnhancements() {
       event.preventDefault();
       showMessage("accountMessage", "Création du compte…", false);
       try {
-        await invokeAdmin({ action:"create", username:$("newUsername").value.trim().toLowerCase(), displayName:$("newDisplayName").value.trim(), role:$("newUserRole").value, password:$("newUserPassword").value });
+        const username = $("newUsername").value.trim().toLowerCase(), password = $("newUserPassword").value;
+        await invokeAdmin({ action:"create", username, displayName:$("newDisplayName").value.trim(), role:$("newUserRole").value, password });
+        window.CrmPasswordUI.open({title:"Accès créé",username,password});
         $("createStaffAccount").reset(); await listAccounts(); showMessage("accountMessage", "Accès créé. Transmets l’identifiant et le mot de passe à la personne concernée.", false);
       } catch (error) { showMessage("accountMessage", error.message); }
     });
@@ -3218,10 +3206,12 @@ function setupTaskBoardEnhancements() {
           await invokeAdmin({ action:"update", id:row.dataset.accountId, role:row.querySelector("[data-account-role]").value, isActive:row.querySelector("[data-account-active]").value === "true" });
           await listAccounts(); showMessage("accountMessage", "Compte mis à jour. Si le rôle a changé, la personne devra se reconnecter.", false);
         } else if (event.target.closest("[data-change-account-password]")) {
-          const password = prompt("Nouveau mot de passe (8 caractères minimum). Il sera communiqué manuellement à la personne :");
-          if (password === null) return;
-          await invokeAdmin({ action:"update", id:row.dataset.accountId, password });
-          showMessage("accountMessage", "Mot de passe modifié. Communique-le à la personne concernée.", false);
+          const account = accountCache.find(item=>item.id===row.dataset.accountId);
+          window.CrmPasswordUI.open({
+            title:"Modifier le mot de passe CRM",username:account?.username || "",generate:generateTemporaryPassword,
+            save:async password=>{await invokeAdmin({action:"update",id:row.dataset.accountId,password});
+              showMessage("accountMessage","Mot de passe modifié.",false);}
+          });
         } else if (event.target.closest("[data-delete-crm-account]")) {
           const target = accountCache.find(user => user.id === row.dataset.accountId);
           if (!target || !["rh","chef_plateau","directeur_operationnel","imperator"].includes(target.role)) {
@@ -3240,5 +3230,3 @@ function setupTaskBoardEnhancements() {
     else void checkBootstrapStatus();
   });
 })();
-
-
