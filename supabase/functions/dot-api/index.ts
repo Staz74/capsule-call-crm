@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
 import { analyzeAppointments } from "../_shared/brokerlink-analytics.mjs";
 import { canExposeReplyControl, hasDotScope, isSafeRelatedPath, safeStateMetricsShape, validIdempotencyKey, validMetricSummary, validPeriod, validShortText } from "../_shared/dot-policy.mjs";
+import { drainWakes, wakeConfig } from "../_shared/dot-wake.mjs";
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 const statusError = (message: string, status = 400) => Object.assign(new Error(message), { status, publicMessage: true });
@@ -51,6 +52,8 @@ async function isRecipient(admin: any, userId: string, threadId: string | null =
 }
 
 async function replyAvailable(admin: any, threadId: string | null = null) {
+  if (Deno.env.get("DOT_REPLY_CHANNEL_ENABLED") !== "true" ||
+      !wakeConfig(name => Deno.env.get(name))) return false;
   let query = admin.from("crm_dot_identities").select("auth_user_id")
     .eq("enabled", true).is("revoked_at", null).contains("scopes", ["threads.read", "threads.reply"]);
   if (threadId) {
@@ -179,13 +182,27 @@ async function publishAlert(admin: any, userId: string, body: Record<string, unk
 
 async function createMessage(admin: any, actorId: string, threadId: string, body: Record<string, unknown>, senderKind: "dot" | "crm_user") {
   const textForValidation = typeof body.message === "string" ? body.message.replace(/[\r\n\t]/g, " ") : body.message;
-  if (!uuid(threadId) || !idKey(body.idempotencyKey) || !validShortText(textForValidation, 4000, { allowContact: senderKind === "crm_user" })) {
+  if (!uuid(threadId) || !idKey(body.idempotencyKey) || !validShortText(textForValidation, 4000)) {
     throw statusError("Message invalide.", 422);
   }
+  const topics = ["statistics","appointments","employee","alert","listening","quest"];
+  if (senderKind === "crm_user" && !topics.includes(String(body.topic || ""))) throw statusError("Choisis un thème CRM autorisé.", 422);
   const { data: thread, error: threadError } = await admin.from("crm_dot_threads").select("id,status,published_by_dot").eq("id", threadId).maybeSingle();
   if (threadError || !thread || thread.status === "resolved") throw statusError("Fil indisponible.", 404);
   if (senderKind === "dot" && thread.published_by_dot !== actorId) throw statusError("Fil indisponible.", 404);
   if (senderKind === "dot" && !await replyAvailable(admin, threadId)) throw statusError("Fil indisponible.", 404);
+  let replyTo: string | null = null;
+  if (senderKind === "dot" && body.inReplyTo != null) {
+    if (!uuid(body.inReplyTo)) throw statusError("Message source invalide.", 422);
+    const { data: source, error: sourceError } = await admin.from("crm_dot_messages")
+      .select("id").eq("id",body.inReplyTo).eq("thread_id",threadId).eq("sender_kind","crm_user").maybeSingle();
+    if (sourceError || !source) throw statusError("Message source indisponible.", 404);
+    replyTo = String(body.inReplyTo);
+  } else if (senderKind === "dot") {
+    const { data: pending, error: pendingError } = await admin.from("crm_dot_messages").select("id")
+      .eq("thread_id",threadId).not("dot_topic","is",null).limit(1);
+    if (pendingError || pending?.length) throw statusError("Référence au message source requise.", 422);
+  }
   if (senderKind === "crm_user") {
     const membership = await isRecipient(admin, actorId, threadId);
     if (!membership) throw statusError("Fil indisponible.", 404);
@@ -193,16 +210,21 @@ async function createMessage(admin: any, actorId: string, threadId: string, body
   const { data: saved, error } = await admin.from("crm_dot_messages").upsert({
     thread_id: threadId, sender_kind: senderKind, sender_auth_user_id: actorId,
     idempotency_key: body.idempotencyKey, body: String(body.message).trim(),
+    dot_topic: senderKind === "crm_user" ? String(body.topic) : null,
+    in_reply_to: replyTo,
   }, { onConflict: "idempotency_key", ignoreDuplicates: true }).select("id,thread_id,sender_kind,created_at").maybeSingle();
   if (error) throw statusError("Message non enregistré.", 503);
   let message = saved;
   if (!message) {
     const { data: duplicate, error: duplicateError } = await admin.from("crm_dot_messages")
-      .select("id,thread_id,sender_auth_user_id,sender_kind,body,created_at").eq("idempotency_key", body.idempotencyKey).maybeSingle();
-    if (duplicateError || !duplicate || duplicate.thread_id !== threadId || duplicate.sender_auth_user_id !== actorId || duplicate.sender_kind !== senderKind || duplicate.body !== String(body.message).trim()) throw statusError("Clé idempotente déjà utilisée.", 409);
+      .select("id,thread_id,sender_auth_user_id,sender_kind,body,created_at,dot_topic,in_reply_to").eq("idempotency_key", body.idempotencyKey).maybeSingle();
+    if (duplicateError || !duplicate || duplicate.thread_id !== threadId || duplicate.sender_auth_user_id !== actorId || duplicate.sender_kind !== senderKind || duplicate.body !== String(body.message).trim() || (senderKind === "crm_user" && duplicate.dot_topic !== body.topic) || duplicate.in_reply_to !== replyTo) throw statusError("Clé idempotente déjà utilisée.", 409);
     message = duplicate;
   }
   if (saved) await audit(admin, actorId, "message_sent", threadId);
+  if (saved && senderKind === "crm_user") {
+    try { await drainWakes(admin, wakeConfig(name => Deno.env.get(name))); } catch { /* durable retry */ }
+  }
   return { created: Boolean(saved), messageId: message.id, createdAt: message.created_at };
 }
 
@@ -216,6 +238,18 @@ Deno.serve(async (request: Request) => {
     try { body = await request.json(); } catch { throw statusError("Requête JSON invalide.", 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)) throw statusError("Requête invalide.", 400);
     if (JSON.stringify(body).length > 12000) throw statusError("Requête trop volumineuse.", 413);
+    if (body.action === "wake-retry") {
+      const expected = Deno.env.get("DOT_WAKE_RETRY_SECRET") || "";
+      const supplied = request.headers.get("x-dot-wake-secret") || "";
+      const hash = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))).join(",");
+      if (expected.length < 32 || await hash(expected) !== await hash(supplied)) throw statusError("Accès refusé.", 403);
+      const projectUrl = Deno.env.get("SUPABASE_URL") || "";
+      let serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+      try { serviceKey ||= JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}").default || ""; } catch { /* unavailable */ }
+      if (!projectUrl || !serviceKey) throw statusError("Service indisponible.", 503);
+      await drainWakes(createClient(projectUrl, serviceKey, { auth: { persistSession: false } }), wakeConfig(name => Deno.env.get(name)));
+      return json(request, { ok: true });
+    }
     const projectUrl = Deno.env.get("SUPABASE_URL") || "";
     let publicKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
     try { publicKey ||= JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") || "{}").default || ""; } catch { /* use configured legacy key */ }
@@ -247,7 +281,7 @@ Deno.serve(async (request: Request) => {
       return json(request, { period: { from, to }, brokerlink, crm: state, generatedAt: new Date().toISOString() });
     }
     if (body.action === "dot-recipients") {
-      if (!isDot || !(hasDotScope(identity, "threads.publish") || hasDotScope(identity, "alerts.publish"))) throw statusError("Accès refusé.", 403);
+      if (!isDot || !hasDotScope(identity, "threads.publish")) throw statusError("Accès refusé.", 403);
       const { data: allowed, error } = await admin.from("crm_dot_recipients").select("profile_id").eq("enabled", true);
       if (error) throw statusError("Destinataires indisponibles.", 503);
       const ids = (allowed || []).map((row: any) => row.profile_id);
@@ -259,8 +293,8 @@ Deno.serve(async (request: Request) => {
     }
     if (body.action === "dot-send") {
       const kind = body.kind;
-      if (kind !== "message" && kind !== "alert") throw statusError("Type invalide.", 422);
-      if (!isDot || !hasDotScope(identity, kind === "alert" ? "alerts.publish" : "threads.publish")) throw statusError("Publication refusée.", 403);
+      if (kind !== "message") throw statusError("Type invalide.", 422);
+      if (!isDot || !hasDotScope(identity, "threads.publish")) throw statusError("Publication refusée.", 403);
       const textForValidation = typeof body.message === "string" ? body.message.replace(/[\r\n\t]/g, " ") : body.message;
       if (!uuid(body.recipientId) || !idKey(body.idempotencyKey) || !validShortText(body.title, 180) || !validShortText(textForValidation, 1800)) throw statusError("Message invalide ou hors périmètre.", 422);
       const { data, error } = await admin.rpc("crm_dot_send_private", {
@@ -278,56 +312,24 @@ Deno.serve(async (request: Request) => {
       if (!isDot || !hasDotScope(identity, "threads.read")) throw statusError("Lecture refusée.", 403);
       const { data, error } = await admin.rpc("crm_dot_pending", { p_actor: userId });
       if (error) throw statusError("Messages indisponibles.", 503);
-      return json(request, { messages: data || [] });
+      const messages = data || [];
+      if (messages.length) {
+        const { data: topics, error: topicError } = await admin.from("crm_dot_messages")
+          .select("id,dot_topic").in("id",messages.map((m: any) => m.message_id));
+        if (topicError) throw statusError("Messages indisponibles.", 503);
+        const byId = new Map((topics || []).map((m: any) => [m.id,m.dot_topic] as const));
+        return json(request, { messages:messages.map((m: any) => ({...m,topic:byId.get(m.message_id) || null})) });
+      }
+      return json(request, { messages });
     }
     if (body.action === "dot-ack") {
       if (!isDot || !hasDotScope(identity, "threads.read")) throw statusError("Accès refusé.", 403);
       if (!uuid(body.messageId)) throw statusError("Message invalide.", 422);
-      const { data, error } = await admin.rpc("crm_dot_ack", { p_actor: userId, p_message: body.messageId });
+      const { data, error } = await admin.rpc("crm_dot_ack_after_reply", { p_actor: userId, p_message: body.messageId });
+      if (error?.code === "22023") throw statusError("Réponds dans le fil avant d’accuser réception.", 409);
       if (error) throw statusError("Accusé de lecture indisponible.", 503);
       if (!data) throw statusError("Message indisponible.", 404);
       return json(request, { acknowledged: true });
-    }
-    if (body.action === "dot-poll") {
-      if (!isDot || !hasDotScope(identity, "threads.read")) throw statusError("Accès aux fils refusé.", 403);
-      const { data: recipients, error: recipientsError } = await admin.from("crm_dot_recipients")
-        .select("profile_id").eq("enabled", true);
-      if (recipientsError) throw statusError("Destinataires indisponibles.", 503);
-      const recipientIds = (recipients || []).map((r: any) => r.profile_id);
-      if (!recipientIds.length) return json(request, { threads: [], messages: [], nextCursor: body.cursor || null });
-      const { data: memberships, error: membershipError } = await admin.from("crm_dot_thread_recipients")
-        .select("thread_id").in("profile_id", recipientIds);
-      if (membershipError) throw statusError("Fils indisponibles.", 503);
-      const allowedThreads = [...new Set((memberships || []).map((m: any) => m.thread_id))];
-      if (!allowedThreads.length) return json(request, { threads: [], messages: [], nextCursor: body.cursor || null });
-      const { data: threads, error } = await admin.from("crm_dot_threads")
-        .select("id,source_code,title,summary,period_start,period_end,metrics,suggested_action,related_path,status,created_at")
-        .eq("published_by_dot", userId).in("id", allowedThreads).neq("status", "resolved").order("created_at", { ascending: false }).limit(100);
-      if (error) throw statusError("Lecture des fils impossible.", 503);
-      const items = threads || [];
-      const ids = items.map((thread: any) => thread.id);
-      const cursor = typeof body.cursor === "string" && Number.isFinite(Date.parse(body.cursor)) ? body.cursor : null;
-      let messages: any[] = [];
-      if (ids.length) {
-        let query = admin.from("crm_dot_messages").select("id,thread_id,sender_kind,sender_auth_user_id,body,created_at").in("thread_id", ids);
-        if (cursor) query = query.gt("created_at", cursor).order("created_at", { ascending: true });
-        else query = query.order("created_at", { ascending: false });
-        const { data, error: messageError } = await query.limit(500);
-        if (messageError) throw statusError("Lecture des messages impossible.", 503);
-        const visible = (data || []).filter((m: any) => m.sender_kind === "dot" || recipientIds.includes(m.sender_auth_user_id))
-          .map(({ sender_auth_user_id: _sender, ...message }: any) => message);
-        messages = cursor ? visible : visible.reverse();
-      }
-      const recentMessages = cursor ? messages.filter(message => message.created_at > cursor) : messages;
-      const recentThreadIds = new Set(recentMessages.map(message => message.thread_id));
-      const recentThreads = cursor ? items.filter((thread: any) => thread.created_at > cursor || recentThreadIds.has(thread.id)) : items;
-      const nextCursor = [...items.map((thread: any) => thread.created_at), ...messages.map(message => message.created_at)]
-        .reduce((latest, createdAt) => createdAt && (!latest || createdAt > latest) ? createdAt : latest, cursor);
-      return json(request, { threads: recentThreads, messages: recentMessages, nextCursor: nextCursor || new Date().toISOString() });
-    }
-    if (body.action === "dot-publish") {
-      if (!isDot || !hasDotScope(identity, "alerts.publish")) throw statusError("Publication d’alertes refusée.", 403);
-      return json(request, await publishAlert(admin, userId, body));
     }
     if (body.action === "dot-reply") {
       if (!isDot || !hasDotScope(identity, "threads.reply")) throw statusError("Réponse Dot refusée.", 403);
@@ -387,5 +389,6 @@ Deno.serve(async (request: Request) => {
     return json(request, { error: publicError && error instanceof Error ? error.message : "Service Dot temporairement indisponible." }, status);
   }
 });
+
 
 
