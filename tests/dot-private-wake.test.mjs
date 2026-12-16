@@ -43,7 +43,7 @@ test("database wake is human-only and idempotent", {skip:!process.env.PGLITE_MOD
       create table crm_dot_thread_recipients(thread_id uuid,profile_id uuid);
       create table crm_dot_messages(id uuid primary key,thread_id uuid,sender_kind text,sender_auth_user_id uuid);
       create function crm_dot_ack(uuid,uuid) returns boolean language sql as 'select true';`);
-    await db.exec(await readFile(new URL("../supabase/migrations/20261216101407_dot_private_wake.sql",import.meta.url),"utf8"));
+    await db.exec(await readFile(new URL("../supabase/migrations/20261216101520_dot_private_wake.sql",import.meta.url),"utf8"));
     const t="11111111-1111-4111-8111-111111111111", d="22222222-2222-4222-8222-222222222222", w="33333333-3333-4333-8333-333333333333", m="44444444-4444-4444-8444-444444444444";
     await db.query("insert into crm_dot_threads values($1,$2,'open')",[t,d]);
     await db.query("insert into crm_dot_messages(id,thread_id,sender_kind,sender_auth_user_id,dot_topic) values($1,$2,'crm_user',$3,'statistics')",[m,t,w]);
