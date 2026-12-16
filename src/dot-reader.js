@@ -97,13 +97,15 @@
           if (withReply && !reply.value.trim()) return;
           send.disabled = ack.disabled = true;
           try {
-            if (withReply) await dotAction("dot-reply", { threadId: message.thread_id, message: reply.value.trim(), idempotencyKey: key });
+            if (withReply) await dotAction("dot-reply", { threadId: message.thread_id, inReplyTo: message.message_id, message: reply.value.trim(), idempotencyKey: key });
             await dotAction("dot-ack", { messageId: message.message_id });
             card.remove(); setStatus("Message traité.", "success");
           } catch (error) { setStatus(error.message, "error"); send.disabled = ack.disabled = false; }
         }
         send.onclick = () => void finish(true); ack.onclick = () => void finish(false);
-        card.append(heading, body, time, reply, send, ack); list.append(card);
+        card.append(heading, body, time, reply, send);
+        if (!message.topic) card.append(ack);
+        list.append(card);
       }
     } catch (error) { setStatus(error.message, "error"); }
     finally { button.disabled = false; }
