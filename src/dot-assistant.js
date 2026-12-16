@@ -61,7 +61,7 @@
     root.className = "cc-dot-assistant";
     root.innerHTML = `
       <button class="cc-dot-toggle" type="button" aria-label="Ouvrir la boîte privée Dot" aria-expanded="false" aria-controls="ccDotPanel">
-        <img class="cc-dot-character" alt="" draggable="false" src="${asset("rest-full.png")}">
+        <img class="cc-dot-character" alt="" draggable="false">
         <canvas class="cc-dot-sprite" width="200" height="200" aria-hidden="true" hidden></canvas>
         <span class="cc-dot-character-alert" aria-hidden="true">!</span>
         <span class="cc-dot-badge" hidden></span>
@@ -73,7 +73,7 @@
     document.body.appendChild(root);
 
     const toggle = $(".cc-dot-toggle", root), panel = $(".cc-dot-panel", root), content = $(".cc-dot-content", root), badge = $(".cc-dot-badge", root);
-    let authorized = false, replyEnabled = false, currentThread = null, unreadCount = 0, lastUnread = null, lastUnreadIds = null, inflight = false;
+    let authorized = false, replyEnabled = false, currentThread = null, unreadCount = 0, lastUnread = null, lastUnreadIds = null;
     const drafts = new Map();
     const pendingSends = new Map();
     const character = $(".cc-dot-character", root);
@@ -96,7 +96,7 @@
       animationVersion++; clearTimeout(animationTimer); playing = null;
       clearTimeout(lookTimer); root.dataset.dotLook = "off";
       sprites.stop();
-      character.src = asset("rest-full.png"); root.dataset.dotMotion = "rest";
+      if (authorized || preview) character.src = asset("rest-full.png"); root.dataset.dotMotion = "rest";
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = null;
     }
@@ -184,6 +184,7 @@
     function renderInbox(data) {
       authorized = data.authorized === true; replyEnabled = data.replyEnabled === true;
       if (!preview) root.hidden = !authorized;
+      if (authorized && !character.getAttribute("src")) character.src = asset("rest-full.png");
       const threads = Array.isArray(data.threads) ? data.threads : [];
       const ids = new Set(threads.filter(t => t.unread && t.kind !== "message").map(t => t.id));
       const newThread = lastUnreadIds !== null && [...ids].some(id => !lastUnreadIds.has(id));
@@ -311,12 +312,24 @@
       title.focus({ preventScroll: true });
     }
     function showError(error) { const notice = document.createElement("p"); notice.className = "cc-dot-error"; notice.setAttribute("role", "alert"); notice.textContent = error?.message || "La boîte Dot est temporairement indisponible."; content.prepend(notice); }
-    async function refreshInbox() {
-      if (inflight) return;
-      inflight = true;
-      try { const data = await invoke("inbox-list"); renderInbox(data); return data; }
-      catch { if (!preview) root.hidden = true; empty("La boîte Dot est temporairement indisponible."); }
-      finally { inflight = false; }
+    let inboxPromise = null, inboxSnapshot = null, inboxCheckedAt = 0, inboxOwner = null, inboxEpoch = 0;
+    function refreshInbox({background = false} = {}) {
+      const owner = profile()?.id || null;
+      if (owner !== inboxOwner) { inboxOwner = owner; inboxEpoch++; inboxPromise = null; inboxSnapshot = null; inboxCheckedAt = 0; }
+      if (inboxPromise) return inboxPromise;
+      const epoch = inboxEpoch;
+      if (background && inboxSnapshot && Date.now() - inboxCheckedAt < 60000) return Promise.resolve(inboxSnapshot);
+      inboxPromise = (async () => {
+        try {
+          const data = await invoke("inbox-list");
+          if (epoch !== inboxEpoch || owner !== (profile()?.id || null)) return;
+          inboxSnapshot = data; inboxCheckedAt = Date.now(); renderInbox(data); return data;
+        } catch {
+          if (!inboxSnapshot && !preview) root.hidden = true;
+          if (!panel.hidden) empty("La boîte Dot est temporairement indisponible.");
+        } finally { if (epoch === inboxEpoch) inboxPromise = null; }
+      })();
+      return inboxPromise;
     }
     async function openThread(id) {
       empty("Ouverture du fil privé…");
@@ -337,7 +350,7 @@
       if (document.hidden || root.hidden) return;
       if (!panel.hidden && currentThread && (drafts.get(currentThread.id) || document.activeElement?.matches("textarea, input"))) return;
       if (!panel.hidden && currentThread) void openThread(currentThread.id);
-      else void refreshInbox();
+      else void refreshInbox({background:true});
     }
 
     let drag = null, ignoreClickUntil = 0, position = null, positionKey = "";
@@ -435,7 +448,7 @@
 
     async function boot() {
       if (preview) {
-        root.hidden = false; positionForProfile(); scheduleIdle();
+        root.hidden = false; character.src = asset("rest-full.png"); positionForProfile(); scheduleIdle();
         authorized = typeof window.ccDotDemoTransport === "function";
         if (authorized) { $(".cc-dot-panel-head small", root).textContent = "Données fictives · démo locale"; await refreshInbox(); }
         window.ccDotHwangPreview = { play, rest, gesture, open: openPanel, close: closePanel,
@@ -451,7 +464,7 @@
       }
       if (!await sessionReady()) { root.hidden = true; return false; }
       root.hidden = true; positionForProfile();
-      await refreshInbox();
+      await refreshInbox({background:true});
       if (!root.hidden) scheduleIdle();
       return true;
     }
@@ -461,7 +474,7 @@
     void start();
     window.addEventListener("cc:crm-cloud-ready", () => { window.setTimeout(() => void start(), 0); });
     window.crmSupabase?.auth?.onAuthStateChange?.((_event, session) => {
-      if (!session) { root.hidden = true; rest(); clearTimeout(idleTimer); clearTimeout(lookTimer); root.dataset.dotLook = "off"; lastUnread = null; lastUnreadIds = null; setBadge(0); }
+      if (!session) { authorized = false; character.removeAttribute("src"); inboxEpoch++; inboxPromise = null; inboxOwner = null; inboxSnapshot = null; inboxCheckedAt = 0; root.hidden = true; rest(); clearTimeout(idleTimer); clearTimeout(lookTimer); root.dataset.dotLook = "off"; lastUnread = null; lastUnreadIds = null; setBadge(0); }
       else window.setTimeout(() => void start(), 250);
     });
     window.addEventListener("focus", () => { if (!document.hidden) refreshVisible(); });

@@ -582,7 +582,15 @@
       const meeting=e.target.closest("[data-meeting-edit]");if(meeting){e.preventDefault();saveMeeting(meeting);return;}
       const result=e.target.closest("[data-training-result]");if(result){e.preventDefault();saveTrainingResult(result,e.submitter?.value||"");}
     });
-    window.setInterval(()=>{wrapSynthesisRenderer();wrapProfileRenderer();ensurePermissionEditor();},1000);
+    const attachRenderers=()=>{wrapSynthesisRenderer();wrapProfileRenderer();ensurePermissionEditor();};
+    // Modules can arrive after this script. Stop the fallback once all wrappers are installed.
+    const attachTimer=window.setInterval(()=>{
+      attachRenderers();
+      if(window.ccTrainingSynthesisWrapped&&window.ccTrainingProfileWrapped&&window.ccFormationAgendaPermissionWrapped)
+        window.clearInterval(attachTimer);
+    },1000);
+    window.addEventListener("cc:crm-cloud-ready",attachRenderers);
+    window.setTimeout(()=>window.clearInterval(attachTimer),15000);
     window.crmRenderFormationAgenda=renderAgenda;
     window.crmRenderSynthesisThemes=renderThemes;
     window.crmRefreshTrainingHistoryProfile=()=>{if(lastProfileId&&lastProfileTab==="quality")window.renderProfile?.(lastProfileId,lastProfileTab);};

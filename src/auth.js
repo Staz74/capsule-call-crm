@@ -649,7 +649,7 @@
     const now = Date.now();
     const cacheScope = currentKpiCacheScope();
     const scopeChanged = ensureKpiCacheScope(cacheScope);
-    if (!force && !scopeChanged && now - kpiLastCheckAt < 120000) return true;
+    if (!force && !scopeChanged && now - kpiLastCheckAt < 300000) return true;
     kpiLastCheckAt = now;
     kpiRefreshRunning = true;
     try {
@@ -717,7 +717,7 @@
     if (kpiPollStarted) return;
     kpiPollStarted = true;
     const refreshWhenVisible = () => { if (document.visibilityState !== "hidden") void refreshRemoteKpiRows(false); };
-    window.setInterval(refreshWhenVisible, 120000);
+    window.setInterval(refreshWhenVisible, 300000);
     document.addEventListener("visibilitychange", refreshWhenVisible);
     window.addEventListener("focus", refreshWhenVisible);
   }
@@ -727,8 +727,8 @@
     const stateVersionsStorageKey = "capsule__stateUpdatedAt";
     let cachedVersions = {};
     try { cachedVersions = JSON.parse(localStorage.getItem(stateVersionsStorageKey) || "{}") || {}; } catch {}
-    const { data, error } = await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key", "kpiRows");
-    if (error) throw error;
+    const read = async query => { const result = await query(); if (result.error) throw Object.assign(new Error(result.error.message || "Lecture indisponible"), result.error, {status:result.status || result.error.status}); return result; };
+    const { data } = await window.CrmRequestTools.retryRead(() => read(() => client.from("crm_state_secure").select("state_key,updated_at").neq("state_key", "kpiRows")));
     const rows = data || [];
     if (currentProfile?.role && currentProfile.role !== "admin") {
       const { data: roleAccess, error: roleAccessError } = await client.rpc("crm_my_role_access");
@@ -749,9 +749,8 @@
       changedKeys.push(key);
     }
     if (changedKeys.length) {
-      const { data: payloadRows, error: payloadError } = await client.from("crm_state_secure")
-        .select("state_key,payload,updated_at").in("state_key", changedKeys);
-      if (payloadError) throw payloadError;
+      const { data: payloadRows } = await window.CrmRequestTools.retryRead(() => read(() => client.from("crm_state_secure")
+        .select("state_key,payload,updated_at").in("state_key", changedKeys)));
       for (const row of payloadRows || []) remote.set(row.state_key, row.payload);
     }
     cloudBase.clear(); for (const [key, payload] of remote) cloudBase.set(key, payload);
@@ -842,6 +841,7 @@
       cloudBase.set(key, payload);
     }
     const nextVersions = Object.fromEntries(rows.map(row => [row.state_key, row.updated_at || null]));
+    for (const row of rows) liveStateVersions.set(row.state_key, row.updated_at || null);
     storedOriginal.call(localStorage, stateVersionsStorageKey, JSON.stringify(nextVersions));
     const bootKpiScope = currentKpiCacheScope();
     const bootKpiScopeChanged = ensureKpiCacheScope(bootKpiScope);
@@ -1622,7 +1622,7 @@
   async function pollRemoteCollaboratorChanges() {
     if (!currentUser || !cloudReady || liveRealtimeConnected || liveCollaboratorPollRunning || document.visibilityState === "hidden") return;
     const now = Date.now();
-    if (now - liveCollaboratorLastPollAt < 120000) return;
+    if (now - liveCollaboratorLastPollAt < 300000) return;
     liveCollaboratorLastPollAt = now;
     liveCollaboratorPollRunning = true;
     try {
@@ -2208,9 +2208,11 @@ function setupTaskBoardEnhancements() {
 
   async function setupLiveCollaboratorSync() {
     if (!currentUser || !cloudReady) return;
-    const { data, error } = await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key","kpiRows");
-    if (error) { console.warn("CRM live state sync setup:",error); }
-    else for (const row of data||[]) liveStateVersions.set(row.state_key,row.updated_at||null);
+    if (!liveStateVersions.size) {
+      const { data, error } = await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key","kpiRows");
+      if (error) { console.warn("CRM live state sync setup:",error); }
+      else for (const row of data||[]) liveStateVersions.set(row.state_key,row.updated_at||null);
+    }
     if (!liveCollaboratorWatcherStarted) {
       liveCollaboratorWatcherStarted=true;
       window.setInterval(pollRemoteCollaboratorChanges,120000);
@@ -2358,7 +2360,40 @@ function setupTaskBoardEnhancements() {
     return phase8ReportingModulePromise;
   }
 
-  async function activate(session) {
+  function offerSessionRetry() {
+    const form = $("loginForm");
+    if (!form) return;
+    let button = $("crmRetrySession");
+    if (!button) {
+      button = document.createElement("button");
+      button.id = "crmRetrySession"; button.type = "button"; button.className = "btn";
+      button.textContent = "Réessayer le chargement de ma session";
+      form.appendChild(button);
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const {data, error} = await client.auth.getSession();
+          if (error || !data?.session) throw error || new Error("Session expirée");
+          document.body.classList.add("auth-pending");
+          const result = await activate(data.session);
+          if (result && result !== "reloading") button.remove();
+        } catch {
+          showMessage("loginMessage", "Session indisponible. Reconnecte-toi pour continuer.", true);
+        } finally {
+          button.disabled = false;
+          document.body.classList.remove("auth-pending", "workspace-entering");
+        }
+      });
+    }
+    button.hidden = false;
+  }
+  const activateOnce = window.CrmRequestTools.singleFlight();
+  let pendingLoginSession = null;
+  function activate(session) {
+    if (!session?.user?.id) return Promise.resolve(false);
+    return activateOnce(session.user.id, () => activateSession(session));
+  }
+  async function activateSession(session) {
     const user = session?.user;
     if (!user) return false;
     let profileResult = null;
@@ -2373,7 +2408,7 @@ function setupTaskBoardEnhancements() {
       const message = String(profileResult.error.message || "");
       const transient = [408, 429, 500, 502, 503, 504].includes(status) || /fetch|network|timeout|temporar/i.test(message);
       if (!transient || attempt === 2) break;
-      await new Promise((resolve) => window.setTimeout(resolve, 400 * (attempt + 1)));
+      await new Promise((resolve) => window.setTimeout(resolve, (status === 429 ? 2000 : 400) * (attempt + 1)));
     }
     const { data: profile, error } = profileResult || {};
     if (error) {
@@ -2381,9 +2416,12 @@ function setupTaskBoardEnhancements() {
       showMessage("loginMessage", "La vérification du compte est momentanément indisponible. Ta session est conservée ; attends quelques secondes puis réessaie.", true);
       const gate = $("authGate"); if (gate) gate.hidden = false;
       document.body.classList.remove("auth-pending", "workspace-entering");
+      offerSessionRetry();
       return false;
     }
     if (!profile || !profile.is_active || profile.role !== user.app_metadata?.role) {
+      pendingLoginSession = null;
+      $("crmRetrySession")?.remove();
       await client.auth.signOut({ scope: "local" });
       currentUser = currentProfile = null;
       cloudReady = false;
@@ -2399,11 +2437,12 @@ function setupTaskBoardEnhancements() {
     if (dashboardGreeting) dashboardGreeting.textContent = firstName ? "Bonjour " + firstName : "Bonjour";
     try { await syncState(); } catch (error) {
       console.error("CRM sync:", error); setSync("Erreur de synchronisation", true);
-      showMessage("loginMessage", "Connexion réussie, mais le chargement de la base a échoué : " + (error.message || "vérifie la connexion au projet."));
+      showMessage("loginMessage", "Connexion réussie, mais le chargement a échoué. Tu peux réessayer sans saisir ton mot de passe.", true);
+      offerSessionRetry();
       return false;
     }
     if (currentUser?.id !== user.id || !cloudReady) return false;
-    if (refreshAppStateIfStale()) return false;
+    if (refreshAppStateIfStale()) return "reloading";
     try { if (await ensureFormationAgendaModule()) ensureFormationAgendaRoleDefaults(); ensureQuestJournalRoleDefaults(); await ensureQualityTrainingModule(); } catch (error) { console.warn("Formation & agenda module:", error); }
     try { if (await ensureContractsModule()) window.crmMountContracts?.(); } catch (error) { console.warn("Contrats module:", error); }
     if (["admin", "rh", "chef_plateau"].includes(profile.role)) {
@@ -2448,13 +2487,14 @@ function setupTaskBoardEnhancements() {
         gate.getBoundingClientRect();
         document.body.classList.add("workspace-entering");
         gate.classList.add("auth-exiting");
-        await new Promise((resolve) => setTimeout(resolve, 620));
+        await new Promise((resolve) => setTimeout(resolve, 260));
       }
       gate.hidden = true;
       gate.classList.remove("auth-exiting");
     }
     document.body.classList.remove("auth-pending", "workspace-entering");
     $("loginForm")?.classList.remove("auth-submitting");
+    $("crmRetrySession")?.remove();
     if (profile.role === "admin") { setupCallerAccountFields(); listAccounts().catch((e) => { console.error(e); showMessage("accountMessage", e.message, true); }); }
     return true;
   }
@@ -2565,9 +2605,9 @@ function setupTaskBoardEnhancements() {
     if(!ctx){canvas.remove();curtain.remove();document.body.classList.remove("cc-transition-active");return Promise.resolve()}
     const dpr=Math.min(window.devicePixelRatio||1,2),width=window.innerWidth,height=window.innerHeight;
     canvas.width=width*dpr;canvas.height=height*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
-    const colors=["#f3b4c3","#ffe3e9","#d95e7d","#f8cbd4"],count=width<700?100:190;
+    const colors=["#f3b4c3","#ffe3e9","#d95e7d","#f8cbd4"],count=width<700?35:65;
     const petals=Array.from({length:count},()=>({x:Math.random()*width,y:Math.random()*height,vx:width*.68+Math.random()*width*.36,vy:18+Math.random()*height*.28,size:4+Math.random()*11,angle:Math.random()*6.28,spin:(Math.random()-.5)*8,phase:Math.random()*6.28,sway:12+Math.random()*38,color:colors[Math.floor(Math.random()*colors.length)],depth:.35+Math.random()*.65}));
-    let raf=0,start=performance.now();const duration=2050;
+    let raf=0,start=performance.now();const duration=1000;
     return new Promise(resolve=>{
       const draw=now=>{
         const t=Math.min(1,(now-start)/duration),ease=t*t*(3-2*t);
@@ -3003,19 +3043,27 @@ function setupTaskBoardEnhancements() {
           button.innerHTML = busy ? '<span class="auth-button-spinner" aria-hidden="true"></span><span>Connexion…</span>' : buttonLabel;
         }
       };
+      if (form.dataset.submitting === "true") return;
+      form.dataset.submitting = "true";
       document.body.classList.add("auth-pending");
       setBusy(true);
       showMessage("loginMessage", "Vérification de vos accès…", false);
       try {
-        const { data, error } = await client.auth.signInWithPassword({ email:usernameEmail(username), password });
-        if (error) {
-          showMessage("loginMessage", "Identifiant ou mot de passe incorrect.");
+        const result = pendingLoginSession?.username === username && pendingLoginSession?.passwordFieldUnchanged
+          ? { data:{ session:pendingLoginSession.session }, error:null }
+          : await client.auth.signInWithPassword({ email:usernameEmail(username), password });
+        const { data, error } = result;
+        if (error || !data?.session) {
+          const status = Number(error?.status);
+          showMessage("loginMessage", status === 429 ? "Trop de tentatives. Patiente un instant avant de réessayer." : status >= 500 || /fetch|network/i.test(error?.message || "") ? "Connexion temporairement indisponible. Réessaie dans un instant." : "Identifiant ou mot de passe incorrect.");
           setBusy(false);
           document.body.classList.remove("auth-pending");
           return;
         }
+        pendingLoginSession = { username, session:data.session, passwordFieldUnchanged:true };
         const isCallerAccount = data.session?.user?.app_metadata?.role === "caller";
         if ((selectedLoginMode === "caller") !== isCallerAccount) {
+          pendingLoginSession = null;
           await client.auth.signOut({ scope: "local" });
           showMessage("loginMessage", selectedLoginMode === "caller" ? "Ce compte n’est pas un accès collaborateur. Choisis Gestion du call." : "Ce compte est réservé à Mon salaire. Choisis Accès collaborateur.");
           setBusy(false);
@@ -3025,9 +3073,14 @@ function setupTaskBoardEnhancements() {
         showMessage("loginMessage", "Ouverture de votre espace…", false);
         const transition = playCherryTransition(button);
         const activated = await activate(data.session);
+        if (activated === "reloading") return;
         await transition;
+        if (activated) pendingLoginSession = null;
         if (!activated) {
           setBusy(false);
+          if (pendingLoginSession) {
+            if (button) button.innerHTML = "Réessayer le chargement";
+          }
           document.body.classList.remove("auth-pending", "workspace-entering");
         }
       } catch (error) {
@@ -3035,8 +3088,9 @@ function setupTaskBoardEnhancements() {
         showMessage("loginMessage", "Connexion impossible pour le moment. Vérifie ta connexion et réessaie.");
         setBusy(false);
         document.body.classList.remove("auth-pending", "workspace-entering");
-      }
+      } finally { form.dataset.submitting = "false"; }
     });
+    for (const id of ["loginUsername", "loginPassword"]) $(id)?.addEventListener("input", () => { pendingLoginSession = null; const button = $("loginForm")?.querySelector('button[type="submit"]'); if (button && !button.disabled) button.textContent = "Se connecter"; });
     $("showBootstrap")?.addEventListener("click", () => {
       bootstrapCodeVisible = !bootstrapCodeVisible;
       $("bootstrapPane").hidden = !bootstrapCodeVisible;
@@ -3181,9 +3235,9 @@ function setupTaskBoardEnhancements() {
         }
       } catch (error) { showMessage("accountMessage", error.message); }
     });
-    await checkBootstrapStatus();
     const { data: { session } } = await client.auth.getSession();
     if (session) await activate(session);
+    else void checkBootstrapStatus();
   });
 })();
 
