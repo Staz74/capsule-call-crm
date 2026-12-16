@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
-import { analyzeAppointments } from "../_shared/brokerlink-analytics.mjs";
-import { canExposeReplyControl, hasDotScope, isSafeRelatedPath, safeStateMetricsShape, validIdempotencyKey, validMetricSummary, validPeriod, validShortText } from "../_shared/dot-policy.mjs";
+import { analyzeAppointments } from "./brokerlink-analytics.mjs";
+import { canExposeReplyControl, hasDotScope, isSafeRelatedPath, safeStateMetricsShape, validIdempotencyKey, validMetricSummary, validPeriod, validShortText } from "./dot-policy.mjs";
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 const statusError = (message: string, status = 400) => Object.assign(new Error(message), { status, publicMessage: true });

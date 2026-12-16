@@ -4,8 +4,8 @@ import { readFile } from "node:fs/promises";
 import {
   DOT_SCOPES, canExposeReplyControl, hasDotScope, isSafeRelatedPath,
   safeStateMetricsShape, validIdempotencyKey, validMetricSummary, validPeriod, validShortText,
-} from "../supabase/functions/_shared/dot-policy.mjs";
-import { analyzeAppointments as dotAppointmentAnalysis } from "../supabase/functions/_shared/brokerlink-analytics.mjs";
+} from "../supabase/functions/dot-api/dot-policy.mjs";
+import { analyzeAppointments as dotAppointmentAnalysis } from "../supabase/functions/dot-api/brokerlink-analytics.mjs";
 
 const api = await readFile(new URL("../supabase/functions/dot-api/index.ts", import.meta.url), "utf8");
 const migration = await readFile(new URL("../supabase/migrations/20261216130000_dot_private_assistant.sql", import.meta.url), "utf8");
