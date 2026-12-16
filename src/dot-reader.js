@@ -18,7 +18,83 @@
   function setView(connected) {
     loginView.hidden = connected;
     readView.hidden = !connected;
+    if (connected) void loadRecipients();
+    else {
+      document.getElementById("messageArea").hidden = true;
+      document.getElementById("pendingMessages").replaceChildren();
+    }
   }
+
+  async function dotAction(action, values = {}) {
+    const session = await currentSession();
+    if (!session) { setView(false); throw new Error("Session expirée. Reconnectez Dot."); }
+    const response = await fetch(apiUrl, {
+      method: "POST", credentials: "omit",
+      headers: { apikey: publishableKey, Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...values }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(response.status === 403 ? "Droit Dot indisponible." : "Opération indisponible. Réessayez.");
+    return data;
+  }
+
+  let sendAttempt = null;
+  async function loadRecipients() {
+    try {
+      const { recipients } = await dotAction("dot-recipients");
+      const select = document.getElementById("recipient");
+      select.replaceChildren();
+      for (const person of recipients || []) select.add(new Option(person.display_name, person.id));
+      document.getElementById("messageArea").hidden = !select.options.length;
+    } catch { document.getElementById("messageArea").hidden = true; }
+  }
+  document.getElementById("sendForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector("button");
+    const values = {
+      kind: document.getElementById("kind").value, recipientId: document.getElementById("recipient").value,
+      title: document.getElementById("subject").value.trim(), message: document.getElementById("message").value.trim(),
+    };
+    const signature = JSON.stringify(values);
+    if (!sendAttempt || sendAttempt.signature !== signature) sendAttempt = { signature, key: "dot:" + crypto.randomUUID() };
+    button.disabled = true;
+    try {
+      await dotAction("dot-send", { ...values, idempotencyKey: sendAttempt.key });
+      sendAttempt = null; event.target.reset(); setStatus("Publication confirmée.", "success");
+    } catch (error) { setStatus(error.message, "error"); }
+    finally { button.disabled = false; }
+  });
+  document.getElementById("pendingButton").addEventListener("click", async event => {
+    const button = event.currentTarget, list = document.getElementById("pendingMessages");
+    button.disabled = true;
+    try {
+      const { messages } = await dotAction("dot-inbox");
+      list.replaceChildren();
+      if (!messages.length) { list.textContent = "Aucune réponse en attente."; return; }
+      for (const message of messages) {
+        const card = document.createElement("article"); card.className = "notice";
+        const heading = document.createElement("strong"); heading.textContent = message.title + " · " + message.author;
+        const body = document.createElement("p"); body.textContent = message.body;
+        const time = document.createElement("small"); time.textContent = formatTime(message.created_at);
+        const reply = document.createElement("textarea"); reply.placeholder = "Réponse de Dot dans ce fil";
+        const send = document.createElement("button"); send.type = "button"; send.textContent = "Répondre et accuser réception";
+        const ack = document.createElement("button"); ack.type = "button"; ack.textContent = "Marquer comme traité";
+        const key = "dot-reply:" + message.message_id;
+        async function finish(withReply) {
+          if (withReply && !reply.value.trim()) return;
+          send.disabled = ack.disabled = true;
+          try {
+            if (withReply) await dotAction("dot-reply", { threadId: message.thread_id, message: reply.value.trim(), idempotencyKey: key });
+            await dotAction("dot-ack", { messageId: message.message_id });
+            card.remove(); setStatus("Message traité.", "success");
+          } catch (error) { setStatus(error.message, "error"); send.disabled = ack.disabled = false; }
+        }
+        send.onclick = () => void finish(true); ack.onclick = () => void finish(false);
+        card.append(heading, body, time, reply, send, ack); list.append(card);
+      }
+    } catch (error) { setStatus(error.message, "error"); }
+    finally { button.disabled = false; }
+  });
   function tokyoPeriod() {
     const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
       timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit",
