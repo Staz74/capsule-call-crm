@@ -17,9 +17,10 @@
     .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px}button{padding:11px 16px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--text);font:700 14px Inter,Manrope,system-ui,sans-serif;cursor:pointer}button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}button.primary{border-color:var(--pink-light);background:linear-gradient(110deg,#f477ac,#ff9acb);color:#261323}button:disabled{opacity:.6;cursor:wait}.status{min-height:24px;margin:12px 0 0;color:var(--gold);font-size:13px}.status[data-kind=error]{color:var(--red)}.status[data-kind=success]{color:var(--green)}
     [hidden]{display:none!important}.metric{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:18px;padding:18px;border:1px solid var(--line);border-radius:15px;background:var(--panel)}.metric strong{color:var(--green);font-size:36px;line-height:1.1}.metric small{display:block;margin-top:5px;color:var(--muted)}.meta{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.meta div{padding:11px;border:1px solid #a54c794d;border-radius:12px;background:var(--panel)}.meta b{display:block;margin-bottom:3px;color:var(--muted);font-size:12px}.meta span{font-variant-numeric:tabular-nums}footer{margin:15px 4px 0;color:var(--muted);font-size:12px;text-align:center}
     @media(max-width:520px){body{padding:14px}.card{padding:18px}h1{font-size:24px}.row,.meta{grid-template-columns:1fr}.metric{align-items:flex-start;flex-direction:column}.metric strong{font-size:32px}}
+    select,textarea{width:100%;padding:12px 13px;border:1px solid var(--line);border-radius:10px;background:#211521;color:var(--text);font:inherit}textarea{min-height:76px;resize:vertical}select:focus,textarea:focus{outline:2px solid var(--pink)}
   </style>
   <script defer src="./src/supabase-config.js"></script>
-  <script defer src="./src/dot-reader.js?v=1"></script>
+  <script defer src="./src/dot-reader.js?v=3"></script>
 </head>
 <body>
   <main>
@@ -27,8 +28,8 @@
     <section class="card" aria-labelledby="loginTitle">
       <div id="loginView">
         <h2 id="loginTitle">Connexion sécurisée</h2>
-        <p class="muted">Connectez l’identité Dot dédiée pour consulter les agrégats autorisés.</p>
-        <div class="notice">Accès limité à la présence LPP agrégée, après vérification du compte et de son autorisation. Aucun salaire, nom, dossier RH ou détail client n’est affiché. La session reste dans le stockage de ce profil de navigateur pour faciliter les visites suivantes ; utilisez uniquement le profil cloud de Dot, jamais un profil partagé. Ce stockage navigateur n’est pas un coffre de jetons certifié, et la réutilisation par la tâche planifiée reste à vérifier.</div>
+        <p class="muted">Connectez l’identité Dot dédiée pour accéder aux fonctions autorisées.</p>
+        <div class="notice">Accès limité aux agrégats LPP et à la messagerie privée autorisée. Aucun salaire, dossier RH ou détail client n’est affiché. La session reste dans ce profil de navigateur ; utilisez uniquement le profil privé de Dot. La réutilisation par une tâche planifiée dépend de son accès à ce profil.</div>
         <form id="loginForm" autocomplete="on">
           <label for="email">Adresse de l’identité Dot</label><input id="email" name="username" type="email" autocomplete="username" required>
           <label for="password">Mot de passe</label><input id="password" name="password" type="password" autocomplete="current-password" required>
@@ -44,10 +45,24 @@
           <div class="metric"><div><b>Résultat sur la période</b><small id="availability"></small></div><strong id="presenceValue">—</strong></div>
           <div class="meta"><div><b>RDV honorés / dénominateur</b><span id="volume">—</span></div><div><b>Total de lignes LPP</b><span id="records">—</span></div><div><b>Données actualisées</b><span id="freshness">Indisponible</span></div><div><b>Lecture exécutée</b><span id="generated">—</span></div></div>
         </div>
+        <section id="messageArea" hidden style="margin-top:24px;border-top:1px solid #a54c79;padding-top:16px">
+          <h2>Messagerie privée</h2>
+          <p class="muted">Les messages restent dans le fil du destinataire autorisé.</p>
+          <form id="sendForm">
+            <label for="recipient">Destinataire autorisé</label><select id="recipient" required></select>
+            <label for="kind">Type</label><select id="kind"><option value="message">Message de suivi</option><option value="alert">Alerte</option></select>
+            <label for="subject">Titre</label><input id="subject" maxlength="180" required>
+            <label for="message">Message</label><textarea id="message" maxlength="1800" required></textarea>
+            <div class="actions"><button class="primary" type="submit">Publier dans le fil privé</button></div>
+          </form>
+          <div class="actions"><button id="replayButton" type="button" hidden>Rejouer la dernière publication</button></div>
+          <div class="actions"><button id="pendingButton" type="button">Lire les réponses en attente</button></div>
+          <div id="pendingMessages" aria-live="polite"></div>
+        </section>
       </div>
       <p id="status" class="status" role="status" aria-live="polite"></p>
     </section>
-    <footer>Lecture seule · Authentification Supabase · Révocable par l’administrateur</footer>
+    <footer>Accès limité · Authentification Supabase · Révocable par l’administrateur</footer>
   </main>
 </body>
 </html>
