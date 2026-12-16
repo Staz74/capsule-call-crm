@@ -22,6 +22,8 @@
     else {
       document.getElementById("messageArea").hidden = true;
       document.getElementById("pendingMessages").replaceChildren();
+      document.getElementById("replayButton").hidden = true;
+      sendAttempt = lastPublication = null;
     }
   }
 
@@ -38,7 +40,7 @@
     return data;
   }
 
-  let sendAttempt = null;
+  let sendAttempt = null, lastPublication = null;
   async function loadRecipients() {
     try {
       const { recipients } = await dotAction("dot-recipients");
@@ -59,8 +61,19 @@
     if (!sendAttempt || sendAttempt.signature !== signature) sendAttempt = { signature, key: "dot:" + crypto.randomUUID() };
     button.disabled = true;
     try {
-      await dotAction("dot-send", { ...values, idempotencyKey: sendAttempt.key });
-      sendAttempt = null; event.target.reset(); setStatus("Publication confirmée.", "success");
+      const result = await dotAction("dot-send", { ...values, idempotencyKey: sendAttempt.key });
+      lastPublication = { ...values, idempotencyKey: sendAttempt.key };
+      document.getElementById("replayButton").hidden = false;
+      sendAttempt = null; event.target.reset(); setStatus("Publication confirmée · fil " + result.threadId, "success");
+    } catch (error) { setStatus(error.message, "error"); }
+    finally { button.disabled = false; }
+  });
+  document.getElementById("replayButton").addEventListener("click", async event => {
+    if (!lastPublication) return;
+    const button = event.currentTarget; button.disabled = true;
+    try {
+      const result = await dotAction("dot-send", lastPublication);
+      setStatus((result.created ? "Publication créée" : "Rejeu sans doublon") + " · fil " + result.threadId, "success");
     } catch (error) { setStatus(error.message, "error"); }
     finally { button.disabled = false; }
   });
@@ -219,6 +232,7 @@
         return;
       }
       const data = await fetchMetrics(session, period);
+      setView(true);
       showMetric(data);
       setStatus(`Lecture terminée · ${period.from} au ${period.to}.`, "success");
     } catch (error) {

@@ -306,7 +306,7 @@
     async function refreshInbox() {
       if (inflight) return;
       inflight = true;
-      try { renderInbox(await invoke("inbox-list")); }
+      try { const data = await invoke("inbox-list"); renderInbox(data); return data; }
       catch { if (!preview) root.hidden = true; empty("La boîte Dot est temporairement indisponible."); }
       finally { inflight = false; }
     }
@@ -318,11 +318,16 @@
     function openPanel() {
       rest(); clearTimeout(idleTimer);
       panel.hidden = false; toggle.setAttribute("aria-expanded", "true");
-      void refreshInbox(); $(".cc-dot-close", root).focus();
+      $(".cc-dot-close", root).focus();
+      void refreshInbox().then(data => {
+        const unread = !preview && data?.threads?.find(thread => thread.unread && thread.kind === "alert");
+        if (unread && !panel.hidden && !currentThread) void openThread(unread.id);
+      });
     }
     function closePanel() { panel.hidden = true; toggle.setAttribute("aria-expanded", "false"); currentThread = null; toggle.focus(); scheduleIdle(); }
     function refreshVisible() {
       if (document.hidden || root.hidden) return;
+      if (!panel.hidden && currentThread && (drafts.get(currentThread.id) || document.activeElement?.matches("textarea, input"))) return;
       if (!panel.hidden && currentThread) void openThread(currentThread.id);
       else void refreshInbox();
     }
