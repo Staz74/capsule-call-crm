@@ -261,8 +261,8 @@ Deno.serve(async (request: Request) => {
       const kind = body.kind;
       if (kind !== "message" && kind !== "alert") throw statusError("Type invalide.", 422);
       if (!isDot || !hasDotScope(identity, kind === "alert" ? "alerts.publish" : "threads.publish")) throw statusError("Publication refusée.", 403);
-        const textForValidation = typeof body.message === "string" ? body.message.replace(/[\r\n\t]/g, " ") : body.message;
-        if (!uuid(body.recipientId) || !idKey(body.idempotencyKey) || !validShortText(body.title, 180) || !validShortText(textForValidation, 1800)) throw statusError("Message invalide ou hors périmètre.", 422);
+      const textForValidation = typeof body.message === "string" ? body.message.replace(/[\r\n\t]/g, " ") : body.message;
+      if (!uuid(body.recipientId) || !idKey(body.idempotencyKey) || !validShortText(body.title, 180) || !validShortText(textForValidation, 1800)) throw statusError("Message invalide ou hors périmètre.", 422);
       const { data, error } = await admin.rpc("crm_dot_send_private", {
         p_actor: userId, p_key: body.idempotencyKey, p_kind: kind, p_recipient: body.recipientId,
         p_title: body.title, p_message: body.message,
@@ -340,6 +340,14 @@ Deno.serve(async (request: Request) => {
     if (!profile || profile.is_active !== true) throw statusError("Profil CRM inactif ou non autorisé.", 403);
 
     if (body.action === "inbox-list") return json(request, await listInbox(admin, userId));
+    if (body.action === "inbox-validate") {
+      if (!uuid(body.threadId)) throw statusError("Fil invalide.", 422);
+      const { data, error } = await admin.rpc("crm_dot_validate", { p_actor: userId, p_thread: body.threadId });
+      if (error?.code === "42501") throw statusError("Validation refusée.", 403);
+      if (error?.code === "22023") throw statusError("Prenez d’abord la demande en charge.", 409);
+      if (error || data !== true) throw statusError("Validation non enregistrée.", 503);
+      return json(request, { confirmed: true, threadId: body.threadId });
+    }
     if (body.action === "inbox-read") {
       const threadId = String(body.threadId || "");
       if (!uuid(threadId)) throw statusError("Fil invalide.", 422);

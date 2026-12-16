@@ -28,6 +28,6 @@ Demander à Dot de publier un message de vérification sans données métier pou
 
 ## Mise en service
 
-La migration `20261216075042_dot_private_threads.sql` ajoute les fonctions et colonnes nécessaires. La version 5 de `dot-api` conserve la vérification JWT. L’identité LPP existante a reçu les droits de messagerie et seul Wael est activé comme destinataire. Anna et Myriam restent désactivées.
+La migration `20261216075042_dot_private_threads.sql` ajoute les fonctions et colonnes nécessaires. La migration `20261216081305_dot_validate_alert.sql` permet la validation explicite d’une alerte prise en charge. La version 6 de `dot-api` conserve la vérification JWT. L’identité LPP existante a reçu les droits de messagerie et seul Wael est activé comme destinataire. Anna et Myriam restent désactivées.
 
 Le lecteur hébergé doit être mis à jour avec les deux fichiers ci-dessus. Le widget du CRM demeure dans la branche de refonte jusqu’à son déploiement distinct.

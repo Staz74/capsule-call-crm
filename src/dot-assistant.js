@@ -147,11 +147,6 @@
       if (reducedMotion.matches) { rest(); clearTimeout(idleTimer); clearTimeout(lookTimer); root.dataset.dotLook = "off"; }
       else scheduleIdle();
     });
-    // Only a confirmed Dot request may trigger the chewing-gum animation.
-    window.addEventListener("cc:dot-request-validated", event => {
-      if (authorized && event.detail?.confirmed === true && event.detail?.requestId) void play("validation");
-    });
-
     const client = () => window.crmSupabase;
     const profile = () => typeof window.crmCurrentProfile === "function" ? window.crmCurrentProfile() : null;
     const sessionReady = async () => {
@@ -257,6 +252,21 @@
           validate.disabled = true;
           try { const result = await validateDemo(thread.id);
             if (result?.confirmed) renderThread(result.thread, true);
+          } catch (error) { validate.disabled = false; showError(error); }
+        });
+        actions.appendChild(validate);
+      }
+      if (!preview && thread.kind === "alert" && thread.status === "claimed" && thread.claimed_by === profile()?.id) {
+        const validate = document.createElement("button"); validate.type = "button"; validate.className = "cc-dot-link"; validate.textContent = "Valider la demande";
+        validate.addEventListener("click", async () => {
+          if (!window.confirm("Confirmer la validation de cette demande ?")) return;
+          validate.disabled = true;
+          try {
+            const result = await invoke("inbox-validate", { threadId: thread.id });
+            if (result.confirmed === true && result.threadId === thread.id) {
+              void play("validation");
+              await openThread(thread.id);
+            } else { validate.disabled = false; showError(new Error("Validation non confirmée.")); }
           } catch (error) { validate.disabled = false; showError(error); }
         });
         actions.appendChild(validate);
