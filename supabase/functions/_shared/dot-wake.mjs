@@ -14,9 +14,28 @@ export function wakeConfig(env) {
       !/^\d+$/.test(app || "") || !/^\d+$/.test(installation || "") || !key) return null;
   return { pr, app, installation, key };
 }
+// GitHub downloads RSA PKCS#1 keys; Web Crypto imports PKCS#8.
+export function privateKeyDer(value) {
+  const normalized = value.replace(/\\n/g,"\n");
+  const pkcs1 = normalized.includes("-----BEGIN RSA PRIVATE KEY-----");
+  const b64 = normalized.replace(/-----[^-]+-----|\s/g,"");
+  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  if (!pkcs1) return bytes;
+  const join = (...parts) => {
+    const result = new Uint8Array(parts.reduce((n,p) => n+p.length,0));
+    let offset=0; for (const part of parts) { result.set(part,offset); offset+=part.length; } return result;
+  };
+  const der = (tag,body) => {
+    const n=body.length; let length;
+    if (n<128) length=Uint8Array.of(n);
+    else { const octets=[]; for(let x=n;x>0;x>>>=8) octets.unshift(x&255); length=Uint8Array.of(128|octets.length,...octets); }
+    return join(Uint8Array.of(tag),length,body);
+  };
+  const rsaAlgorithm=Uint8Array.of(0x30,0x0d,0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01,0x05,0x00);
+  return der(0x30,join(Uint8Array.of(0x02,0x01,0x00),rsaAlgorithm,der(0x04,bytes)));
+}
 export async function githubWake(config, nonce, fetcher = fetch) {
-  const pem = config.key.replace(/\\n/g,"\n").replace(/-----[^-]+-----|\s/g,"");
-  const der = Uint8Array.from(atob(pem), c => c.charCodeAt(0));
+  const der = privateKeyDer(config.key);
   const key = await crypto.subtle.importKey("pkcs8",der,{ name:"RSASSA-PKCS1-v1_5",hash:"SHA-256" },false,["sign"]);
   const now = Math.floor(Date.now()/1000);
   const unsigned = json64({alg:"RS256",typ:"JWT"}) + "." + json64({iat:now-60,exp:now+480,iss:config.app});

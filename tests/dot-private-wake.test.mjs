@@ -1,7 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { wakeBody, wakeConfig, githubWake } from "../supabase/functions/_shared/dot-wake.mjs";
+import { wakeBody, wakeConfig, githubWake, privateKeyDer } from "../supabase/functions/_shared/dot-wake.mjs";
+import { generateKeyPairSync, createPrivateKey } from "node:crypto";
+
+test("accepts GitHub RSA PEM and PKCS8", () => {
+  const {privateKey} = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const rsa = privateKey.export({type:"pkcs1",format:"pem"});
+  const pkcs8 = privateKey.export({type:"pkcs8",format:"pem"});
+  for (const value of [rsa, rsa.replace(/\n/g,"\\n"), pkcs8]) {
+    const restored = createPrivateKey({key:Buffer.from(privateKeyDer(value)),format:"der",type:"pkcs8"});
+    assert.deepEqual(restored.export({format:"der",type:"pkcs8"}),privateKey.export({format:"der",type:"pkcs8"}));
+  }
+});
 
 test("neutral wake and disabled by default", () => {
   assert.equal(wakeConfig(() => undefined), null);
