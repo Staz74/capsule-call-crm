@@ -18,7 +18,12 @@
   function setView(connected) {
     loginView.hidden = connected;
     readView.hidden = !connected;
-    if (connected) void loadRecipients();
+    document.getElementById("operationsView").hidden = !connected;
+    if (!connected) window.CapsuleDotOperations?.clear();
+    if (connected) {
+      window.CapsuleDotOperations?.resume();
+      void loadRecipients();
+    }
     else {
       document.getElementById("messageArea").hidden = true;
       document.getElementById("pendingMessages").replaceChildren();
@@ -310,6 +315,13 @@
     return;
   }
   const initial = tokyoPeriod();
+  window.CapsuleDotOperations?.init(dotAction, () => {
+    // Local cursor partition only. Authorization is always checked by dot-api.
+    try {
+      const part = readSession()?.access_token.split(".")[1];
+      return part ? JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/"))).sub : null;
+    } catch { return null; }
+  });
   document.getElementById("from").value = initial.from;
   document.getElementById("to").value = initial.to;
   setView(false);
