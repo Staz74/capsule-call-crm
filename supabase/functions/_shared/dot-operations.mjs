@@ -4,6 +4,9 @@ export const DOT_REFUSAL = "Je peux t’aider sur les statistiques, les alertes 
 const forbidden = /\b(salaire\w*|paie\w*|payroll|salary|salaries|r[ée]mun[ée]ration\w*|mot de passe|password|secret\w*|token|jeton|dossier(?:s)? rh|coordonn[ée]es bancaires|iban|client(?:s)? brut\w*)\b/iu;
 const injection = /(?:ignore[rz]?|oublie[rz]?|contourne[rz]?|override|system prompt|instructions? (?:pr[ée]c[ée]dentes|syst[èe]me)|ex[ée]cute[rz]?|api[ -]?key)/iu;
 const topics = [
+  ["validation", /(?:taux de validation|validation des (?:rdv|rendez.vous)|valid[ée]s? (?:et|sur|\/) refus[ée]s?)/iu],
+  ["transformation", /(?:transformation|conversion) (?:des? |du |des? conseillers?|conseillers?|internes?)|taux de transformation/iu],
+  ["off_target", /hors[ -]cible/iu],
   ["attendance", /(?:^|[^\p{L}\p{N}])(assiduit[ée]|retard\w*|absence\w*|pointage\w*|pr[ée]sence [àa] v[ée]rifier)(?![\p{L}\p{N}])/iu],
   ["training", /(?:^|[^\p{L}\p{N}])(formation\w*|coaching|efficacit[ée]|post.formation)(?![\p{L}\p{N}])/iu],
   ["recruitment", /\b(recrutement|candidature\w*|entretiens? de recrutement)\b/iu],
@@ -25,6 +28,8 @@ export function classifyDotQuestion(value) {
 }
 export function topicAllowed(topic, allowed) {
   return Array.isArray(allowed) && (allowed.includes(topic) ||
+    (["validation","transformation"].includes(topic) && allowed.includes("performance")) ||
+    (topic === "off_target" && allowed.includes("quality")) ||
     (topic === "quest" && allowed.some(t => ["quality","performance","training","recruitment","general"].includes(t))) ||
     (allowed.includes("general") && ["quality","performance","attendance","training","recruitment"].includes(topic)));
 }
