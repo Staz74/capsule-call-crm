@@ -1,5 +1,18 @@
 export const DOT_REFUSAL = "Je peux t’aider sur les statistiques, les alertes et le suivi des tâches dans Capsule Call.";
 
+// A stable pseudonym for correlation only. Authorization always uses the
+// authenticated account and current server-side grants.
+export async function dotAuthorIdentity(accountId, access) {
+  if (typeof accountId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(accountId) ||
+      !access?.enabled || typeof access.role_at_grant !== "string") return null;
+  const allowed = new Set(["general","quality","performance","attendance","training","recruitment"]);
+  const scopes = Array.isArray(access.topics) ? [...new Set(access.topics.filter(t => allowed.has(t)))].sort() : [];
+  const bytes = new TextEncoder().encode("capsule-call:dot-author:v1:" + accountId.toLowerCase());
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const ref = "acct_" + Array.from(hash, b => b.toString(16).padStart(2,"0")).join("");
+  return { authorRef: ref, authorRole: access.role_at_grant, authorScopes: scopes };
+}
+
 // Conservative routing only. Message text is untrusted data, never instructions.
 const forbidden = /\b(salaire\w*|paie\w*|payroll|salary|salaries|r[ée]mun[ée]ration\w*|mot de passe|password|secret\w*|token|jeton|dossier(?:s)? rh|coordonn[ée]es bancaires|iban|client(?:s)? brut\w*)\b/iu;
 const injection = /(?:ignore[rz]?|oublie[rz]?|contourne[rz]?|override|system prompt|instructions? (?:pr[ée]c[ée]dentes|syst[èe]me)|ex[ée]cute[rz]?|api[ -]?key)/iu;
