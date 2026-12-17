@@ -5,6 +5,22 @@ session authentifiée existante. Les droits sont contrôlés côté serveur. Ne
 jamais copier de jeton dans GitHub ou dans un message.
 Le lecteur privé reste accessible sur https://capsule-call.com/dot-reader.html.
 
+Dans le profil cloud déjà connecté, ouvrir « Suivi opérationnel », puis
+« Lire les signaux » ou « Lire les suivis de formation ». Ces boutons ne
+publient rien. Après lecture et traitement de toute une page, utiliser
+« Mémoriser ce curseur et lire la page suivante ». Les curseurs sont conservés
+dans ce profil de navigateur, par identité. Une tâche planifiée utilisant un
+autre profil ne partage pas automatiquement ces curseurs ni cette session.
+
+Pour le premier contrôle, « Tester la publication privée » envoie, après
+confirmation, un message de diagnostic identifié à Wael uniquement. La clé
+stable empêche un second fil lors d’un rejeu. Ce contrôle ne crée aucune
+alerte métier. Une fois confirmé, un signal à l’état « review » permet de
+préparer une publication liée à sa version. Le lecteur demande les
+destinataires autorisés pour le thème et le serveur vérifie à nouveau le
+destinataire, l’action et la validité du signal avant publication.
+Les règles suspendues restent suspendues.
+
 ## Analyse horaire
 
 La tâche planifiée de Dot appelle dot-signals avec after égal au dernier
