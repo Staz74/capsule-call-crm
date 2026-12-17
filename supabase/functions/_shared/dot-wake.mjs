@@ -67,9 +67,30 @@ export async function githubWake(config, nonce, fetcher = fetch) {
     }
     return response.json();
   }
-  const token = await call("/app/installations/"+config.installation+"/access_tokens",jwt,"POST",{
-    repositories:["capsule-call-agent-coordination"],permissions:{pull_requests:"write"}
-  });
+  let token;
+  try {
+    token = await call("/app/installations/"+config.installation+"/access_tokens",jwt,"POST",{
+      repositories:["capsule-call-agent-coordination"],permissions:{pull_requests:"write"}
+    });
+  } catch (error) {
+    if (error?.message !== "github_token_422") throw error;
+    // Inspect the installation using the app JWT. Never log the JWT or response body.
+    let installation;
+    try {
+      const response = await fetcher(api+"/app/installations/"+config.installation,{
+        signal:AbortSignal.timeout(12000),headers:{Accept:"application/vnd.github+json",Authorization:"Bearer "+jwt,"X-GitHub-Api-Version":"2022-11-28"}
+      });
+      if (response.ok) installation = await response.json();
+    } catch { /* keep the original error if inspection is unavailable */ }
+    const level = value => ["read","write","admin"].includes(value) ? value : "none";
+    if (installation) {
+      const diagnostic = "github_installation_pr_"+level(installation.permissions?.pull_requests)+
+        "_issues_"+level(installation.permissions?.issues)+
+        (installation.suspended_at ? "_suspended" : "");
+      console.error("dot_wake_installation:"+diagnostic);
+    }
+    throw error;
+  }
   if (!token.token) throw Error("github_unavailable");
   const base = "/repos/"+repo;
   const repository = await call(base,token.token);
