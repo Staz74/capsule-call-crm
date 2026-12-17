@@ -419,6 +419,12 @@
     const task=tasks.find(item=>String(item.legacyOriginalId)===String(id));
     if(task&&$("#screen-tasks.active"))openDailyQualityTask(task);
   };
+  async function linkExistingTraining(questId,trainingId){
+    const {error}=await supabase().from("crm_quest_links").insert({
+      quest_id:questId,link_type:"training",source_id:String(trainingId),created_by:profile().id
+    });
+    if(error&&error.code!=="23505")throw error;
+  }
   async function ensureQualityTrainingTasks({questId,caseId,key,label},attempt=0){
     if(!questId||!caseId||!key||!supabase())return;
     const [{data:people,error:peopleError},{data:library,error:libraryError}]=await Promise.all([
@@ -431,6 +437,7 @@
     const owner=named.length===1?named[0]:trainers.length===1?trainers[0]:null;
     if(!owner)throw new Error("Aucun responsable formation actif n’est disponible pour cette quête.");
     const matching=(library||[]).filter(item=>!item.archived_at&&(item.taxonomy_keys||[]).includes(key));
+    if(matching.length===1)await linkExistingTraining(questId,matching[0].id);
     for(const phase of matching.length?["deliver"]:["create","deliver"]){
       const sourceKey=`quality-training:${questId}:${phase}`;
       const {data:existing,error:readError}=await supabase().from("crm_manager_tasks").select("*").eq("source_key",sourceKey).maybeSingle();
@@ -447,7 +454,7 @@
         creator_id:profile().id,assigned_to_profile_id:owner.profile_id,assigned_to_role:owner.role,participant_ids:[],
         status:"todo",priority:"normal",origin:"Formation",related_entity_type:"quality_training",
         related_entity_id:String(questId),quest_id:questId,source_key:sourceKey,
-        metadata:{phase,taxonomy_key:key,case_ids:[String(caseId)],library_ids:matching.map(item=>item.id)}
+        metadata:{phase,taxonomy_key:key,case_ids:[String(caseId)],library_ids:matching.map(item=>item.id),selected_library_id:matching.length===1?matching[0].id:null}
       });
       if(error?.code==="23505"){
         if(attempt>=3)throw new Error("Le suivi de formation a été modifié simultanément. Réessayez.");
@@ -458,6 +465,20 @@
     await fetchTasks(true);
   }
   window.ccEnsureQualityTrainingTasks=ensureQualityTrainingTasks;
+  window.ccReconcileQualityTrainingTasks=async keys=>{
+    if(!Array.isArray(keys)||!keys.length||!supabase())return;
+    const {data:library,error:le}=await supabase().from("crm_training_library").select("id,taxonomy_keys,archived_at");if(le)throw le;
+    const {data:rows,error:te}=await supabase().from("crm_manager_tasks").select("*").like("source_key","quality-training:%").in("status",["todo","in_progress"]);if(te)throw te;
+    for(const task of rows||[]){
+      const key=task.metadata?.taxonomy_key;if(!keys.includes(key))continue;
+      const matches=(library||[]).filter(x=>!x.archived_at&&(x.taxonomy_keys||[]).includes(key)).map(x=>x.id);
+      if(!matches.length)continue;
+      if(matches.length===1&&task.quest_id)await linkExistingTraining(task.quest_id,matches[0]);
+      const metadata={...task.metadata,library_ids:matches,selected_library_id:matches.length===1?matches[0]:null};
+      if(task.metadata?.phase==="create")await updateTask(task,{status:"cancelled",cancelled_reason:"Formation existante associée à la problématique.",metadata},"cancelled","Préparation remplacée par une formation existante.");
+      else if(task.metadata?.phase==="deliver")await updateTask(task,{metadata},"status","Formation existante associée.");
+    }
+  };
   async function openQualityTrainingTask(task){
     const phase=task.metadata?.phase,key=task.metadata?.taxonomy_key;
     const {data,error}=await supabase().from("crm_training_library").select("id,title,taxonomy_keys,archived_at");
@@ -790,3 +811,4 @@
   ensureToolbar();
   if(window.crmCloudIsReady?.())void refresh();
 })();
+
