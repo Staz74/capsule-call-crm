@@ -2487,7 +2487,7 @@ function setupTaskBoardEnhancements() {
         gate.getBoundingClientRect();
         document.body.classList.add("workspace-entering");
         gate.classList.add("auth-exiting");
-        await new Promise((resolve) => setTimeout(resolve, 260));
+        await new Promise((resolve) => setTimeout(resolve, 120));
       }
       gate.hidden = true;
       gate.classList.remove("auth-exiting");
@@ -2548,7 +2548,7 @@ function setupTaskBoardEnhancements() {
       .cc-transition-copy span{font:500 12px/1.4 Inter,system-ui,sans-serif;color:#cfb8bf}
       .cc-transition-track{width:150px;height:3px;margin-top:7px;overflow:hidden;border-radius:99px;background:#f6d7e124}
       .cc-transition-track i{display:block;width:38%;height:100%;border-radius:inherit;background:linear-gradient(90deg,#c95c7a,#ffe0e8);box-shadow:0 0 12px #f2a0b899;animation:ccTransitionTrack 1.15s ease-in-out infinite}
-      #ccLoginTransitionCurtain.cc-transition-leaving{opacity:0;transition:opacity .48s ease}
+      #ccLoginTransitionCurtain.cc-transition-leaving{opacity:0;transition:opacity .12s ease}
       body.cc-transition-active .auth-shell{box-shadow:0 0 60px #f4d7db1a,0 22px 80px #0008}
       body.cc-transition-active .auth-brand{filter:drop-shadow(0 0 14px #f1c9d288)}
       .cc-employee-access{margin:0 0 18px!important;border-color:#493c3d!important;background:linear-gradient(140deg,#211c1d,#171515)!important}
@@ -2607,7 +2607,7 @@ function setupTaskBoardEnhancements() {
     canvas.width=width*dpr;canvas.height=height*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
     const colors=["#f3b4c3","#ffe3e9","#d95e7d","#f8cbd4"],count=width<700?35:65;
     const petals=Array.from({length:count},()=>({x:Math.random()*width,y:Math.random()*height,vx:width*.68+Math.random()*width*.36,vy:18+Math.random()*height*.28,size:4+Math.random()*11,angle:Math.random()*6.28,spin:(Math.random()-.5)*8,phase:Math.random()*6.28,sway:12+Math.random()*38,color:colors[Math.floor(Math.random()*colors.length)],depth:.35+Math.random()*.65}));
-    let raf=0,start=performance.now();const duration=1000;
+    let raf=0,start=performance.now();const duration=320;
     return new Promise(resolve=>{
       const draw=now=>{
         const t=Math.min(1,(now-start)/duration),ease=t*t*(3-2*t);
@@ -2627,7 +2627,7 @@ function setupTaskBoardEnhancements() {
         else {
           cancelAnimationFrame(raf);
           canvas.style.opacity="0";curtain.classList.add("cc-transition-leaving");
-          setTimeout(()=>{canvas.remove();curtain.remove();document.body.classList.remove("cc-transition-active");resolve()},500);
+          setTimeout(()=>{canvas.remove();curtain.remove();document.body.classList.remove("cc-transition-active");resolve()},130);
         }
       };
       raf=requestAnimationFrame(draw);
