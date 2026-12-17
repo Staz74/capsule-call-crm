@@ -56,7 +56,14 @@
   let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false, liveCollaboratorPollRunning = false, liveRealtimeConnected = false, liveCollaboratorLastPollAt = 0;
   const liveCollaboratorRefreshKeys = new Set();
   const liveStateVersions = new Map();
-  const queues = new Map(), cloudBase = new Map();
+  // Keep the server baseline independent from mutable UI records.
+  class CloudSnapshotMap extends Map {
+    set(key, value) {
+      const snapshot = value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+      return super.set(key, snapshot);
+    }
+  }
+  const queues = new Map(), cloudBase = new CloudSnapshotMap();
   const $ = (id) => document.getElementById(id);
   // Dynamic agenda modules store their own shared arrays in localStorage. Make
   // those keys part of the central state reader so every view and sync hook sees them.
@@ -1550,7 +1557,7 @@
     const employees=set.has("employees")||set.has("archivedEmployees")||[...set].some(key=>key.startsWith("local:cc_onboarding_steps_")||key==="onboardingHistory");
     const tasks=set.has("tasks")||set.has("taskHistory")||set.has("qualityHistory")||set.has("coachingHistory")||set.has("controlRules");
     if(set.has("archivedEmployees")){window.renderEmployeeArchive?.();window.renderSettingsArchives?.();}
-    if(employees){window.crmReconcileOnboardingProduction?.();window.renderEmployees?.();window.renderOnboarding?.();window.renderDash?.();window.renderTasks?.();window.crmRenderPerformanceModule?.();window.crmRenderSynthesis?.();}
+    if(employees){window.crmReconcileOnboardingProduction?.();window.renderEmployees?.();window.renderOnboarding?.();window.ccRefreshOnboardingDetail?.();window.ccRefreshEmployeeProfile?.();window.renderDash?.();window.renderTasks?.();window.crmRenderPerformanceModule?.();window.crmRenderSynthesis?.();}
     if(tasks){window.renderTasks?.();window.renderTaskHistory?.();window.renderDash?.();}
     if(set.has("qualityHistory")||set.has("coachingHistory")){window.renderQualityModule?.();window.renderCoachingModule?.();window.renderQualityMetrics?.();window.crmRenderSynthesis?.();}
     if(set.has("reports")||set.has("meetings")){window.renderReports?.();window.crmRenderSynthesis?.();if(set.has("meetings"))window.crmRenderFormationAgenda?.();}
@@ -1642,10 +1649,10 @@
     liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250);
   }
 
-  async function pollRemoteCollaboratorChanges() {
-    if (!currentUser || !cloudReady || liveRealtimeConnected || liveCollaboratorPollRunning || document.visibilityState === "hidden") return;
+  async function pollRemoteCollaboratorChanges(force = false) {
+    if (!currentUser || !cloudReady || liveCollaboratorPollRunning || document.visibilityState === "hidden") return;
     const now = Date.now();
-    if (now - liveCollaboratorLastPollAt < 300000) return;
+    if (now - liveCollaboratorLastPollAt < (force === true ? 15000 : 300000)) return;
     liveCollaboratorLastPollAt = now;
     liveCollaboratorPollRunning = true;
     try {
@@ -2239,8 +2246,8 @@ function setupTaskBoardEnhancements() {
     if (!liveCollaboratorWatcherStarted) {
       liveCollaboratorWatcherStarted=true;
       window.setInterval(pollRemoteCollaboratorChanges,120000);
-      document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="hidden")void pollRemoteCollaboratorChanges()});
-      window.addEventListener("focus",()=>void pollRemoteCollaboratorChanges());
+      document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="hidden")void pollRemoteCollaboratorChanges(true)});
+      window.addEventListener("focus",()=>void pollRemoteCollaboratorChanges(true));
       document.addEventListener("focusout",()=>{if(liveCollaboratorRefreshPending){window.clearTimeout(liveCollaboratorRefreshTimer);liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250)}});
       const modal=$("modalbg");
       if(modal)new MutationObserver(()=>{if(liveCollaboratorRefreshPending&&!modal.classList.contains("open")){window.clearTimeout(liveCollaboratorRefreshTimer);liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250)}}).observe(modal,{attributes:true,attributeFilter:["class"]});
