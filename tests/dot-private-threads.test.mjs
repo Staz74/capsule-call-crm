@@ -29,12 +29,14 @@ test("private transport checks scopes and explicitly acknowledges messages", () 
   assert.match(sql, /from public, anon, authenticated/);
 });
 
-test("explicit validation is server confirmed and replay keeps the original key", async () => {
+test("validation remains server protected and the widget uses claim and private replies", async () => {
   const widget = await read("src/dot-assistant.js");
   const validation = await read("supabase/migrations/20261216081305_dot_validate_alert.sql");
   assert.match(api, /body\.action === "inbox-validate"/);
   assert.match(validation, /v_thread\.claimed_by is distinct from p_actor/);
   assert.match(validation, /from public, anon, authenticated/);
-  assert.match(widget, /result\.confirmed === true && result\.threadId === thread\.id/);
+  assert.match(widget, /invoke\("inbox-claim", \{ threadId: thread\.id \}\)/);
+  assert.match(widget, /invoke\("inbox-reply", \{ threadId: thread\.id, message, topic: pending\.topic, idempotencyKey: pending\.key \}\)/);
+  assert.doesNotMatch(widget, /invoke\("inbox-validate"/);
   assert.match(reader, /dotAction\("dot-send", lastPublication\)/);
 });

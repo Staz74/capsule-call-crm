@@ -3,8 +3,10 @@
   window.__ccDotAssistantInstalled = true;
   const assetBase = new URL("../assets/hwang-choon/", document.currentScript.src);
   const spriteModule = import(new URL("./dot-hwang-sprites.js", document.currentScript.src).href);
+  const conversationModule = import(new URL("./dot-conversation-motion.js", document.currentScript.src).href);
   const asset = name => new URL(name, assetBase).href;
-  const preview = location.hostname === "127.0.0.1" && location.port === "8787" && window.ccDashboardPreviewReadOnly === true;
+  const preview = location.hostname === "127.0.0.1" && (location.port === "8787" ||
+    (location.port === "8794" && window.ccDotConversationPreview === true)) && window.ccDashboardPreviewReadOnly === true;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const animationCache = new Map();
   // Retain every image and timing block, removing only the GIF loop extension.
@@ -54,7 +56,7 @@
   const makeIdempotencyKey = () => "crm:" + crypto.randomUUID();
 
   async function mount() {
-    const { createHwangSprites } = await spriteModule;
+    const [{ createHwangSprites }, { createDotConversationMotion, dotBubbleLayout }] = await Promise.all([spriteModule, conversationModule]);
     if (!document.body || $("#ccDotAssistant")) return;
     const root = document.createElement("div");
     root.id = "ccDotAssistant";
@@ -62,24 +64,31 @@
     root.innerHTML = `
       <button class="cc-dot-toggle" type="button" aria-label="Ouvrir la boîte privée Dot" aria-expanded="false" aria-controls="ccDotPanel">
         <img class="cc-dot-character" alt="" draggable="false">
+        <svg class="cc-dot-surprise" viewBox="0 0 28 36" aria-hidden="true"><path d="M23 9 11 2"/><path d="M21 18 3 18"/><path d="M23 27 11 34"/></svg>
         <canvas class="cc-dot-sprite" width="200" height="200" aria-hidden="true" hidden></canvas>
         <span class="cc-dot-character-alert" aria-hidden="true">!</span>
         <span class="cc-dot-badge" hidden></span>
       </button>
       <section class="cc-dot-panel" id="ccDotPanel" role="dialog" aria-label="Fil privé Dot" aria-modal="false" hidden>
-        <header class="cc-dot-panel-head"><div><strong>Dot</strong><small>Fil privé · Capsule Call</small></div><button type="button" class="cc-dot-close" aria-label="Fermer la boîte Dot">×</button></header>
+        <header class="cc-dot-panel-head"><span class="cc-dot-identity" aria-hidden="true"><img src="${asset("sprites/look/02.webp")}" alt=""></span><div><strong>Dot</strong><small>Votre compagnon de pilotage</small></div><button type="button" class="cc-dot-close" aria-label="Fermer la boîte Dot">×</button></header>
+        <nav class="cc-dot-tabs" aria-label="Boîte Dot"><button type="button" data-dot-tab="alerts">Alertes <span class="cc-dot-tab-count" hidden></span></button><button type="button" data-dot-tab="history">Historique</button></nav>
         <div class="cc-dot-content" aria-live="polite"><p class="cc-dot-state">Connexion à la boîte privée…</p></div>
+        <footer class="cc-dot-compose" hidden></footer>
       </section>`;
     document.body.appendChild(root);
 
     const toggle = $(".cc-dot-toggle", root), panel = $(".cc-dot-panel", root), content = $(".cc-dot-content", root), badge = $(".cc-dot-badge", root);
+    const compose = $(".cc-dot-compose", root);
+    function clearCompose() { compose.replaceChildren(); compose.hidden = true; }
     let authorized = false, replyEnabled = false, currentThread = null, unreadCount = 0, lastUnread = null, lastUnreadIds = null;
     const drafts = new Map();
     const pendingSends = new Map();
     const character = $(".cc-dot-character", root);
     const sprites = createHwangSprites({ root, toggle, canvas: $(".cc-dot-sprite", root), asset });
+    const motion = createDotConversationMotion({ root, character, asset, reducedMotion });
     let animationVersion = 0, animationTimer = null, idleTimer = null, lookTimer = null, objectUrl = null, playing = null, previewPauseUntil = 0;
-    let pendingAlert = false;
+    let pendingAlert = false, conversationPhase = "closed", conversationVersion = 0, conversationIdle = null, surpriseTimer = null;
+    let activeTab = "alerts";
     const idleGestures = [];
     function nextIdleGesture() {
       if (!idleGestures.length) {
@@ -102,6 +111,7 @@
     }
     async function play(kind) {
       if (!files[kind] || reducedMotion.matches || document.hidden) return;
+      if (kind === "alert" && conversationPhase !== "closed") { pendingAlert = true; return; }
       if (kind === "alert" && drag) { pendingAlert = true; return; }
       if (kind === "micro" && playing) return;
       rest(); const version = animationVersion; playing = kind;
@@ -144,7 +154,10 @@
       }, 3000 + Math.random() * 4000);
     }
     reducedMotion.addEventListener("change", () => {
-      if (reducedMotion.matches) { rest(); clearTimeout(idleTimer); clearTimeout(lookTimer); root.dataset.dotLook = "off"; }
+      if (reducedMotion.matches) {
+        rest(); clearTimeout(idleTimer); clearTimeout(lookTimer); root.dataset.dotLook = "off";
+        if (conversationPhase === "conversation") void motion.enter(null, () => {});
+      }
       else scheduleIdle();
     });
     const client = () => window.crmSupabase;
@@ -182,6 +195,7 @@
       return result;
     }
     function renderInbox(data) {
+      clearCompose();
       authorized = data.authorized === true; replyEnabled = data.replyEnabled === true;
       if (!preview) root.hidden = !authorized;
       if (authorized && !character.getAttribute("src")) character.src = asset("rest-full.png");
@@ -191,24 +205,53 @@
       setBadge(data.unreadCount || 0, authorized && !Array.isArray(data.threads));
       if (authorized && newThread) void play("alert");
       lastUnreadIds = ids;
+      renderTabs();
       content.replaceChildren();
       if (!authorized) { empty("La boîte privée Dot n’est pas activée pour ce compte."); return; }
-      if (!threads.length) { empty("Aucune alerte Dot pour le moment."); return; }
+      const today = new Intl.DateTimeFormat("fr-CA", { timeZone:"Europe/Zurich", year:"numeric", month:"2-digit", day:"2-digit" });
+      const day = today.format(new Date());
+      const alerts = threads.filter(t => t.kind !== "message");
+      const visible = activeTab === "history" ? alerts.filter(t => {
+        const date = new Date(t.createdAt || t.created_at);
+        return Number.isFinite(date.getTime()) && today.format(date) === day;
+      }) : threads.filter(t => t.status !== "resolved");
+      if (!visible.length) {
+        if (activeTab === "history") { empty("Aucune alerte de la journée disponible dans les fils accessibles."); return; }
+        empty("Tout est calme pour le moment !");
+        const hint = document.createElement("p"); hint.className = "cc-dot-state"; hint.textContent = "Aucune alerte à traiter actuellement.";
+        content.append(hint); return;
+      }
       const list = document.createElement("div"); list.className = "cc-dot-thread-list";
-      for (const thread of threads) {
+      for (const thread of visible) {
         const item = document.createElement("button"); item.type = "button"; item.className = "cc-dot-thread";
         item.setAttribute("aria-label", `${thread.unread ? "Alerte non lue : " : ""}${escText(thread.title)}`);
         const title = document.createElement("strong"); title.textContent = escText(thread.title);
         const summary = document.createElement("span"); summary.textContent = escText(thread.summary);
-        const meta = document.createElement("small"); meta.textContent = `${thread.status === "claimed" ? "Prise en charge" : "À suivre"} · ${fmt(thread.createdAt)}`;
+        const meta = document.createElement("small"); meta.textContent = `${thread.status === "resolved" ? "Traitée" : thread.status === "claimed" ? "En cours" : thread.unread ? "Non lue · À traiter" : "À traiter"} · ${fmt(thread.createdAt || thread.created_at)}`;
         if (thread.unread) { const dot = document.createElement("i"); dot.className = "cc-dot-unread-indicator"; dot.setAttribute("aria-label", "Non lu"); item.appendChild(dot); }
         item.append(title, summary, meta);
         item.addEventListener("click", () => openThread(thread.id));
         list.appendChild(item);
       }
       content.appendChild(list);
+      if (activeTab === "history") {
+        const note = document.createElement("p"); note.className = "cc-dot-state";
+        note.textContent = "Historique limité aux fils renvoyés par la boîte privée."; content.append(note);
+      }
     }
+    function renderTabs() {
+      root.querySelectorAll("[data-dot-tab]").forEach(button => {
+        button.setAttribute("aria-pressed", String(button.dataset.dotTab === activeTab));
+      });
+      const count = $(".cc-dot-tab-count", root);
+      count.hidden = !unreadCount; count.textContent = unreadCount ? String(unreadCount) : "";
+    }
+    root.querySelectorAll("[data-dot-tab]").forEach(button => button.addEventListener("click", () => {
+      activeTab = button.dataset.dotTab; currentThread = null; renderTabs();
+      if (inboxSnapshot) renderInbox(inboxSnapshot); else void refreshInbox();
+    }));
     function renderThread(thread, canReply) {
+      clearCompose();
       currentThread = thread;
       content.replaceChildren();
       const back = document.createElement("button"); back.type = "button"; back.className = "cc-dot-back"; back.textContent = "‹ Toutes les alertes";
@@ -216,7 +259,9 @@
       const title = document.createElement("h3"); title.textContent = escText(thread.title);
       title.tabIndex = -1;
       const period = document.createElement("p"); period.className = "cc-dot-period";
-      period.textContent = thread.period_start && thread.period_end ? `Période : ${thread.period_start} — ${thread.period_end}` : "Période non précisée";
+      const meta = [thread.priority ? String(thread.priority) : "", fmt(thread.created_at || thread.createdAt)].filter(Boolean).join(" · ");
+      period.textContent = [meta, thread.period_start && thread.period_end ? `Période : ${thread.period_start} — ${thread.period_end}` : ""].filter(Boolean).join(" · ");
+      period.hidden = !period.textContent;
       const summary = document.createElement("p"); summary.className = "cc-dot-summary"; summary.textContent = escText(thread.summary);
       const action = document.createElement("div"); action.className = "cc-dot-action";
       const actionLabel = document.createElement("strong"); actionLabel.textContent = "Action proposée";
@@ -226,7 +271,8 @@
       if (thread.metrics && typeof thread.metrics === "object") {
         for (const [key, value] of Object.entries(thread.metrics)) {
           if (!["current", "previous", "target", "denominator", "change", "unit", "coverage", "freshAt"].includes(key)) continue;
-          const dt = document.createElement("dt"); dt.textContent = key === "current" ? "Valeur" : key;
+          const labels = {current:"Valeur", previous:"Précédent", target:"Objectif", denominator:"Volume", change:"Écart", unit:"Unité", coverage:"Couverture", freshAt:"Actualisation"};
+          const dt = document.createElement("dt"); dt.textContent = labels[key];
           const dd = document.createElement("dd"); dd.textContent = value == null ? "Indisponible" : String(value);
           metrics.append(dt, dd);
         }
@@ -240,59 +286,29 @@
         bubble.append(who, body, time); messages.appendChild(bubble);
       }
       const actions = document.createElement("div"); actions.className = "cc-dot-actions";
-      if (thread.status !== "claimed" && thread.status !== "resolved") {
+      if (thread.kind === "alert" && thread.status !== "claimed" && thread.status !== "resolved") {
         const claim = document.createElement("button"); claim.type = "button"; claim.className = "cc-dot-claim"; claim.textContent = "Je m’en occupe";
         claim.addEventListener("click", async () => { claim.disabled = true; try { await invoke("inbox-claim", { threadId: thread.id }); await openThread(thread.id); } catch (error) { claim.disabled = false; showError(error); } });
         actions.appendChild(claim);
-      } else {
-        const status = document.createElement("span"); status.className = "cc-dot-claimed"; status.textContent = thread.status === "resolved" ? "Validée" : "Prise en charge"; actions.appendChild(status);
-      }
-      if (preview && thread.status !== "resolved") {
-        const validate = document.createElement("button"); validate.type = "button"; validate.className = "cc-dot-link"; validate.textContent = "Valider la demande · démo";
-        validate.addEventListener("click", async () => {
-          validate.disabled = true;
-          try { const result = await validateDemo(thread.id);
-            if (result?.confirmed) renderThread(result.thread, true);
-          } catch (error) { validate.disabled = false; showError(error); }
-        });
-        actions.appendChild(validate);
-      }
-      if (!preview && thread.kind === "alert" && thread.status === "claimed" && thread.claimed_by === profile()?.id) {
-        const validate = document.createElement("button"); validate.type = "button"; validate.className = "cc-dot-link"; validate.textContent = "Valider la demande";
-        validate.addEventListener("click", async () => {
-          if (!window.confirm("Confirmer la validation de cette demande ?")) return;
-          validate.disabled = true;
-          try {
-            const result = await invoke("inbox-validate", { threadId: thread.id });
-            if (result.confirmed === true && result.threadId === thread.id) {
-              void play("validation");
-              await openThread(thread.id);
-            } else { validate.disabled = false; showError(new Error("Validation non confirmée.")); }
-          } catch (error) { validate.disabled = false; showError(error); }
-        });
-        actions.appendChild(validate);
+      } else if (thread.kind === "alert") {
+        const status = document.createElement("span"); status.className = "cc-dot-claimed"; status.textContent = thread.status === "resolved" ? "Traitée" : "En cours"; actions.appendChild(status);
       }
       const href = safeHref(thread.related_path);
-      if (href) { const link = document.createElement("a"); link.className = "cc-dot-link"; link.href = href; link.textContent = "Ouvrir le dossier"; actions.appendChild(link); }
+      if (href && thread.kind !== "alert") { const link = document.createElement("a"); link.className = "cc-dot-link"; link.href = href; link.textContent = "Ouvrir le dossier"; actions.appendChild(link); }
       content.append(back, title, period, summary);
       if (metrics.childElementCount) content.appendChild(metrics);
-      content.append(action, actions);
-      if (messages.childElementCount) content.appendChild(messages);
+      if (thread.suggested_action) content.append(action);
+      if (messages.childElementCount) content.append(messages);
+      if (actions.childElementCount) { compose.append(actions); compose.hidden = false; }
       if (canReply && thread.status !== "resolved") {
         const form = document.createElement("form"); form.className = "cc-dot-reply-form";
-        const textarea = document.createElement("textarea"); textarea.name = "message"; textarea.rows = 2; textarea.maxLength = 4000; textarea.required = true; textarea.placeholder = "Écrire à Dot…"; textarea.setAttribute("aria-label", "Réponse pour Dot");
+        const textarea = document.createElement("textarea"); textarea.name = "message"; textarea.rows = 1; textarea.maxLength = 4000; textarea.required = true; textarea.placeholder = "Écrire à Dot"; textarea.setAttribute("aria-label", "Écrire à Dot");
         textarea.value = drafts.get(thread.id) || "";
         textarea.addEventListener("input", () => drafts.set(thread.id, textarea.value));
-        const topic = document.createElement("select");
-        topic.setAttribute("aria-label", "Sujet CRM");
-        const topicKey = "topic:" + thread.id;
-        for (const [value, label] of [["statistics","Statistiques"],["appointments","RDV / débriefs"],["employee","Collaborateur autorisé"],["alert","Alerte"],["listening","Écoute"],["quest","Quête"]]) {
-          const option = document.createElement("option"); option.value = value; option.textContent = label; topic.appendChild(option);
-        }
-        topic.value = drafts.get(topicKey) || "alert";
-        topic.addEventListener("change", () => drafts.set(topicKey, topic.value));
-        const send = document.createElement("button"); send.type = "submit"; send.textContent = "Envoyer";
-        form.append(topic, textarea, send);
+        const topic = { value: thread.kind === "alert" ? "alert" : "statistics" };
+        const send = document.createElement("button"); send.type = "submit"; send.setAttribute("aria-label", "Envoyer à Dot");
+        send.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-7 18-4-8-8-4 19-6ZM10 13 21 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+        form.append(textarea, send);
         form.addEventListener("submit", async event => {
           event.preventDefault(); const message = textarea.value.trim(); if (!message) return;
           let pending = pendingSends.get(thread.id);
@@ -302,12 +318,12 @@
           send.disabled = true;
           try {
             await invoke("inbox-reply", { threadId: thread.id, message, topic: pending.topic, idempotencyKey: pending.key });
-            pendingSends.delete(thread.id); drafts.delete(thread.id); drafts.delete(topicKey); await openThread(thread.id);
+            pendingSends.delete(thread.id); drafts.delete(thread.id); await openThread(thread.id);
           } catch (error) { send.disabled = false; showError(error); }
         });
-        content.appendChild(form);
+        compose.appendChild(form); compose.hidden = false;
       } else if (thread.status !== "resolved") {
-        const pending = document.createElement("p"); pending.className = "cc-dot-reply-pending"; pending.textContent = "Réponse à Dot disponible après raccordement de son canal cloud."; content.appendChild(pending);
+        const pending = document.createElement("p"); pending.className = "cc-dot-reply-pending"; pending.textContent = "Réponse à Dot disponible après raccordement de son canal cloud."; compose.appendChild(pending); compose.hidden = false;
       }
       title.focus({ preventScroll: true });
     }
@@ -326,26 +342,96 @@
           inboxSnapshot = data; inboxCheckedAt = Date.now(); renderInbox(data); return data;
         } catch {
           if (!inboxSnapshot && !preview) root.hidden = true;
-          if (!panel.hidden) empty("La boîte Dot est temporairement indisponible.");
+          if (!panel.hidden) { clearCompose(); empty("La boîte Dot est temporairement indisponible."); }
         } finally { if (epoch === inboxEpoch) inboxPromise = null; }
       })();
       return inboxPromise;
     }
     async function openThread(id) {
+      clearCompose();
       empty("Ouverture du fil privé…");
       try { const data = await invoke("inbox-read", { threadId: id }); if (Number.isFinite(Number(data.unreadCount))) setBadge(data.unreadCount); replyEnabled = data.replyEnabled === true; renderThread(data.thread, replyEnabled); }
       catch (error) { showError(error); }
     }
-    function openPanel() {
-      rest(); clearTimeout(idleTimer);
-      panel.hidden = false; toggle.setAttribute("aria-expanded", "true");
-      $(".cc-dot-close", root).focus();
+    const viewport = () => {
+      const v = window.visualViewport;
+      return { left:v?.offsetLeft || 0, top:v?.offsetTop || 0, width:v?.width || innerWidth, height:v?.height || innerHeight };
+    };
+    function layoutPanel(allowJump = false) {
+      const wasHidden = panel.hidden;
+      if (wasHidden) { panel.style.visibility = "hidden"; panel.hidden = false; }
+      const view = viewport(), anchor = toggle.getBoundingClientRect();
+      const width = Math.min(390, view.width - 20);
+      panel.style.setProperty("--dot-width", width + "px");
+      const previousHeight = panel.style.height, previousFlex = content.style.flex;
+      panel.style.height = "auto"; content.style.flex = "none";
+      const height = Math.min(560, Math.max(210, $(".cc-dot-panel-head", root).offsetHeight +
+        $(".cc-dot-tabs", root).offsetHeight + content.scrollHeight + (compose.hidden ? 0 : compose.offsetHeight) + 4));
+      panel.style.height = previousHeight; content.style.flex = previousFlex;
+      const layout = dotBubbleLayout(anchor, view, { width, height }, allowJump);
+      if (wasHidden) { panel.hidden = true; panel.style.visibility = ""; }
+      if (!layout) return null;
+      if (!layout.jump) {
+        panel.dataset.side = layout.side;
+        for (const [key,value] of Object.entries({x:layout.x,y:layout.y,width:layout.width,height:layout.maxHeight,
+          "tail-x":layout.tailX,"tail-y":layout.tailY})) panel.style.setProperty("--dot-"+key, value+"px");
+      }
+      return layout;
+    }
+    function conversationBreath(version) {
+      clearTimeout(conversationIdle);
+      conversationIdle = setTimeout(async () => {
+        if (version !== conversationVersion || conversationPhase !== "conversation" || drag || document.hidden) return;
+        await motion.idle();
+        if (version === conversationVersion && conversationPhase === "conversation") conversationBreath(version);
+      }, 3000 + Math.random()*2000);
+    }
+    async function openPanel() {
+      if (conversationPhase !== "closed") return;
+      const version = ++conversationVersion;
+      conversationPhase = "transition"; rest(); clearTimeout(idleTimer);
+      clearTimeout(surpriseTimer); root.dataset.surprise = "true";
+      surpriseTimer = setTimeout(() => delete root.dataset.surprise, 1150);
+      toggle.setAttribute("aria-expanded", "true");
+      const anchor = toggle.getBoundingClientRect(), layout = layoutPanel(!reducedMotion.matches);
+      const jump = layout?.jump;
+      if (jump) { conversationPhase = "jump"; place(anchor.left, anchor.top); }
+      const ok = await motion.enter(jump, (t, arc) => {
+        if (version === conversationVersion && jump) place(anchor.left + (jump.x-anchor.left)*t, anchor.top + (jump.y-anchor.top)*t - arc);
+      });
+      if (version !== conversationVersion) return;
+      if (!ok) { motion.cancel(); rest(); } // The private panel remains usable if an image fails to load.
+      conversationPhase = "conversation";
+      layoutPanel(false);
+      panel.hidden = false; panel.dataset.open = "true";
+      $(".cc-dot-close", root).focus({preventScroll:true});
+      conversationBreath(version);
       void refreshInbox().then(data => {
-        const unread = !preview && data?.threads?.find(thread => thread.unread && thread.kind === "alert");
-        if (unread && !panel.hidden && !currentThread) void openThread(unread.id);
+        if (version !== conversationVersion) return;
+        const unread = data?.threads?.find(thread => thread.unread && thread.kind === "alert");
+        if (unread && !currentThread && activeTab === "alerts") void openThread(unread.id);
       });
     }
-    function closePanel() { panel.hidden = true; toggle.setAttribute("aria-expanded", "false"); currentThread = null; toggle.focus(); scheduleIdle(); }
+    function closePanel({ immediate = false } = {}) {
+      if (conversationPhase === "closed") return;
+      clearTimeout(surpriseTimer); delete root.dataset.surprise;
+      const version = ++conversationVersion;
+      conversationPhase = "closing"; clearTimeout(conversationIdle); motion.cancel();
+      panel.hidden = true; delete panel.dataset.open;
+      toggle.setAttribute("aria-expanded", "false"); currentThread = null;
+      const finish = () => {
+        if (version !== conversationVersion) return;
+        conversationPhase = "closed"; motion.cancel(); rest(); toggle.focus({preventScroll:true}); scheduleIdle();
+        if (pendingAlert) { pendingAlert = false; void play("alert"); }
+      };
+      if (immediate) finish(); else void motion.exit().then(finish);
+    }
+    let layoutFrame = 0;
+    new MutationObserver(() => {
+      if (panel.hidden || conversationPhase !== "conversation") return;
+      cancelAnimationFrame(layoutFrame);
+      layoutFrame = requestAnimationFrame(() => layoutPanel(false));
+    }).observe(content, {childList:true, subtree:true, characterData:true});
     function refreshVisible() {
       if (document.hidden || root.hidden) return;
       if (!panel.hidden && currentThread && (drafts.get(currentThread.id) || document.activeElement?.matches("textarea, input"))) return;
@@ -367,6 +453,7 @@
       const panelWidth = Math.min(380, innerWidth - 28);
       const panelLeft = clamp(position.x + rect.width - panelWidth, 14, innerWidth - panelWidth - 14);
       root.style.setProperty("--cc-dot-panel-offset", (panelLeft - position.x) + "px");
+      if (conversationPhase === "conversation") layoutPanel(false);
     }
     function positionForProfile() {
       const id = profile()?.id;
@@ -386,6 +473,8 @@
     toggle.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
       const rect = toggle.getBoundingClientRect();
+      if (conversationPhase === "transition" || conversationPhase === "jump" || conversationPhase === "closing") closePanel({immediate:true});
+      clearTimeout(conversationIdle);
       if (playing === "walk") { rest(); place(rect.left, rect.top); scheduleIdle(); }
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: rect.left, top: rect.top, moved: false };
       toggle.setPointerCapture(event.pointerId);
@@ -404,7 +493,7 @@
       else if (event.type === "pointerup" && event.pointerType !== "mouse") {
         // Some touch browsers suppress the compatibility click after pointer capture.
         ignoreClickUntil = performance.now() + 700;
-        if (!preview || authorized) panel.hidden ? openPanel() : closePanel();
+        if (!preview || authorized) conversationPhase === "closed" ? void openPanel() : closePanel();
       }
       if (pendingAlert) { pendingAlert = false; void play("alert"); }
     }
@@ -416,14 +505,17 @@
       event.preventDefault(); const rect = toggle.getBoundingClientRect(), step = event.shiftKey ? 25 : 10;
       place(rect.left + delta[0] * step, rect.top + delta[1] * step); savePosition();
     });
-    addEventListener("resize", () => { positionForProfile(); if (position) place(position.x, position.y); });
+    const resizePanel = () => { positionForProfile(); if (position) place(position.x, position.y); if (conversationPhase === "conversation") layoutPanel(false); };
+    addEventListener("resize", resizePanel);
+    window.visualViewport?.addEventListener("resize", resizePanel);
+    window.visualViewport?.addEventListener("scroll", resizePanel);
     toggle.addEventListener("click", event => {
       if (event.detail !== 0 && performance.now() < ignoreClickUntil) { event.preventDefault(); return; }
       if (preview && !authorized) return;
-      panel.hidden ? openPanel() : closePanel();
+      conversationPhase === "closed" ? void openPanel() : closePanel();
     });
     $(".cc-dot-close", root).addEventListener("click", closePanel);
-    document.addEventListener("keydown", event => { if (event.key === "Escape" && !panel.hidden) closePanel(); });
+    document.addEventListener("keydown", event => { if (event.key === "Escape" && conversationPhase !== "closed") closePanel(); });
     function relaxLook() {
       if (root.dataset.dotLook !== "active") return;
       root.dataset.dotLook = "off"; clearTimeout(lookTimer);
@@ -447,6 +539,10 @@
     document.documentElement.addEventListener("pointerleave", relaxLook);
 
     async function boot() {
+      if (!reducedMotion.matches) {
+        const preload = () => void motion.preload();
+        if ("requestIdleCallback" in window) window.requestIdleCallback(preload, {timeout:3000}); else setTimeout(preload, 500);
+      }
       if (preview) {
         root.hidden = false; character.src = asset("rest-full.png"); positionForProfile(); scheduleIdle();
         authorized = typeof window.ccDotDemoTransport === "function";
@@ -474,7 +570,7 @@
     void start();
     window.addEventListener("cc:crm-cloud-ready", () => { window.setTimeout(() => void start(), 0); });
     window.crmSupabase?.auth?.onAuthStateChange?.((_event, session) => {
-      if (!session) { authorized = false; character.removeAttribute("src"); inboxEpoch++; inboxPromise = null; inboxOwner = null; inboxSnapshot = null; inboxCheckedAt = 0; root.hidden = true; rest(); clearTimeout(idleTimer); clearTimeout(lookTimer); root.dataset.dotLook = "off"; lastUnread = null; lastUnreadIds = null; setBadge(0); }
+      if (!session) { closePanel({immediate:true}); clearCompose(); content.replaceChildren(); drafts.clear(); pendingSends.clear(); authorized = false; character.removeAttribute("src"); inboxEpoch++; inboxPromise = null; inboxOwner = null; inboxSnapshot = null; inboxCheckedAt = 0; root.hidden = true; rest(); clearTimeout(idleTimer); clearTimeout(lookTimer); root.dataset.dotLook = "off"; lastUnread = null; lastUnreadIds = null; setBadge(0); }
       else window.setTimeout(() => void start(), 250);
     });
     window.addEventListener("focus", () => { if (!document.hidden) refreshVisible(); });
