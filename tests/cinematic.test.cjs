@@ -6,7 +6,7 @@ function harness(reduced = false, broken = false) {
   let now = 0, next = 0, callbacks = new Map(), roots = [], frames = [], events = {};
   class Image {
     addEventListener(name, fn) { this[name] = fn; }
-    set src(value) { this.complete = true; this.naturalWidth = broken ? 0 : 800; if (broken) this.error?.(); }
+    set src(value) { this.url = value; this.complete = true; this.naturalWidth = broken ? 0 : 800; if (broken) this.error?.(); }
   }
   const document = {
     readyState: 'complete', baseURI: 'http://localhost/', hidden: false,
@@ -14,7 +14,7 @@ function harness(reduced = false, broken = false) {
     body: { append: root => roots.push(root) },
     createElement: () => {
       const bubble = { hidden: true, textContent: '' };
-      const ctx = { clearRect() {}, drawImage: (...args) => frames.push(args.slice(1, 5)) };
+      const ctx = { clearRect() {}, drawImage: (...args) => frames.push([args[0].url, ...args.slice(1, 5)]) };
       const canvas = { style: {}, getContext: () => ctx };
       return { style: { setProperty() {} }, querySelector: s => s === 'canvas' ? canvas : bubble,
         remove() { this.removed = true; }, bubble, canvas };
@@ -40,11 +40,19 @@ function harness(reduced = false, broken = false) {
   h.api.start(); h.api.identify('Anna Exemple'); h.advance(800);
   assert.equal(h.roots[0].bubble.textContent, 'Bonjour Anna !');
   h.advance(5000); assert.equal(h.api.isActive(), true, 'never reveal before ready');
-  const done = h.api.finish(); h.advance(600); await done;
+  const done = h.api.finish(); h.advance(300);
+  assert.equal(h.api.isActive(), true, 'greeting remains visible before departure');
+  h.advance(1300); await done;
   assert.equal(h.api.isActive(), false); assert.equal(h.roots[0].removed, true);
   assert.ok(new Set(h.frames.map(f => f.join(','))).size >= 12, 'multiple poses drawn');
   const fast = harness(); fast.api.start(); fast.api.identify(''); const fastDone = fast.api.finish();
-  fast.advance(1000); await fastDone; assert.equal(fast.api.isActive(), false);
+  fast.advance(1800); await fastDone; assert.equal(fast.api.isActive(), false);
+  const normal = harness(); normal.api.start(); normal.advance(1500);
+  const normalDone = normal.api.finish(); normal.advance(700);
+  assert.equal(normal.api.isActive(), true, 'normal departure remains visible');
+  assert.ok(normal.frames.some(f => f[0].includes('samurai-run.png')), 'normal plays the run sheet');
+  normal.advance(1000); await normalDone; assert.equal(normal.api.isActive(), false);
+  assert.ok(h.frames.some(f => f[0].includes('samurai-run.png')), 'slow plays the run sheet');
   const failed = harness(); failed.api.start(); const canceled = failed.api.finish();
   failed.api.cancel(); await canceled; assert.equal(failed.api.isActive(), false);
   const reduced = harness(true); reduced.api.start(); await reduced.api.finish(); assert.equal(reduced.roots.length, 0);
