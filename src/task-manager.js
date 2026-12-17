@@ -26,7 +26,7 @@
   const isCancelled = task => task.status === "cancelled";
   const taskStatuses = {todo:"À faire",in_progress:"En cours",done:"Terminée",cancelled:"Annulée"};
   const priorities = {low:"Basse",normal:"Normale",high:"Haute",urgent:"Urgente"};
-  let tasks=[], structuredTasks=[], legacyHistoryTasks=[], assignees=[], checklistProgress=new Map(), checklistProgressSignature="", checklistProgressAt=0, selectedFilter="mine", activeTaskId="", loading=false, channel=null, knownRole="", pendingTaskRefresh=false, pendingTaskWritesAllowed=false, feedbackRefreshAt=0, feedbackRefreshPromise=null, refreshTimer=0, taskRefreshTimer=0;
+  let tasks=[], structuredTasks=[], legacyHistoryTasks=[], assignees=[], checklistProgress=new Map(), checklistProgressSignature="", checklistProgressAt=0, selectedFilter="mine", filterProfile="", activeTaskId="", loading=false, channel=null, knownRole="", pendingTaskRefresh=false, pendingTaskWritesAllowed=false, feedbackRefreshAt=0, feedbackRefreshPromise=null, refreshTimer=0, taskRefreshTimer=0;
   const pendingMutationIds=new Map();
   let uiBound=false, lastCardSignature="", lastTaskTrigger=null;
 
@@ -35,6 +35,16 @@
     node.hidden=!message; node.textContent=message; node.classList.toggle("error",bad);
   }
   function setSync(message="") {const node=$("#ccTaskManagerSync");if(node)node.textContent=message;}
+  function defaultTaskFilter() {
+    return ["admin","directeur_operationnel","imperator","responsable_formation"].includes(role())?"team":"mine";
+  }
+  function syncDefaultTaskFilter() {
+    const key=String(profile().id||"")+":"+role();
+    if(!profile().id||key===filterProfile)return;
+    filterProfile=key;selectedFilter=defaultTaskFilter();
+    const select=$("#ccTaskManagerFilter");if(select)select.value=selectedFilter;
+    lastCardSignature="";
+  }
   function taskLabel(task) { return task.task_type === "recruitment" ? "Recrutement" : (task.origin||"Opérationnel"); }
   function taskOwnerName(task) {
     const roleLabels={admin:"Direction",directeur_operationnel:"Direction",imperator:"Direction",chef_plateau:"Responsable Production",responsable_formation:"Responsable Qualité",rh:"Responsable Recrutement"};
@@ -108,11 +118,21 @@
   }
   async function fetchTasks(readOnly=false) {
     if(!supabase()||!window.crmCloudIsReady?.()||!canUse())return;
+    syncDefaultTaskFilter();
     if(loading){pendingTaskRefresh=true;pendingTaskWritesAllowed ||= !readOnly;return}loading=true;setSync("Synchronisation…");
     try{
-      structuredTasks=await readVisibleTasks();
-      const generated=readOnly?false:await generateRecurrenceOccurrences();
-      if(generated)structuredTasks=await readVisibleTasks();
+      let structuredReadError=null;
+      try {
+        structuredTasks=await readVisibleTasks();
+      } catch(error) {
+        structuredReadError=error;structuredTasks=[];
+        console.warn("Tâches structurées indisponibles:",error);
+      }
+      if(!structuredReadError&&!readOnly){
+        try{
+          if(await generateRecurrenceOccurrences())structuredTasks=await readVisibleTasks();
+        }catch(error){console.warn("Récurrences indisponibles:",error);}
+      }
       const state=window.crmGetLocalState?.()||{};
       const allowedLegacy=role()!=="rh"&&window.crmCanPage?.("tasks");
       const legacySource=allowedLegacy&&Array.isArray(state.tasks)?(window.ccVisibleTasksForRole?.(state.tasks)||state.tasks):[];
@@ -147,7 +167,12 @@
       legacyHistoryTasks=allowedLegacy?historyTasks:[];
       tasks=[...structuredTasks,...legacyTasks];
       knownRole=role();lastCardSignature="";await loadChecklistProgress(visibleTasks());render();window.renderTaskHistory?.();window.dispatchEvent(new Event("cc:phase9-sources-updated"));
-      setSync(`${tasks.filter(t=>!isDone(t)&&!isCancelled(t)).length} tâche(s) active(s) · synchronisé`);
+      if(structuredReadError){
+        setSync("Synchronisation partielle");
+        setNotice("Les tâches partagées sont indisponibles. Les tâches historiques accessibles restent affichées. Réessaie de synchroniser.",true);
+      } else {
+        setSync(`${tasks.filter(t=>!isDone(t)&&!isCancelled(t)).length} tâche(s) active(s) · synchronisé`);
+      }
     }catch(error){console.error("Phase 3 task manager:",error);setSync("Synchronisation indisponible");setNotice("Les tâches partagées ne sont pas disponibles pour le moment. Aucune action n’a été considérée comme terminée.",true)}
     finally{loading=false;if(pendingTaskRefresh){const allowWrites=pendingTaskWritesAllowed;pendingTaskRefresh=false;pendingTaskWritesAllowed=false;window.setTimeout(()=>void fetchTasks(!allowWrites),250)}}
   }
@@ -695,7 +720,7 @@
     }
     $("#ccTaskManagerFilter")?.addEventListener("change",event=>{selectedFilter=event.target.value;lastCardSignature="";render();void loadChecklistProgress(visibleTasks()).then(()=>{lastCardSignature="";render()})});
     ["#ccTaskSearch","#ccTaskCategoryFilter","#ccTaskAssigneeFilter"].forEach(selector=>$(selector)?.addEventListener(selector==="#ccTaskSearch"?"input":"change",()=>{lastCardSignature="";render();void loadChecklistProgress(visibleTasks()).then(()=>{lastCardSignature="";render()})}));
-    $("#ccTaskResetFilters")?.addEventListener("click",()=>{const search=$("#ccTaskSearch"),category=$("#ccTaskCategoryFilter"),assignee=$("#ccTaskAssigneeFilter"),filter=$("#ccTaskManagerFilter");if(search)search.value="";if(category)category.value="all";if(assignee)assignee.value="all";if(filter){filter.value="mine";selectedFilter="mine"}lastCardSignature="";render();void loadChecklistProgress(visibleTasks()).then(()=>{lastCardSignature="";render()});search?.focus()});
+    $("#ccTaskResetFilters")?.addEventListener("click",()=>{const search=$("#ccTaskSearch"),category=$("#ccTaskCategoryFilter"),assignee=$("#ccTaskAssigneeFilter"),filter=$("#ccTaskManagerFilter");if(search)search.value="";if(category)category.value="all";if(assignee)assignee.value="all";if(filter){selectedFilter=defaultTaskFilter();filter.value=selectedFilter}lastCardSignature="";render();void loadChecklistProgress(visibleTasks()).then(()=>{lastCardSignature="";render()});search?.focus()});
     $("#ccTaskManagerNewTask")?.addEventListener("click",()=>void openCreateTask());
     $("#taskBoard")?.addEventListener("click",event=>{
       const questButton=event.target.closest("[data-task-open-quest]");
