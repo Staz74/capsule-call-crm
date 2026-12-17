@@ -40,24 +40,24 @@
     const canvas = root.querySelector('canvas'), ctx = canvas.getContext('2d');
     if (!ctx) { root.remove(); return; }
     const state = { root, canvas, ctx, bubble: root.querySelector('.cc-samurai-greeting'),
-      started: performance.now(), readyAt: null, raf: 0, lastFrame: '', resolve: null };
+      started: performance.now(), readyAt: null, intro: 1050, departureAt: null, raf: 0, lastFrame: '', resolve: null };
     active = state;
     function tick(now) {
       if (active !== state) return;
       if (reduced.matches) { stop(state); return; }
       const elapsed = now - state.started;
       // Compress the introduction if the workspace becomes ready quickly.
-      const intro = state.readyAt === null ? 1050 : Math.min(1050, Math.max(480, state.readyAt - state.started + 100));
+      const intro = state.intro;
       const t = elapsed * 1050 / intro;
       let sheet = 'bow', frame = 0, x = 0, y = 0, scale = 1, greeting = false;
-      if (state.readyAt !== null && elapsed >= intro) {
-        const p = Math.min(1, (elapsed - intro) / 420);
+      if (state.departureAt !== null && now >= state.departureAt) {
+        const p = Math.min(1, (now - state.departureAt) / 1100);
         sheet = 'run';
         frame = Math.min(15, Math.floor(p * 16));
-        const travel = Math.max(0, (p - .12) / .88);
-        x = (window.innerWidth / 2 + 180) * travel * travel;
+        const travel = Math.max(0, (p - .18) / .82);
+        x = (window.innerWidth / 2 + 150) * Math.pow(travel, 1.15);
         y = -Math.abs(Math.sin(travel * Math.PI * 3)) * 5;
-        root.style.opacity = String(1 - Math.max(0, (p - .68) / .32));
+        root.style.opacity = String(1 - Math.max(0, (p - .82) / .18));
         if (p >= 1) { stop(state); return; }
       } else if (t < 500) {
         sheet = 'fall';
@@ -71,7 +71,7 @@
       } else {
         const idle = (elapsed - 900 + 4200) % 4200;
         frame = idle > 3980 ? 14 : idle > 3880 ? 12 : idle > 3750 ? 14 : idle > 3100 ? 1 : 0;
-        greeting = elapsed < 1350;
+        greeting = state.readyAt !== null || elapsed < 1350;
       }
       state.bubble.hidden = !greeting || !state.identified;
       canvas.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
@@ -102,6 +102,9 @@
     if (document.hidden) { stop(state); return Promise.resolve(); }
     if (state.readyAt !== null) return state.finished;
     state.readyAt = performance.now();
+    const readyElapsed = state.readyAt - state.started;
+    state.intro = Math.min(1050, Math.max(540, readyElapsed + 100));
+    state.departureAt = Math.max(state.started + state.intro, state.readyAt + (readyElapsed >= 950 ? 400 : 160));
     state.finished = new Promise(resolve => { state.resolve = resolve; });
     return state.finished;
   }
