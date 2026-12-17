@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8"><title>Recette locale · Cycle qualité</title>
+<link rel="stylesheet" href="../../src/capsule-v2.css">
+<style>
+  body{margin:0;background:#18121c;color:#f6eaf1;font:14px system-ui}
+  main{max-width:1050px;margin:28px auto;padding:16px}
+  .quality-tabs{display:flex;gap:10px}
+  button{cursor:pointer}
+  .fixture-note{color:#e9b3cf;font-size:12px}
+</style>
+<main id="screen-quality">
+  <p class="fixture-note">Recette locale · données fictives · aucune connexion au CRM</p>
+  <h1>Qualité & coaching</h1>
+  <nav class="quality-tabs"><button class="quality-tab" data-quality-tab="listens">Écoutes</button></nav>
+  <div id="qualityListensPanel">Écoutes qualité de recette</div>
+  <div id="qualityCoachingPanel" hidden></div>
+</main>
+<script>
+const sampleKey="quality:recette:Reformulation";
+const fixture={
+  crm_quest_taxonomy_links:[{taxonomy_key:sampleKey,taxonomy_group:"Communication",taxonomy_label:"Reformulation"}],
+  crm_quality_problem_cases:[{id:"case-1",employee_id:"42",employee_name:"Camille Exemple",quest_id:"quest-1",taxonomy_key:sampleKey,taxonomy_group:"Communication",taxonomy_label:"Reformulation",status:"active",opened_at:"2026-12-01",last_observed_at:"2026-12-02",last_observation_id:"listen-1"}],
+  crm_training_library:[{id:"training-1",title:"Reformuler avant de répondre",description:"Exercices de reformulation",objectives:["Vérifier la compréhension"],content:{explanations:"Reformuler le besoin exprimé."},taxonomy_keys:[sampleKey],validated_at:"2026-12-01",archived_at:null}],
+  crm_training_materials:[]
+};
+window.ccQualityObservationGroups=[["Communication",["Reformulation"]]];
+window.ccQualityTaxonomyKey=()=>sampleKey;
+window.ccInstallQualityTaxonomy=()=>{};
+window.crmCurrentRole=()=> "responsable_formation";
+window.crmCurrentProfile=()=>({id:"fixture-user",display_name:"Recette"});
+window.crmCanPage=()=>true;window.crmCloudIsReady=()=>true;
+window.crmGetLocalState=()=>({qualityHistory:[],trainingAgenda:[]});
+window.crmGo=()=>{};window.crmToast=()=>{};
+window.activateQualityTab=tab=>{
+  for(const id of ["qualityListensPanel","qualityCoachingPanel"])document.getElementById(id).hidden=true;
+};
+window.crmSupabase={
+  from(name){
+    const q={select(){return q},order(){return q},limit(){return q},
+      then(resolve,reject){return Promise.resolve({data:fixture[name]||[],error:null}).then(resolve,reject)}};
+    return q;
+  },
+  channel(){return {on(){return this},subscribe(){return this}}}
+};
+</script>
+<script src="../../src/quality-training.js"></script>
+</html>
