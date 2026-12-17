@@ -20,7 +20,7 @@
     select,textarea{width:100%;padding:12px 13px;border:1px solid var(--line);border-radius:10px;background:#211521;color:var(--text);font:inherit}textarea{min-height:76px;resize:vertical}select:focus,textarea:focus{outline:2px solid var(--pink)}
   </style>
   <script defer src="./src/supabase-config.js"></script>
-  <script defer src="./src/dot-reader.js?v=4"></script>
+  <script defer src="./src/dot-reader.js?v=20261217-scoped"></script>
 </head>
 <body>
   <main>
@@ -49,6 +49,11 @@
           <h2>Messagerie privée</h2>
           <p class="muted">Les messages restent dans le fil du destinataire autorisé.</p>
           <form id="sendForm">
+            <label for="operationalTopic">Périmètre</label><select id="operationalTopic">
+              <option value="general">Fil privé général</option><option value="quality">Qualité</option>
+              <option value="performance">Performance</option><option value="attendance">Assiduité</option>
+              <option value="training">Formation et coaching</option><option value="recruitment">Recrutement</option>
+            </select>
             <label for="recipient">Destinataire autorisé</label><select id="recipient" required></select>
             <label for="kind">Type</label><select id="kind"><option value="message">Message de suivi</option></select>
             <label for="subject">Titre</label><input id="subject" maxlength="180" required>

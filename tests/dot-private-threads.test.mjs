@@ -29,7 +29,7 @@ test("private transport checks scopes and explicitly acknowledges messages", () 
   assert.match(sql, /from public, anon, authenticated/);
 });
 
-test("validation remains server protected and the widget uses claim and private replies", async () => {
+test("only claim and private replies are offered, with validation disabled", async () => {
   const widget = await read("src/dot-assistant.js");
   const validation = await read("supabase/migrations/20261216081305_dot_validate_alert.sql");
   assert.match(api, /body\.action === "inbox-validate"/);
@@ -37,8 +37,8 @@ test("validation remains server protected and the widget uses claim and private 
   assert.match(validation, /from public, anon, authenticated/);
   assert.match(widget, /invoke\("inbox-claim", \{ threadId: thread\.id \}\)/);
   assert.match(widget, /invoke\("inbox-reply", \{ threadId: thread\.id, message, topic: pending\.topic, idempotencyKey: pending\.key \}\)/);
-  assert.match(widget, /invoke\("inbox-validate", \{ threadId: thread\.id \}\)/);
-  assert.match(widget, /result\.confirmed !== true \|\| result\.threadId !== thread\.id/);
+  assert.doesNotMatch(widget, /invoke\("inbox-validate"/);
+  assert.match(api, /body\.action === "inbox-validate"[\s\S]{0,120}statusError/);
   assert.match(api, /body\.action === "inbox-history"/);
   assert.match(api, /\.eq\("kind", "alert"\)\.eq\("status", "resolved"\)/);
   assert.match(reader, /dotAction\("dot-send", lastPublication\)/);

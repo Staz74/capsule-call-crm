@@ -18,7 +18,7 @@ test("Dot uses explicit, revocable scopes and receives no payroll scope", () => 
   assert.equal(hasDotScope(active, "threads.reply"), false);
   assert.equal(hasDotScope({ ...active, enabled: false }, "metrics.read"), false);
   assert.equal(hasDotScope({ ...active, revoked_at: new Date().toISOString() }, "metrics.read"), false);
-  assert.deepEqual(DOT_SCOPES, ["metrics.lpp.read", "metrics.read", "threads.publish", "threads.read", "threads.reply", "alerts.publish"]);
+  assert.deepEqual(DOT_SCOPES, ["metrics.lpp.read", "metrics.read", "threads.publish", "threads.read", "threads.reply", "alerts.publish", "signals.read", "followups.read"]);
   assert.equal(DOT_SCOPES.some(scope => /salary|payroll/i.test(scope)), false);
 });
 
@@ -48,7 +48,7 @@ test("response UI requires an authorized thread with a live Dot reply scope", ()
   assert.equal(canExposeReplyControl({ channelEnabled: true, recipientEnabled: false }), false);
   assert.equal(canExposeReplyControl({ channelEnabled: true, recipientEnabled: true }), true);
   assert.match(api, /replyAvailable\(admin, threadId\)/);
-  assert.match(widget, /if \(canReply && thread\.status !== "resolved"\)/);
+  assert.match(widget, /if \(canReply && !thread\.readOnly && thread\.status !== "resolved"\)/);
   assert.match(widget, /Réponse à Dot disponible après raccordement de son canal cloud/);
 });
 
