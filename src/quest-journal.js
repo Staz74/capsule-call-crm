@@ -244,7 +244,7 @@
       mine=activeSide.filter(q=>q.creator_id===my||(q.owner_profile_ids||[]).includes(my)||(q.participant_profile_ids||[]).includes(my)),
       overdue=activeSide.filter(q=>q.due_at&&new Date(q.due_at)<new Date()).length;
     const taxonomyItems=(window.ccQualityObservationGroups||[]).flatMap(([group,labels])=>labels.map(label=>({group,label,key:taxonomyKey(group,label)}))).filter(x=>!isNoQuestTaxonomy(x.label));
-    const needsMapping=taxonomyItems.filter(x=>!mappings.some(m=>m.taxonomy_key===x.key));
+    const needsMapping=taxonomyItems.filter(x=>!mappings.some(m=>m.taxonomy_key===x.key&&m.parent_quest_id));
     const opsMain=availableMain("operations"),scope=role()==="rh"?"recruitment":"operations";
     const isOps=opsRoles.includes(role());
     const opsItems=visibleMain.filter(q=>q.scope==="operations"),recruitItems=visibleMain.filter(q=>q.scope==="recruitment"),selectedQuest=visibleMain.find(q=>q.id===selectedMain)||visibleMain[0]||null;
@@ -276,7 +276,7 @@
     host.querySelectorAll("[data-q-filter]").forEach(el=>el.addEventListener("change",applyFilters));host.querySelector("[data-q-overdue]")?.addEventListener("change",applyFilters);
     applyFilters();
   }
-  function taxonomyKey(group,label){return `quality:${String(group).trim()}:${String(label).trim()}`}
+  function taxonomyKey(group,label){return window.ccQualityTaxonomyKey?.(group,label)||`quality:${String(group).trim()}:${String(label).trim()}`}
   function isNoQuestTaxonomy(label){return ["autre","pas besoin de formation"].includes(String(label||"").trim().toLocaleLowerCase("fr"))}
   function observedAt(record){return record?.observedAt||record?.createdAt||new Date(`${record?.date||new Date().toISOString().slice(0,10)}T12:00:00Z`).toISOString()}
   function applyFilters(){
@@ -400,7 +400,7 @@
     const [group]=found,label=record.category;
     if(isNoQuestTaxonomy(label))return;
     const key=taxonomyKey(group,label),mapping=mappings.find(x=>x.taxonomy_key===key);
-    try{if(mapping){const {error}=await db().rpc("crm_quest_upsert_listen_observation",{p_observation_id:String(record.id),p_taxonomy_key:key,p_taxonomy_group:group,p_taxonomy_label:label,p_employee_id:String(record.employeeId||""),p_employee_name:String(record.employee||""),p_observed_at:observedAt(record),p_parent_quest_id:mapping.parent_quest_id});if(error)throw error;await load()}
+    try{if(mapping?.parent_quest_id){const {error}=await db().rpc("crm_quest_upsert_listen_observation",{p_observation_id:String(record.id),p_taxonomy_key:key,p_taxonomy_group:group,p_taxonomy_label:label,p_employee_id:String(record.employeeId||""),p_employee_name:String(record.employee||""),p_observed_at:observedAt(record),p_parent_quest_id:mapping.parent_quest_id});if(error)throw error;await load()}
       else await chooseParentForObservation(record,group,label,key);
       await registerQualityCase(record,group,label,key);
     }catch(err){showError(err)}
