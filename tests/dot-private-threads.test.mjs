@@ -37,6 +37,9 @@ test("validation remains server protected and the widget uses claim and private 
   assert.match(validation, /from public, anon, authenticated/);
   assert.match(widget, /invoke\("inbox-claim", \{ threadId: thread\.id \}\)/);
   assert.match(widget, /invoke\("inbox-reply", \{ threadId: thread\.id, message, topic: pending\.topic, idempotencyKey: pending\.key \}\)/);
-  assert.doesNotMatch(widget, /invoke\("inbox-validate"/);
+  assert.match(widget, /invoke\("inbox-validate", \{ threadId: thread\.id \}\)/);
+  assert.match(widget, /result\.confirmed !== true \|\| result\.threadId !== thread\.id/);
+  assert.match(api, /body\.action === "inbox-history"/);
+  assert.match(api, /\.eq\("kind", "alert"\)\.eq\("status", "resolved"\)/);
   assert.match(reader, /dotAction\("dot-send", lastPublication\)/);
 });

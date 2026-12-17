@@ -124,6 +124,21 @@ async function listInbox(admin: any, profileId: string, includeMessages = false)
   return { authorized: true, threads: result, unreadCount, replyEnabled: await replyAvailable(admin) };
 }
 
+// History is queried only on demand and remains restricted to this recipient.
+async function listAlertHistory(admin: any, profileId: string) {
+  if (!await isRecipient(admin, profileId)) return { authorized: false, threads: [] };
+  const { data: memberships, error: membershipError } = await admin.from("crm_dot_thread_recipients")
+    .select("thread_id").eq("profile_id", profileId);
+  if (membershipError) throw statusError("Historique indisponible.", 503);
+  const ids = (memberships || []).map((row: any) => row.thread_id);
+  if (!ids.length) return { authorized: true, threads: [] };
+  const { data, error } = await admin.from("crm_dot_threads")
+    .select("id,kind,title,summary,status,created_at").in("id", ids)
+    .eq("kind", "alert").eq("status", "resolved").order("updated_at", { ascending: false }).limit(50);
+  if (error) throw statusError("Historique indisponible.", 503);
+  return { authorized: true, threads: (data || []).map((thread: any) => ({ ...thread, unread: false })) };
+}
+
 async function stateMetrics(admin: any, from: string, to: string) {
   const { data, error } = await admin.rpc("crm_dot_state_metrics", { p_from: from, p_to: to });
   if (error || !safeStateMetricsShape(data)) throw statusError("Projection statistique Dot indisponible.", 503);
@@ -343,6 +358,7 @@ Deno.serve(async (request: Request) => {
     if (!profile || profile.is_active !== true) throw statusError("Profil CRM inactif ou non autorisé.", 403);
 
     if (body.action === "inbox-list") return json(request, await listInbox(admin, userId));
+    if (body.action === "inbox-history") return json(request, await listAlertHistory(admin, userId));
     if (body.action === "inbox-validate") {
       if (!uuid(body.threadId)) throw statusError("Fil invalide.", 422);
       const { data, error } = await admin.rpc("crm_dot_validate", { p_actor: userId, p_thread: body.threadId });
