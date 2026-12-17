@@ -68,7 +68,7 @@ export async function githubWake(config, nonce, fetcher = fetch) {
     return response.json();
   }
   const token = await call("/app/installations/"+config.installation+"/access_tokens",jwt,"POST",{
-    repositories:["capsule-call-agent-coordination"],permissions:{issues:"write",pull_requests:"read"}
+    repositories:["capsule-call-agent-coordination"],permissions:{pull_requests:"write"}
   });
   if (!token.token) throw Error("github_unavailable");
   const base = "/repos/"+repo;

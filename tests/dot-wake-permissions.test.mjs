@@ -13,7 +13,7 @@ test('publishes once and reconciles the same nonce',async()=>{
   const fetcher=async(url,opts)=>{
     let data;
     if(url.includes('/access_tokens')) {
-      assert.deepEqual(JSON.parse(opts.body).permissions,{issues:'write',pull_requests:'read'});
+      assert.deepEqual(JSON.parse(opts.body).permissions,{pull_requests:'write'});
       data={token:'test'};
     }
     else if(url.includes('/pulls/')) data={state:'open',draft:true,head:{ref:'dot-wake-only'}};
