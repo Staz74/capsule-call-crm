@@ -177,7 +177,7 @@ body.workspace-entering .app{animation:workspaceArrival .68s cubic-bezier(.2,.72
 #authGate .auth-shell {
   position:relative; isolation:isolate; display:grid;
   grid-template-columns:minmax(0,54fr) minmax(0,46fr);
-  width:min(1360px,88vw); height:min(780px,calc(100svh - 80px));
+  width:min(1180px,max(780px,80vw),calc(100vw - 48px)); height:auto;
   min-height:580px; overflow:hidden; padding:0;
   border:1px solid #f094dc; border-radius:34px;
   background:transparent; box-shadow:0 0 0 1px #c77ae943,0 24px 75px #06051a80;
@@ -314,7 +314,7 @@ body.cc-v2 #authGate .auth-visual {
 }
 body.cc-v2 #authGate .auth-visual-footer {
   display:grid;place-items:center;justify-self:center;align-self:center;
-  width:min(55%,370px);height:auto;aspect-ratio:1;gap:0;
+  width:min(52%,320px);height:auto;aspect-ratio:1;gap:0;
 }
 body.cc-v2 #authGate .auth-visual-footer img {width:83%;height:auto;aspect-ratio:1}
 body.cc-v2 #authGate .auth-card {
@@ -327,7 +327,7 @@ body.cc-v2 #authGate .auth-partner-logo.broker img {
 #authGate {display:flex;flex-direction:column}
 #authGate .auth-shell {
   flex:0 0 auto;margin:auto;height:auto;
-  min-height:min(780px,calc(100svh - 80px));
+  min-height:min(680px,calc(100svh - 100px));
 }
 #authGate .auth-card {min-width:0}
 @media(max-width:900px) {
@@ -341,7 +341,7 @@ body.cc-v2 #authGate .auth-partner-logo.broker img {
 }
 @media(min-width:901px) and (max-height:800px) {
   #authGate {padding:24px}
-  #authGate .auth-shell {min-height:calc(100svh - 48px)}
+  #authGate .auth-shell {min-height:min(620px,calc(100svh - 48px))}
   #authGate .auth-card {padding:24px clamp(25px,3.2vw,54px)}
   #authGate .auth-brand {margin-bottom:18px}
   #authGate .auth-collab-lockup {min-height:52px}
