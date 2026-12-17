@@ -2429,6 +2429,7 @@ function setupTaskBoardEnhancements() {
       return false;
     }
     currentUser = user; currentProfile = profile; pendingSessionUserId = user.id;
+    window.CrmLoginCinematic?.identify(profile.display_name || profile.username);
     if (profile.role === "caller") return await activateCaller(profile);
     sessionStorage.removeItem("ccCallerCacheCleared");
     const displayNameField = $("ownDisplayName"); if (displayNameField) displayNameField.value = profile.display_name || "";
@@ -2483,7 +2484,7 @@ function setupTaskBoardEnhancements() {
     const gate = $("authGate");
     if (gate) {
       const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      if (document.body.classList.contains("auth-pending") && !reduceMotion) {
+      if (document.body.classList.contains("auth-pending") && !reduceMotion && !window.CrmLoginCinematic?.isActive()) {
         gate.getBoundingClientRect();
         document.body.classList.add("workspace-entering");
         gate.classList.add("auth-exiting");
@@ -2590,48 +2591,6 @@ function setupTaskBoardEnhancements() {
       const hint=$("crmLoginModeHint");if(hint)hint.textContent=mode==="caller"?"Accès personnel à la page Mon salaire.":"Connexion à l’espace de gestion de l’équipe.";
     };
     switcher.addEventListener("click",event=>{const button=event.target.closest("[data-login-mode]");if(button)apply(button.dataset.loginMode)});
-  }
-  function playCherryTransition(button) {
-    installLoginAnimationStyles();
-    if(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)return Promise.resolve();
-    document.body.classList.add("cc-transition-active");
-    const curtain=document.createElement("div");
-    curtain.id="ccLoginTransitionCurtain";
-    const destination=selectedLoginMode==="caller"?"Ouverture de Mon salaire":"Ouverture de ton espace de travail";
-    curtain.innerHTML='<div class="cc-transition-copy"><i class="cc-transition-mark" aria-hidden="true">✿</i><small>Capsule Call · Sakura</small><strong>'+destination+'</strong><span>Préparation de tes indicateurs…</span><div class="cc-transition-track" aria-hidden="true"><i></i></div></div>';
-    document.body.appendChild(curtain);
-    const canvas=document.createElement("canvas");canvas.id="ccLoginPetalsCanvas";document.body.appendChild(canvas);
-    const ctx=canvas.getContext("2d");
-    if(!ctx){canvas.remove();curtain.remove();document.body.classList.remove("cc-transition-active");return Promise.resolve()}
-    const dpr=Math.min(window.devicePixelRatio||1,2),width=window.innerWidth,height=window.innerHeight;
-    canvas.width=width*dpr;canvas.height=height*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
-    const colors=["#f3b4c3","#ffe3e9","#d95e7d","#f8cbd4"],count=width<700?35:65;
-    const petals=Array.from({length:count},()=>({x:Math.random()*width,y:Math.random()*height,vx:width*.68+Math.random()*width*.36,vy:18+Math.random()*height*.28,size:4+Math.random()*11,angle:Math.random()*6.28,spin:(Math.random()-.5)*8,phase:Math.random()*6.28,sway:12+Math.random()*38,color:colors[Math.floor(Math.random()*colors.length)],depth:.35+Math.random()*.65}));
-    let raf=0,start=performance.now();const duration=1000;
-    return new Promise(resolve=>{
-      const draw=now=>{
-        const t=Math.min(1,(now-start)/duration),ease=t*t*(3-2*t);
-        ctx.clearRect(0,0,width,height);
-        const bloom=Math.sin(Math.PI*t);
-        ctx.save();ctx.globalAlpha=.14*bloom;ctx.strokeStyle="#ffdce5";ctx.lineWidth=1.5;
-        ctx.beginPath();ctx.arc(width*.5,height*.47,Math.max(12,ease*Math.min(width,height)*.76),0,Math.PI*2);ctx.stroke();ctx.restore();
-        for(const petal of petals){
-          const x=petal.x-width*.24+petal.vx*ease+Math.sin(t*10+petal.phase)*petal.sway+Math.sin(Math.PI*t+petal.phase)*18;
-          const y=petal.y+petal.vy*t+Math.sin(t*8+petal.phase)*petal.sway*.65;
-          if(x<-30||x>width+30||y<-30||y>height+30)continue;
-          const flip=Math.abs(Math.cos(petal.angle+t*petal.spin));
-          ctx.save();ctx.globalAlpha=(.42+.52*petal.depth)*(t>.78?(1-t)/.22:1);ctx.translate(x,y);ctx.rotate(petal.angle+t*petal.spin);ctx.scale(Math.max(.12,flip),1);
-          ctx.fillStyle=petal.color;ctx.beginPath();ctx.moveTo(0,petal.size);ctx.bezierCurveTo(-petal.size*1.1,petal.size*.25,-petal.size*.8,-petal.size,0,-petal.size*1.15);ctx.bezierCurveTo(petal.size*.8,-petal.size,petal.size*1.1,petal.size*.25,0,petal.size);ctx.fill();ctx.restore();
-        }
-        if(t<1)raf=requestAnimationFrame(draw);
-        else {
-          cancelAnimationFrame(raf);
-          canvas.style.opacity="0";curtain.classList.add("cc-transition-leaving");
-          setTimeout(()=>{canvas.remove();curtain.remove();document.body.classList.remove("cc-transition-active");resolve()},500);
-        }
-      };
-      raf=requestAnimationFrame(draw);
-    });
   }
   function renderProfileMonthlyMetrics() {
     if (!currentProfile || currentProfile.role === "caller") return;
@@ -3073,12 +3032,16 @@ function setupTaskBoardEnhancements() {
           return;
         }
         showMessage("loginMessage", "Ouverture de votre espace…", false);
-        const transition = playCherryTransition(button);
+        window.CrmLoginCinematic?.start();
         const activated = await activate(data.session);
-        if (activated === "reloading") return;
-        await transition;
-        if (activated) pendingLoginSession = null;
+        if (activated === "reloading") { window.CrmLoginCinematic?.cancel(); return; }
+        if (activated) {
+          window.CrmLoginCinematic?.identify(currentProfile?.display_name || currentProfile?.username);
+          await window.CrmLoginCinematic?.finish();
+          pendingLoginSession = null;
+        }
         if (!activated) {
+          window.CrmLoginCinematic?.cancel();
           setBusy(false);
           if (pendingLoginSession) {
             if (button) button.innerHTML = "Réessayer le chargement";
@@ -3086,6 +3049,7 @@ function setupTaskBoardEnhancements() {
           document.body.classList.remove("auth-pending", "workspace-entering");
         }
       } catch (error) {
+        window.CrmLoginCinematic?.cancel();
         console.error("Connexion CRM:", error);
         showMessage("loginMessage", "Connexion impossible pour le moment. Vérifie ta connexion et réessaie.");
         setBusy(false);
