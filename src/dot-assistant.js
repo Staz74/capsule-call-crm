@@ -114,13 +114,23 @@
       if (kind === "alert" && conversationPhase !== "closed") { pendingAlert = true; return; }
       if (kind === "alert" && drag) { pendingAlert = true; return; }
       if (kind === "micro" && playing) return;
-      rest(); const version = animationVersion; playing = kind;
+      if (kind === "validation") clearTimeout(conversationIdle);
+      motion.cancel(); rest(); const version = animationVersion; playing = kind;
       try {
         const { blob, duration } = await loadAnimation(files[kind]);
         if (version !== animationVersion || reducedMotion.matches) return;
         objectUrl = URL.createObjectURL(blob); character.src = objectUrl;
         root.dataset.dotMotion = kind;
-        animationTimer = setTimeout(() => { rest(); scheduleIdle(); }, duration + 120);
+        animationTimer = setTimeout(() => {
+          rest();
+          if (conversationPhase === "conversation") {
+            const version = conversationVersion;
+            void motion.enter(null, () => {}).then(() => {
+              if (version === conversationVersion && conversationPhase === "conversation") conversationBreath(version);
+            });
+          }
+          else scheduleIdle();
+        }, duration + 120);
       } catch { if (version === animationVersion) { rest(); scheduleIdle(); } }
     }
     function gesture(kind) {
@@ -208,15 +218,9 @@
       renderTabs();
       content.replaceChildren();
       if (!authorized) { empty("La boîte privée Dot n’est pas activée pour ce compte."); return; }
-      const today = new Intl.DateTimeFormat("fr-CA", { timeZone:"Europe/Zurich", year:"numeric", month:"2-digit", day:"2-digit" });
-      const day = today.format(new Date());
-      const alerts = threads.filter(t => t.kind !== "message");
-      const visible = activeTab === "history" ? alerts.filter(t => {
-        const date = new Date(t.createdAt || t.created_at);
-        return Number.isFinite(date.getTime()) && today.format(date) === day;
-      }) : threads.filter(t => t.status !== "resolved");
+      const visible = activeTab === "history" ? (historySnapshot?.threads || []) : threads.filter(t => t.status !== "resolved");
       if (!visible.length) {
-        if (activeTab === "history") { empty("Aucune alerte de la journée disponible dans les fils accessibles."); return; }
+        if (activeTab === "history") { empty(historySnapshot ? "Aucune alerte traitée dans l’historique accessible." : "Chargement de l’historique…"); return; }
         empty("Tout est calme pour le moment !");
         const hint = document.createElement("p"); hint.className = "cc-dot-state"; hint.textContent = "Aucune alerte à traiter actuellement.";
         content.append(hint); return;
@@ -234,10 +238,6 @@
         list.appendChild(item);
       }
       content.appendChild(list);
-      if (activeTab === "history") {
-        const note = document.createElement("p"); note.className = "cc-dot-state";
-        note.textContent = "Historique limité aux fils renvoyés par la boîte privée."; content.append(note);
-      }
     }
     function renderTabs() {
       root.querySelectorAll("[data-dot-tab]").forEach(button => {
@@ -249,6 +249,7 @@
     root.querySelectorAll("[data-dot-tab]").forEach(button => button.addEventListener("click", () => {
       activeTab = button.dataset.dotTab; currentThread = null; renderTabs();
       if (inboxSnapshot) renderInbox(inboxSnapshot); else void refreshInbox();
+      if (activeTab === "history") void refreshHistory();
     }));
     function renderThread(thread, canReply) {
       clearCompose();
@@ -292,6 +293,20 @@
         actions.appendChild(claim);
       } else if (thread.kind === "alert") {
         const status = document.createElement("span"); status.className = "cc-dot-claimed"; status.textContent = thread.status === "resolved" ? "Traitée" : "En cours"; actions.appendChild(status);
+        if (thread.status === "claimed" && thread.claimed_by === profile()?.id) {
+          const validate = document.createElement("button"); validate.type = "button"; validate.className = "cc-dot-claim"; validate.textContent = "Valider l’alerte";
+          validate.addEventListener("click", async () => {
+            validate.disabled = true;
+            try {
+              const result = await invoke("inbox-validate", { threadId: thread.id });
+              if (result.confirmed !== true || result.threadId !== thread.id) throw new Error("Validation non confirmée.");
+              currentThread = null; activeTab = "history"; renderTabs();
+              void play("validation");
+              await Promise.all([refreshInbox(), refreshHistory()]);
+            } catch (error) { validate.disabled = false; showError(error); }
+          });
+          actions.appendChild(validate);
+        }
       }
       const href = safeHref(thread.related_path);
       if (href && thread.kind !== "alert") { const link = document.createElement("a"); link.className = "cc-dot-link"; link.href = href; link.textContent = "Ouvrir le dossier"; actions.appendChild(link); }
@@ -328,10 +343,21 @@
       title.focus({ preventScroll: true });
     }
     function showError(error) { const notice = document.createElement("p"); notice.className = "cc-dot-error"; notice.setAttribute("role", "alert"); notice.textContent = error?.message || "La boîte Dot est temporairement indisponible."; content.prepend(notice); }
-    let inboxPromise = null, inboxSnapshot = null, inboxCheckedAt = 0, inboxOwner = null, inboxEpoch = 0;
+    let inboxPromise = null, inboxSnapshot = null, inboxCheckedAt = 0, inboxOwner = null, inboxEpoch = 0, historySnapshot = null, historyRequest = 0;
+    async function refreshHistory() {
+      const request = ++historyRequest, owner = profile()?.id;
+      try {
+        const data = await invoke("inbox-history");
+        if (request !== historyRequest || owner !== profile()?.id) return;
+        historySnapshot = data;
+        if (activeTab === "history" && !currentThread && inboxSnapshot) renderInbox(inboxSnapshot);
+      } catch (error) {
+        if (request === historyRequest && activeTab === "history" && !currentThread) { empty("Historique temporairement indisponible."); showError(error); }
+      }
+    }
     function refreshInbox({background = false} = {}) {
       const owner = profile()?.id || null;
-      if (owner !== inboxOwner) { inboxOwner = owner; inboxEpoch++; inboxPromise = null; inboxSnapshot = null; inboxCheckedAt = 0; }
+      if (owner !== inboxOwner) { inboxOwner = owner; inboxEpoch++; historyRequest++; historySnapshot = null; inboxPromise = null; inboxSnapshot = null; inboxCheckedAt = 0; }
       if (inboxPromise) return inboxPromise;
       const epoch = inboxEpoch;
       if (background && inboxSnapshot && Date.now() - inboxCheckedAt < 60000) return Promise.resolve(inboxSnapshot);
@@ -415,6 +441,7 @@
     function closePanel({ immediate = false } = {}) {
       if (conversationPhase === "closed") return;
       clearTimeout(surpriseTimer); delete root.dataset.surprise;
+      rest();
       const version = ++conversationVersion;
       conversationPhase = "closing"; clearTimeout(conversationIdle); motion.cancel();
       panel.hidden = true; delete panel.dataset.open;
@@ -423,6 +450,7 @@
         if (version !== conversationVersion) return;
         conversationPhase = "closed"; motion.cancel(); rest(); toggle.focus({preventScroll:true}); scheduleIdle();
         if (pendingAlert) { pendingAlert = false; void play("alert"); }
+        else if (!immediate) void play("validation");
       };
       if (immediate) finish(); else void motion.exit().then(finish);
     }
@@ -570,7 +598,7 @@
     void start();
     window.addEventListener("cc:crm-cloud-ready", () => { window.setTimeout(() => void start(), 0); });
     window.crmSupabase?.auth?.onAuthStateChange?.((_event, session) => {
-      if (!session) { closePanel({immediate:true}); clearCompose(); content.replaceChildren(); drafts.clear(); pendingSends.clear(); authorized = false; character.removeAttribute("src"); inboxEpoch++; inboxPromise = null; inboxOwner = null; inboxSnapshot = null; inboxCheckedAt = 0; root.hidden = true; rest(); clearTimeout(idleTimer); clearTimeout(lookTimer); root.dataset.dotLook = "off"; lastUnread = null; lastUnreadIds = null; setBadge(0); }
+      if (!session) { closePanel({immediate:true}); clearCompose(); content.replaceChildren(); drafts.clear(); pendingSends.clear(); authorized = false; character.removeAttribute("src"); inboxEpoch++; historyRequest++; historySnapshot = null; inboxPromise = null; inboxOwner = null; inboxSnapshot = null; inboxCheckedAt = 0; root.hidden = true; rest(); clearTimeout(idleTimer); clearTimeout(lookTimer); root.dataset.dotLook = "off"; lastUnread = null; lastUnreadIds = null; setBadge(0); }
       else window.setTimeout(() => void start(), 250);
     });
     window.addEventListener("focus", () => { if (!document.hidden) refreshVisible(); });

@@ -27,7 +27,11 @@ http.createServer(async (req, res) => {
       if (pathname === '/scripts/local-visual-preview-fixture.js') body = body.toString().replaceAll('"8787"','"8794"');
       if (pathname === '/dot-hwang-preview.js') body = body.toString()
         .replace('location.port !== "8787"', 'location.port !== "8794"')
-        .replace('id:"demo-dot-1", title:', 'id:"demo-dot-1", kind:"alert", title:');
+        .replace('id:"demo-dot-1", title:', 'id:"demo-dot-1", kind:"alert", title:')
+        .replace('if (action === "inbox-list")', 'if (action === "inbox-history") return {authorized:true,threads:thread?.status === "resolved" ? [{...copy(thread),createdAt:new Date().toISOString(),unread:false}] : []}; if (action === "inbox-list")')
+        .replace('thread.status="claimed";', 'thread.status="claimed"; thread.claimed_by="fixture-admin";')
+        .replace('if (action === "demo-validate")', 'if (action === "inbox-validate" || action === "demo-validate")')
+        .replace('return {confirmed:true,thread:copy(thread)};', 'return {confirmed:true,threadId:thread.id,thread:copy(thread)};');
     }
     res.writeHead(200,{...headers,'Content-Type':type,
       'Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"});

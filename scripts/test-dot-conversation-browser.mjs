@@ -110,5 +110,14 @@ try {
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await evaluate('window.ccDotHwangPreview.close({immediate:true}); window.ccDotHwangPreview.open()');
   await wait('document.querySelector("#ccDotPanel")?.dataset.open === "true"'); await check();
-  console.log('PASS: alert, claim, free reply, responsive bounds, reduced motion. Screenshots:',output);
+  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+  await evaluate('window.ccDotHwangPreview.openThread("demo-dot-1")');
+  await wait('!!document.querySelector(".cc-dot-actions button")');
+  assert.equal(await evaluate('document.querySelector(".cc-dot-actions button").textContent'),'Valider l’alerte');
+  await evaluate('document.querySelector(".cc-dot-actions button").click()');
+  await wait('document.querySelector("[data-dot-tab=history]").getAttribute("aria-pressed") === "true" && !!document.querySelector(".cc-dot-thread")');
+  assert.equal(await evaluate('document.querySelector(".cc-dot-thread small").textContent.startsWith("Traitée")'),true);
+  await evaluate('window.ccDotHwangPreview.close()');
+  await wait('document.querySelector("#ccDotAssistant").dataset.dotMotion === "validation"');
+  console.log('PASS: claim, reply, validation, history, close animation, responsive bounds and reduced motion. Screenshots:',output);
 } finally { socket?.close(); chrome.kill(); }
