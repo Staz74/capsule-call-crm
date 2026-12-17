@@ -20,7 +20,8 @@
     select,textarea{width:100%;padding:12px 13px;border:1px solid var(--line);border-radius:10px;background:#211521;color:var(--text);font:inherit}textarea{min-height:76px;resize:vertical}select:focus,textarea:focus{outline:2px solid var(--pink)}
   </style>
   <script defer src="./src/supabase-config.js"></script>
-  <script defer src="./src/dot-reader.js?v=20261217-scoped"></script>
+  <script defer src="./src/dot-reader-operations.js?v=1"></script>
+  <script defer src="./src/dot-reader.js?v=20261217-operations"></script>
 </head>
 <body>
   <main>
@@ -45,6 +46,15 @@
           <div class="metric"><div><b>Résultat sur la période</b><small id="availability"></small></div><strong id="presenceValue">—</strong></div>
           <div class="meta"><div><b>RDV honorés / dénominateur</b><span id="volume">—</span></div><div><b>Total de lignes LPP</b><span id="records">—</span></div><div><b>Données actualisées</b><span id="freshness">Indisponible</span></div><div><b>Lecture exécutée</b><span id="generated">—</span></div></div>
         </div>
+        <section id="operationsView" hidden style="margin-top:24px;border-top:1px solid #a54c79;padding-top:16px">
+          <h2>Suivi opérationnel</h2>
+          <p class="muted">Lecture à la demande des signaux et suivis autorisés.</p>
+          <div class="actions"><button id="readSignals" type="button">Lire les signaux</button><button id="readFollowups" type="button">Lire les suivis de formation</button></div>
+          <p id="operationStatus" class="status" role="status" aria-live="polite"></p>
+          <div id="signalResults"></div><div id="followupResults"></div>
+          <div class="notice"><b>Vérification privée</b><p>Publie un message de diagnostic unique à Wael après confirmation. Aucun signal métier n’est créé.</p>
+            <button id="testPublication" type="button">Tester la publication privée</button></div>
+        </section>
         <section id="messageArea" hidden style="margin-top:24px;border-top:1px solid #a54c79;padding-top:16px">
           <h2>Messagerie privée</h2>
           <p class="muted">Les messages restent dans le fil du destinataire autorisé.</p>
