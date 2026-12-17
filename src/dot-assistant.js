@@ -64,12 +64,13 @@
     root.innerHTML = `
       <button class="cc-dot-toggle" type="button" aria-label="Ouvrir la boîte privée Dot" aria-expanded="false" aria-controls="ccDotPanel">
         <img class="cc-dot-character" alt="" draggable="false">
+        <svg class="cc-dot-surprise" viewBox="0 0 28 36" aria-hidden="true"><path d="M23 9 11 2"/><path d="M21 18 3 18"/><path d="M23 27 11 34"/></svg>
         <canvas class="cc-dot-sprite" width="200" height="200" aria-hidden="true" hidden></canvas>
         <span class="cc-dot-character-alert" aria-hidden="true">!</span>
         <span class="cc-dot-badge" hidden></span>
       </button>
       <section class="cc-dot-panel" id="ccDotPanel" role="dialog" aria-label="Fil privé Dot" aria-modal="false" hidden>
-        <header class="cc-dot-panel-head"><span class="cc-dot-identity" aria-hidden="true"><img src="${asset("conversation/talk/03.png")}" alt=""></span><div><strong>Dot</strong><small>Votre compagnon de pilotage</small></div><button type="button" class="cc-dot-close" aria-label="Fermer la boîte Dot">×</button></header>
+        <header class="cc-dot-panel-head"><span class="cc-dot-identity" aria-hidden="true"><img src="${asset("sprites/look/02.webp")}" alt=""></span><div><strong>Dot</strong><small>Votre compagnon de pilotage</small></div><button type="button" class="cc-dot-close" aria-label="Fermer la boîte Dot">×</button></header>
         <nav class="cc-dot-tabs" aria-label="Boîte Dot"><button type="button" data-dot-tab="alerts">Alertes <span class="cc-dot-tab-count" hidden></span></button><button type="button" data-dot-tab="history">Historique</button></nav>
         <div class="cc-dot-content" aria-live="polite"><p class="cc-dot-state">Connexion à la boîte privée…</p></div>
         <footer class="cc-dot-compose" hidden></footer>
@@ -86,7 +87,7 @@
     const sprites = createHwangSprites({ root, toggle, canvas: $(".cc-dot-sprite", root), asset });
     const motion = createDotConversationMotion({ root, character, asset, reducedMotion });
     let animationVersion = 0, animationTimer = null, idleTimer = null, lookTimer = null, objectUrl = null, playing = null, previewPauseUntil = 0;
-    let pendingAlert = false, conversationPhase = "closed", conversationVersion = 0, conversationIdle = null;
+    let pendingAlert = false, conversationPhase = "closed", conversationVersion = 0, conversationIdle = null, surpriseTimer = null;
     let activeTab = "alerts";
     const idleGestures = [];
     function nextIdleGesture() {
@@ -153,7 +154,10 @@
       }, 3000 + Math.random() * 4000);
     }
     reducedMotion.addEventListener("change", () => {
-      if (reducedMotion.matches) { rest(); clearTimeout(idleTimer); clearTimeout(lookTimer); root.dataset.dotLook = "off"; }
+      if (reducedMotion.matches) {
+        rest(); clearTimeout(idleTimer); clearTimeout(lookTimer); root.dataset.dotLook = "off";
+        if (conversationPhase === "conversation") void motion.enter(null, () => {});
+      }
       else scheduleIdle();
     });
     const client = () => window.crmSupabase;
@@ -215,9 +219,7 @@
         if (activeTab === "history") { empty("Aucune alerte de la journée disponible dans les fils accessibles."); return; }
         empty("Tout est calme pour le moment !");
         const hint = document.createElement("p"); hint.className = "cc-dot-state"; hint.textContent = "Aucune alerte à traiter actuellement.";
-        const history = document.createElement("button"); history.type = "button"; history.className = "cc-dot-link"; history.textContent = "Voir les alertes de la journée";
-        history.onclick = () => { activeTab = "history"; renderInbox(data); };
-        content.append(hint, history); return;
+        content.append(hint); return;
       }
       const list = document.createElement("div"); list.className = "cc-dot-thread-list";
       for (const thread of visible) {
@@ -388,6 +390,8 @@
       if (conversationPhase !== "closed") return;
       const version = ++conversationVersion;
       conversationPhase = "transition"; rest(); clearTimeout(idleTimer);
+      clearTimeout(surpriseTimer); root.dataset.surprise = "true";
+      surpriseTimer = setTimeout(() => delete root.dataset.surprise, 1150);
       toggle.setAttribute("aria-expanded", "true");
       const anchor = toggle.getBoundingClientRect(), layout = layoutPanel(!reducedMotion.matches);
       const jump = layout?.jump;
@@ -410,13 +414,14 @@
     }
     function closePanel({ immediate = false } = {}) {
       if (conversationPhase === "closed") return;
+      clearTimeout(surpriseTimer); delete root.dataset.surprise;
       const version = ++conversationVersion;
       conversationPhase = "closing"; clearTimeout(conversationIdle); motion.cancel();
       panel.hidden = true; delete panel.dataset.open;
       toggle.setAttribute("aria-expanded", "false"); currentThread = null;
       const finish = () => {
         if (version !== conversationVersion) return;
-        conversationPhase = "closed"; rest(); toggle.focus({preventScroll:true}); scheduleIdle();
+        conversationPhase = "closed"; motion.cancel(); rest(); toggle.focus({preventScroll:true}); scheduleIdle();
         if (pendingAlert) { pendingAlert = false; void play("alert"); }
       };
       if (immediate) finish(); else void motion.exit().then(finish);

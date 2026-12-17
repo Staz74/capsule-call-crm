@@ -37,24 +37,35 @@ export function dotBubbleLayout(anchor, viewport, desired = { width: 390, height
 export function createDotConversationMotion({ character, root, asset, reducedMotion }) {
   const cache = new Map();
   let generation = 0;
-  const url = (kind, n) => asset("conversation/" + kind + "/" + String(n).padStart(2,"0") + ".png");
+  const url = (kind, n) => {
+    const frame = String(n).padStart(2,"0");
+    // The original CRM drawings retain Dot's expression and proportions.
+    return kind === "talk" ? asset("sprites/look/" + frame + ".webp") : asset("conversation/jump-v2/" + frame + ".png");
+  };
   const load = (kind, n) => {
     const key = kind + n;
     if (!cache.has(key)) cache.set(key, new Promise((resolve, reject) => {
-      const img = new Image(); img.onload = () => resolve(img); img.onerror = () => { cache.delete(key); reject(Error("Pose indisponible")); };
+      const img = new Image(); let fallback = false;
+      img.onload = () => resolve(img);
+      img.onerror = () => {
+        if (kind === "talk" && !fallback) {
+          fallback = true; img.src = asset("conversation/expressions-v2/" + String(n).padStart(2,"0") + ".png"); return;
+        }
+        cache.delete(key); reject(Error("Pose indisponible"));
+      };
       img.src = url(kind,n);
     }));
     return cache.get(key);
   };
   const cancel = () => { generation++; delete root.dataset.conversationMotion; };
   async function preload() {
-    await Promise.all(Array.from({length:12},(_,i) => load("talk",i).catch(() => null)));
-    await Promise.all(Array.from({length:24},(_,i) => load("jump",i).catch(() => null)));
+    await Promise.all(Array.from({length:4},(_,i) => load("talk",i).catch(() => null)));
+    await Promise.all(Array.from({length:16},(_,i) => load("jump",i).catch(() => null)));
   }
   async function sequence(kind, indices, duration, onProgress = () => {}) {
     const token = ++generation;
     if (reducedMotion.matches) {
-      try { const img = await load("talk",3); if (token === generation) { character.src = img.src; root.dataset.conversationMotion = "still"; } } catch {}
+      try { const img = await load("talk",2); if (token === generation) { character.src = img.src; root.dataset.conversationMotion = "still"; } } catch {}
       return token === generation;
     }
     let images;
@@ -78,7 +89,7 @@ export function createDotConversationMotion({ character, root, asset, reducedMot
   async function enter(jump, move) {
     if (jump && !reducedMotion.matches) {
       // Anticipation and landing hold the feet at the endpoints.
-      const ok = await sequence("jump",Array.from({length:24},(_,i)=>i),780,t => {
+      const ok = await sequence("jump",Array.from({length:16},(_,i)=>i),780,t => {
         const flight = Math.max(0,Math.min(1,(t-.25)/.5));
         const eased = flight*flight*(3-2*flight);
         move(eased, Math.sin(Math.PI*flight) * Math.min(28, Math.abs(jump.y)*.2));
@@ -86,20 +97,20 @@ export function createDotConversationMotion({ character, root, asset, reducedMot
       if (!ok) return false;
     } else if (jump) move(1,0);
     if (!jump) {
-      const ok = await sequence("talk",[11,10,9,8,7,6,4,3,2,3],700);
+      const ok = await sequence("talk",[0,0,1,2],480);
       if (!ok) return false;
     }
-    try { const img = await load("talk",3); character.src = img.src; } catch { return false; }
+    try { const img = await load("talk",2); character.src = img.src; } catch { return false; }
     root.dataset.conversationMotion = "conversation"; return true;
   }
   async function idle() {
     if (reducedMotion.matches) return;
-    await sequence("talk",[3,4,7,8,9,8,7,6,5,6,7,4,3],650);
+    await sequence("talk",[2,3,3,2],650);
     if (root.dataset.conversationMotion === "talk") root.dataset.conversationMotion = "conversation";
   }
   async function exit() {
     if (reducedMotion.matches) { cancel(); return true; }
-    return sequence("talk",[3,2,4,6,7,8,9,10,11],350);
+    return sequence("talk",[2,1,0],350);
   }
   return { preload, enter, idle, exit, cancel };
 }

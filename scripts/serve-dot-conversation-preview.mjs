@@ -14,7 +14,7 @@ http.createServer(async (req, res) => {
     const pathname = decodeURIComponent(url.pathname);
     let body, type;
     if (['/src/dot-assistant.js','/src/dot-assistant.css','/src/dot-conversation-motion.js'].includes(pathname) ||
-        /^\/assets\/hwang-choon\/conversation\/(jump|talk)\/\d{2}\.png$/.test(pathname)) {
+        /^\/assets\/hwang-choon\/conversation\/(jump|talk|jump-v2|expressions-v2)\/\d{2}\.png$/.test(pathname)) {
       const file = path.resolve(root, '.'+pathname);
       if (!file.startsWith(root + path.sep)) throw Error('Invalid path');
       body = await fs.readFile(file); type = types[path.extname(file)];

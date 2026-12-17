@@ -1,4 +1,4 @@
-param([string]$Root = (Split-Path -Parent $PSScriptRoot))
+param([string]$Root = (Split-Path -Parent $PSScriptRoot), [switch]$V2Only)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $drawingReferences = @(Get-ChildItem (Join-Path $PSHOME 'ref') -Filter '*.dll' | ForEach-Object FullName) + @(([System.Drawing.Bitmap].Assembly.Location)) + @(Get-ChildItem $PSHOME -Filter 'System.Private.Windows*.dll' | ForEach-Object FullName)
@@ -65,5 +65,9 @@ public static class DotFrames {
 }
 '@
 $base = Join-Path $Root 'assets/hwang-choon/conversation'
-[DotFrames]::Build((Join-Path $base 'sources/jump.png'), (Join-Path $base 'jump'), 6, 4)
-[DotFrames]::Build((Join-Path $base 'sources/talk.png'), (Join-Path $base 'talk'), 4, 3)
+if (!$V2Only) {
+  [DotFrames]::Build((Join-Path $base 'sources/jump.png'), (Join-Path $base 'jump'), 6, 4)
+  [DotFrames]::Build((Join-Path $base 'sources/talk.png'), (Join-Path $base 'talk'), 4, 3)
+}
+[DotFrames]::Build((Join-Path $base 'sources/expressions-v2.png'), (Join-Path $base 'expressions-v2'), 4, 1)
+[DotFrames]::Build((Join-Path $base 'sources/jump-v2.png'), (Join-Path $base 'jump-v2'), 4, 4)

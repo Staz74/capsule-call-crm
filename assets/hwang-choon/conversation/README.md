@@ -6,4 +6,6 @@
 
 Le lecteur `src/dot-conversation-motion.js` synchronise les poses et la trajectoire. Les préférences de mouvement réduit désactivent les séquences animées.
 
+La conversation réutilise les regards originaux de `sprites/look/`. Le saut utilise `jump-v2/`, extrait de `sources/jump-v2.png`. Les poses `expressions-v2/`, issues de `sources/expressions-v2.png`, servent de secours si les regards originaux sont indisponibles. Les planches v2 ont été créées à partir de la référence du personnage existant.
+
 Pour l’aperçu local, lancer `node scripts/serve-dot-conversation-preview.mjs` avec l’aperçu CRM 8787 actif. L’aperçu 8794 réutilise le CRM et son transport fictif en lecture seule. `node scripts/test-dot-conversation-browser.mjs` vérifie les interactions dans Chrome.

@@ -32,6 +32,12 @@ try {
     console.error(await evaluate(`({url:location.href, state:document.readyState, title:document.title, preview:window.ccDotConversationPreview, fixture:window.ccDashboardPreviewReadOnly, transport:typeof window.ccDotDemoTransport, installed:window.__ccDotAssistantInstalled, root:!!document.querySelector('#ccDotAssistant'), scripts:[...document.scripts].filter(s=>s.src.includes('dot')).map(s=>s.src)})`));
     throw error;
   }
+  await evaluate('void window.ccDotHwangPreview.open()');
+  await delay(120); await shot('dot-surprise');
+  await wait('document.querySelector("#ccDotPanel").dataset.open === "true"');
+  assert.equal(await evaluate('document.querySelector(".cc-dot-character").src.includes("sprites/look/02.webp")'),true);
+  assert.equal(await evaluate('document.body.textContent.includes("Voir les alertes de la journée")'),false);
+  await evaluate('window.ccDotHwangPreview.close({immediate:true})');
   await evaluate('window.ccDotHwangPreview.trigger()');
   await evaluate('window.ccDotHwangPreview.open()');
   await wait('document.querySelector("#ccDotPanel")?.dataset.open === "true"');
