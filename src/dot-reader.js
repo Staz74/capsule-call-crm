@@ -96,7 +96,9 @@
         const card = document.createElement("article"); card.className = "notice";
         const heading = document.createElement("strong"); heading.textContent = message.title + " · " + message.author;
         const body = document.createElement("p"); body.textContent = message.body || "Demande hors périmètre autorisé.";
-        const time = document.createElement("small"); time.textContent = formatTime(message.created_at);
+        const time = document.createElement("small");
+        time.textContent = [formatTime(message.created_at), message.authorRole,
+          message.authorRef, (message.authorScopes || []).join(", ")].filter(Boolean).join(" · ");
         const reply = document.createElement("textarea"); reply.placeholder = "Réponse de Dot dans ce fil";
         if (message.responsePolicy === "refuse") reply.value = message.requiredReply || "";
         for (const topic of message.allowedTopics || []) {

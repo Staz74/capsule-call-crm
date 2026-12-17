@@ -3,7 +3,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.95.0";
 import { analyzeAppointments } from "../_shared/brokerlink-analytics.mjs";
 import { canExposeReplyControl, hasDotScope, isSafeRelatedPath, safeStateMetricsShape, validIdempotencyKey, validMetricSummary, validPeriod, validShortText } from "../_shared/dot-policy.mjs";
 import { drainWakes, wakeConfig } from "../_shared/dot-wake.mjs";
-import { classifyDotQuestion, DOT_REFUSAL, topicAllowed } from "../_shared/dot-operations.mjs";
+import { classifyDotQuestion, DOT_REFUSAL, topicAllowed, dotAuthorIdentity } from "../_shared/dot-operations.mjs";
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 const statusError = (message: string, status = 400) => Object.assign(new Error(message), { status, publicMessage: true });
@@ -425,10 +425,17 @@ Deno.serve(async (request: Request) => {
       const { data, error } = await admin.rpc("crm_dot_pending_scoped", { p_actor: userId });
       if (error) throw statusError("Messages indisponibles.", 503);
       const messages = [];
+      const authors = new Map<string, any>();
       for (const m of data || []) {
+        if (!authors.has(m.sender_id)) {
+          const access = await dotAccess(admin,m.sender_id);
+          authors.set(m.sender_id,await dotAuthorIdentity(m.sender_id,access));
+        }
+        const authorIdentity = authors.get(m.sender_id);
+        if (!authorIdentity) continue;
         const route = await questionRoute(admin,m.sender_id,m.body);
         const {sender_id,body:original,...meta} = m;
-        messages.push({...meta,body:route.mode === "refuse" ? null : route.clauses.map((c: any) => c.text).join(". "),
+        messages.push({...meta,...authorIdentity,body:route.mode === "refuse" ? null : route.clauses.map((c: any) => c.text).join(". "),
           responsePolicy:route.mode,allowedTopics:route.clauses.map((c: any) => c.topic),
           ...(route.mode === "refuse" ? {requiredReply:DOT_REFUSAL} : {})});
       }
