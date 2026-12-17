@@ -7,7 +7,7 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Cache-Control" content="no-store">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://sfetljjrbwlxigcneiib.supabase.co; img-src 'self' data:; object-src 'none'; upgrade-insecure-requests">
-  <title>Capsule Call · Lecture Dot</title>
+  <title>Capsule Call · Espace privé Dot</title>
   <style>
     :root{color-scheme:dark;--bg:#170f1c;--panel:#241322;--card:#321c2d;--surface:#49243d;--pink:#ff80ac;--pink-light:#ffb5ce;--gold:#ffd477;--green:#83e58c;--red:#ff627d;--text:#fff5f8;--muted:#c9b7c5;--line:#a54c79}
     *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 82% 0%,#512041 0,transparent 42%),var(--bg);color:var(--text);font:15px/1.5 Inter,Manrope,system-ui,sans-serif}
@@ -20,16 +20,17 @@
     select,textarea{width:100%;padding:12px 13px;border:1px solid var(--line);border-radius:10px;background:#211521;color:var(--text);font:inherit}textarea{min-height:76px;resize:vertical}select:focus,textarea:focus{outline:2px solid var(--pink)}
   </style>
   <script defer src="./src/supabase-config.js"></script>
-  <script defer src="./src/dot-reader.js?v=20261217-scoped"></script>
+  <script defer src="./src/dot-reader-operations.js?v=1"></script>
+  <script defer src="./src/dot-reader.js?v=20261217-operations"></script>
 </head>
 <body>
   <main>
-    <header><div class="cat" aria-hidden="true">🐈‍⬛</div><div><div class="eyebrow">Capsule Call · Accès Dot</div><h1>Lecture des indicateurs LPP</h1></div></header>
+    <header><div class="cat" aria-hidden="true">🐈‍⬛</div><div><div class="eyebrow">Capsule Call · Accès Dot</div><h1>Espace privé Dot</h1></div></header>
     <section class="card" aria-labelledby="loginTitle">
       <div id="loginView">
         <h2 id="loginTitle">Connexion sécurisée</h2>
         <p class="muted">Connectez l’identité Dot dédiée pour accéder aux fonctions autorisées.</p>
-        <div class="notice">Accès limité aux agrégats LPP et à la messagerie privée autorisée. Aucun salaire, dossier RH ou détail client n’est affiché. La session reste dans ce profil de navigateur ; utilisez uniquement le profil privé de Dot. La réutilisation par une tâche planifiée dépend de son accès à ce profil.</div>
+        <div class="notice">Accès limité aux indicateurs, signaux, suivis et messages autorisés. Aucun salaire, dossier RH privé ou détail client brut n’est affiché. La session reste dans ce profil de navigateur ; utilisez uniquement le profil privé de Dot. La réutilisation par une tâche planifiée dépend de son accès à ce profil.</div>
         <form id="loginForm" autocomplete="on">
           <label for="email">Adresse de l’identité Dot</label><input id="email" name="username" type="email" autocomplete="username" required>
           <label for="password">Mot de passe</label><input id="password" name="password" type="password" autocomplete="current-password" required>
@@ -45,6 +46,15 @@
           <div class="metric"><div><b>Résultat sur la période</b><small id="availability"></small></div><strong id="presenceValue">—</strong></div>
           <div class="meta"><div><b>RDV honorés / dénominateur</b><span id="volume">—</span></div><div><b>Total de lignes LPP</b><span id="records">—</span></div><div><b>Données actualisées</b><span id="freshness">Indisponible</span></div><div><b>Lecture exécutée</b><span id="generated">—</span></div></div>
         </div>
+        <section id="operationsView" hidden style="margin-top:24px;border-top:1px solid #a54c79;padding-top:16px">
+          <h2>Suivi opérationnel</h2>
+          <p class="muted">Lecture à la demande des signaux et suivis autorisés.</p>
+          <div class="actions"><button id="readSignals" type="button">Lire les signaux</button><button id="readFollowups" type="button">Lire les suivis de formation</button></div>
+          <p id="operationStatus" class="status" role="status" aria-live="polite"></p>
+          <div id="signalResults"></div><div id="followupResults"></div>
+          <div class="notice"><b>Vérification privée</b><p>Publie un message de diagnostic unique à Wael après confirmation. Aucun signal métier n’est créé.</p>
+            <button id="testPublication" type="button">Tester la publication privée</button></div>
+        </section>
         <section id="messageArea" hidden style="margin-top:24px;border-top:1px solid #a54c79;padding-top:16px">
           <h2>Messagerie privée</h2>
           <p class="muted">Les messages restent dans le fil du destinataire autorisé.</p>
