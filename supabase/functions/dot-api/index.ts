@@ -3,12 +3,16 @@ import { createClient } from "npm:@supabase/supabase-js@2.95.0";
 import { analyzeAppointments } from "../_shared/brokerlink-analytics.mjs";
 import { canExposeReplyControl, hasDotScope, isSafeRelatedPath, safeStateMetricsShape, validIdempotencyKey, validMetricSummary, validPeriod, validShortText } from "../_shared/dot-policy.mjs";
 import { drainWakes, wakeConfig } from "../_shared/dot-wake.mjs";
+import { classifyDotQuestion, DOT_REFUSAL, topicAllowed } from "../_shared/dot-operations.mjs";
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 const statusError = (message: string, status = 400) => Object.assign(new Error(message), { status, publicMessage: true });
 const parseDate = (value: unknown) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value + "T00:00:00Z")) ? value : null;
 const uuid = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const idKey = (value: unknown) => validIdempotencyKey(value);
+const humanText = (value: unknown) => typeof value === "string" && value.trim().length > 0 &&
+  value.length <= 4000 && !/[<>\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value) &&
+  !/(?:\b(?:eyJ[A-Za-z0-9_-]{25,}|sb_secret_[A-Za-z0-9_-]+)|-----BEGIN .*PRIVATE KEY-----)/.test(value);
 
 function corsHeaders(request: Request) {
   const origin = request.headers.get("Origin") || "";
@@ -44,16 +48,45 @@ async function isRecipient(admin: any, userId: string, threadId: string | null =
     .eq("profile_id", userId).eq("enabled", true).maybeSingle();
   if (error) throw statusError("Vérification du destinataire indisponible.", 503);
   if (!recipient) return false;
-  if (!threadId) return true;
+  const access = await dotAccess(admin, userId);
+  if (!access) return false;
+  if (!threadId) return access;
+  const { data: allowed, error: accessError } = await admin.rpc("crm_dot_thread_allowed", { p_profile: userId, p_thread: threadId });
+  if (accessError || !allowed) return false;
   const { data: membership, error: memberError } = await admin.from("crm_dot_thread_recipients")
     .select("thread_id,last_read_at").eq("profile_id", userId).eq("thread_id", threadId).maybeSingle();
   if (memberError) throw statusError("Vérification du fil indisponible.", 503);
   return membership || false;
 }
 
+async function dotAccess(admin: any, userId: string) {
+  const [{ data: access, error }, { data: profile, error: profileError }] = await Promise.all([
+    admin.from("crm_dot_access").select("role_at_grant,topics,notify_topics,observe_topics,enabled").eq("profile_id",userId).maybeSingle(),
+    admin.from("crm_profiles").select("role,is_active").eq("id",userId).maybeSingle(),
+  ]);
+  if (error || profileError) throw statusError("Périmètre Dot indisponible.", 503);
+  return access?.enabled && profile?.is_active && profile.role === access.role_at_grant ? access : null;
+}
+
+async function questionRoute(admin: any, sender: string, text: string) {
+  const classified = classifyDotQuestion(text);
+  if (classified.mode === "refuse") return { mode: "refuse", reply: DOT_REFUSAL, clauses: [] };
+  const access = await dotAccess(admin, sender);
+  const originalClauses = classified.clauses || [];
+  const clauses = originalClauses.filter((c: any) => topicAllowed(c.topic, access?.topics));
+  if (!clauses.length) return { mode: "refuse", reply: DOT_REFUSAL, clauses: [] };
+  return { mode: clauses.length === originalClauses.length ? classified.mode : "partial", clauses };
+}
+
+async function observedAlerts(admin: any, profileId: string) {
+  const { data, error } = await admin.rpc("crm_dot_observed_alerts", { p_profile: profileId });
+  if (error) throw statusError("Alertes d’équipe indisponibles.", 503);
+  return (data || []).map((row: any) => ({ ...row, observed: true, unread: false }));
+}
+
 async function replyAvailable(admin: any, threadId: string | null = null) {
   if (Deno.env.get("DOT_REPLY_CHANNEL_ENABLED") === "false" ||
-      !wakeConfig(name => Deno.env.get(name))) return false;
+      !wakeConfig((name: string) => Deno.env.get(name))) return false;
   let query = admin.from("crm_dot_identities").select("auth_user_id")
     .eq("enabled", true).is("revoked_at", null).contains("scopes", ["threads.read", "threads.reply"]);
   if (threadId) {
@@ -93,13 +126,12 @@ async function listInbox(admin: any, profileId: string, includeMessages = false)
     .select("thread_id,last_read_at").eq("profile_id", profileId);
   if (membershipError) throw statusError("Boîte Dot indisponible.", 503);
   const rows = memberships || [];
-  if (!rows.length) return { authorized: true, threads: [], unreadCount: 0, replyEnabled: await replyAvailable(admin) };
   const ids = rows.map((row: any) => row.thread_id);
-  const { data: threadRows, error: threadError } = await admin.from("crm_dot_threads")
-    .select("id,kind,source_code,title,summary,period_start,period_end,metrics,suggested_action,related_path,status,claimed_by,claimed_at,created_at")
-    .in("id", ids).neq("status", "resolved").order("created_at", { ascending: false }).limit(50);
+  const { data: threadRows, error: threadError } = ids.length ? await admin.from("crm_dot_threads")
+    .select("id,kind,source_code,title,summary,period_start,period_end,metrics,suggested_action,related_path,status,claimed_by,claimed_at,created_at,operational_topic")
+    .in("id", ids).neq("status", "resolved").order("created_at", { ascending: false }).limit(50) : { data: [], error: null };
   if (threadError) throw statusError("Boîte Dot indisponible.", 503);
-  const threads = threadRows || [];
+  const threads = (threadRows || []).filter((t: any) => allowed.topics.includes(t.operational_topic || "general"));
   const lastRead = new Map(rows.map((row: any) => [row.thread_id, row.last_read_at ? Date.parse(row.last_read_at) : 0]));
   let messagesByThread = new Map<string, any[]>();
   if (threads.length) {
@@ -121,7 +153,8 @@ async function listInbox(admin: any, profileId: string, includeMessages = false)
     if (unread) unreadCount++;
     return includeMessages ? { ...thread, messages } : { id: thread.id, kind: thread.kind, title: thread.title, summary: thread.summary, status: thread.status, createdAt: thread.created_at, unread };
   });
-  return { authorized: true, threads: result, unreadCount, replyEnabled: await replyAvailable(admin) };
+  const observed = (await observedAlerts(admin, profileId)).filter((r: any) => r.status !== "resolved");
+  return { authorized: true, threads: [...result,...observed], unreadCount, replyEnabled: await replyAvailable(admin) };
 }
 
 // History is queried only on demand and remains restricted to this recipient.
@@ -131,12 +164,14 @@ async function listAlertHistory(admin: any, profileId: string) {
     .select("thread_id").eq("profile_id", profileId);
   if (membershipError) throw statusError("Historique indisponible.", 503);
   const ids = (memberships || []).map((row: any) => row.thread_id);
-  if (!ids.length) return { authorized: true, threads: [] };
-  const { data, error } = await admin.from("crm_dot_threads")
-    .select("id,kind,title,summary,status,created_at").in("id", ids)
-    .eq("kind", "alert").eq("status", "resolved").order("updated_at", { ascending: false }).limit(50);
+  const { data, error } = ids.length ? await admin.from("crm_dot_threads")
+    .select("id,kind,title,summary,status,created_at,operational_topic").in("id", ids)
+    .eq("kind", "alert").eq("status", "resolved").order("updated_at", { ascending: false }).limit(50) : { data: [], error: null };
   if (error) throw statusError("Historique indisponible.", 503);
-  return { authorized: true, threads: (data || []).map((thread: any) => ({ ...thread, unread: false })) };
+  const access = await dotAccess(admin, profileId);
+  const own = (data || []).filter((t: any) => access?.topics.includes(t.operational_topic || "general"));
+  const observed = (await observedAlerts(admin,profileId)).filter((r: any) => r.status === "resolved");
+  return { authorized: true, threads: [...own.map((thread: any) => ({ ...thread, unread: false })),...observed] };
 }
 
 async function stateMetrics(admin: any, from: string, to: string) {
@@ -197,7 +232,8 @@ async function publishAlert(admin: any, userId: string, body: Record<string, unk
 
 async function createMessage(admin: any, actorId: string, threadId: string, body: Record<string, unknown>, senderKind: "dot" | "crm_user") {
   const textForValidation = typeof body.message === "string" ? body.message.replace(/[\r\n\t]/g, " ") : body.message;
-  if (!uuid(threadId) || !idKey(body.idempotencyKey) || !validShortText(textForValidation, 4000)) {
+  if (!uuid(threadId) || !idKey(body.idempotencyKey) ||
+      !(senderKind === "crm_user" ? humanText(body.message) : validShortText(textForValidation, 4000))) {
     throw statusError("Message invalide.", 422);
   }
   const topics = ["statistics","appointments","employee","alert","listening","quest"];
@@ -210,8 +246,13 @@ async function createMessage(admin: any, actorId: string, threadId: string, body
   if (senderKind === "dot" && body.inReplyTo != null) {
     if (!uuid(body.inReplyTo)) throw statusError("Message source invalide.", 422);
     const { data: source, error: sourceError } = await admin.from("crm_dot_messages")
-      .select("id").eq("id",body.inReplyTo).eq("thread_id",threadId).eq("sender_kind","crm_user").maybeSingle();
+      .select("id,body,sender_auth_user_id").eq("id",body.inReplyTo).eq("thread_id",threadId).eq("sender_kind","crm_user").maybeSingle();
     if (sourceError || !source) throw statusError("Message source indisponible.", 404);
+    if (!await isRecipient(admin,source.sender_auth_user_id,threadId)) throw statusError("Fil indisponible.",404);
+    const route = await questionRoute(admin,source.sender_auth_user_id,source.body);
+    if (route.mode === "refuse" && String(body.message).trim() !== DOT_REFUSAL) {
+      throw statusError("Réponse hors périmètre.", 422);
+    }
     replyTo = String(body.inReplyTo);
   } else if (senderKind === "dot") {
     const { data: pending, error: pendingError } = await admin.from("crm_dot_messages").select("id")
@@ -238,7 +279,7 @@ async function createMessage(admin: any, actorId: string, threadId: string, body
   }
   if (saved) await audit(admin, actorId, "message_sent", threadId);
   if (saved && senderKind === "crm_user") {
-    try { await drainWakes(admin, wakeConfig(name => Deno.env.get(name))); } catch { /* durable retry */ }
+    try { await drainWakes(admin, wakeConfig((name: string) => Deno.env.get(name))); } catch { /* durable retry */ }
   }
   return { created: Boolean(saved), messageId: message.id, createdAt: message.created_at };
 }
@@ -263,7 +304,7 @@ Deno.serve(async (request: Request) => {
       const admin = createClient(projectUrl, serviceKey, { auth: { persistSession: false } });
       const { data: allowed, error } = await admin.rpc("crm_dot_wake_retry_allowed", { p_secret: supplied });
       if (error || allowed !== true) throw statusError("Accès refusé.", 403);
-      await drainWakes(admin, wakeConfig(name => Deno.env.get(name)));
+      await drainWakes(admin, wakeConfig((name: string) => Deno.env.get(name)));
       return json(request, { ok: true });
     }
     const projectUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -296,6 +337,52 @@ Deno.serve(async (request: Request) => {
       const [state, brokerlink] = await Promise.all([stateMetrics(admin, from, to), appointmentMetrics(admin, from, to)]);
       return json(request, { period: { from, to }, brokerlink, crm: state, generatedAt: new Date().toISOString() });
     }
+    if (body.action === "dot-signals") {
+      if (!isDot || !hasDotScope(identity,"signals.read")) throw statusError("Lecture refusée.",403);
+      const after = body.after == null ? 0 : Number(body.after);
+      if (!Number.isSafeInteger(after) || after < 0) throw statusError("Curseur invalide.",422);
+      const { data,error } = await admin.rpc("crm_dot_read_signals",{p_actor:userId,p_after:after});
+      if (error) throw statusError("Signaux indisponibles.",503);
+      return json(request,{signals:data || [],nextCursor:data?.at(-1)?.version ?? after});
+    }
+    if (body.action === "dot-followups") {
+      if (!isDot || !hasDotScope(identity,"followups.read")) throw statusError("Lecture refusée.",403);
+      const cursor = body.cursor as {changedAt?:unknown,id?:unknown} | null;
+      if (cursor != null && (typeof cursor !== "object" || typeof cursor.changedAt !== "string" ||
+          !Number.isFinite(Date.parse(cursor.changedAt)) || !uuid(cursor.id))) throw statusError("Curseur invalide.",422);
+      const { data,error } = await admin.rpc("crm_dot_read_followups",{p_actor:userId,p_after:cursor?.changedAt || null,p_id:cursor?.id || null});
+      if (error) throw statusError("Suivis indisponibles.",503);
+      const last = data?.at(-1);
+      return json(request,{followups:data || [],nextCursor:last ? {changedAt:last.changed_at,id:last.id} : cursor || null});
+    }
+    if (body.action === "dot-signal-publish") {
+      if (!isDot || !hasDotScope(identity,"signals.read") || !hasDotScope(identity,"alerts.publish"))
+        throw statusError("Publication refusée.",403);
+      const version = Number(body.version);
+      if (!Number.isSafeInteger(version) || version<1 || !uuid(body.recipientId) ||
+          !validShortText(body.summary,1800) || !["listen","monitor","transfer"].includes(String(body.nextAction)))
+        throw statusError("Signal invalide.",422);
+      const {data,error} = await admin.rpc("crm_dot_publish_signal",{p_actor:userId,p_version:version,
+        p_recipient:body.recipientId,p_summary:body.summary,p_action:body.nextAction});
+      if (error?.code === "42501") throw statusError("Destinataire refusé.",403);
+      if (error?.code === "22023") throw statusError("Signal périmé ou insuffisant.",422);
+      if (error) throw statusError("Publication indisponible.",503);
+      return json(request,data);
+    }
+    if (body.action === "dot-context") {
+      if (!isDot || !hasDotScope(identity,"threads.read") || !uuid(body.messageId) || typeof body.topic !== "string")
+        throw statusError("Lecture refusée.",403);
+      const {data:source,error} = await admin.from("crm_dot_messages")
+        .select("body,sender_auth_user_id,thread_id").eq("id",body.messageId).eq("sender_kind","crm_user").maybeSingle();
+      if (error || !source || !await isRecipient(admin,source.sender_auth_user_id,source.thread_id))
+        throw statusError("Message indisponible.",404);
+      const route = await questionRoute(admin,source.sender_auth_user_id,source.body);
+      if (route.mode === "refuse" || !route.clauses.some((c: any) => c.topic === body.topic))
+        throw statusError("Lecture hors périmètre refusée.",403);
+      const {data,error:contextError} = await admin.rpc("crm_dot_question_context",{p_actor:userId,p_message:body.messageId,p_topic:body.topic});
+      if (contextError) throw statusError("Contexte indisponible ou refusé.",403);
+      return json(request,{topic:body.topic,context:data});
+    }
     if (body.action === "dot-recipients") {
       if (!isDot || !hasDotScope(identity, "threads.publish")) throw statusError("Accès refusé.", 403);
       const { data: allowed, error } = await admin.from("crm_dot_recipients").select("profile_id").eq("enabled", true);
@@ -305,7 +392,13 @@ Deno.serve(async (request: Request) => {
       const { data: profiles, error: profileError } = await admin.from("crm_profiles").select("id,display_name")
         .in("id", ids).eq("is_active", true);
       if (profileError) throw statusError("Destinataires indisponibles.", 503);
-      return json(request, { recipients: profiles || [] });
+      const topic = typeof body.topic === "string" ? body.topic : "general";
+      const permitted = [];
+      for (const p of profiles || []) {
+        const {data:ok,error:e} = await admin.rpc("crm_dot_recipient_allowed",{p_profile:p.id,p_topic:topic,p_mode:topic==="general"?"read":"notify"});
+        if (!e && ok) permitted.push(p);
+      }
+      return json(request, { recipients: permitted });
     }
     if (body.action === "dot-send") {
       const kind = body.kind;
@@ -313,8 +406,11 @@ Deno.serve(async (request: Request) => {
       if (!isDot || !hasDotScope(identity, "threads.publish")) throw statusError("Publication refusée.", 403);
       const textForValidation = typeof body.message === "string" ? body.message.replace(/[\r\n\t]/g, " ") : body.message;
       if (!uuid(body.recipientId) || !idKey(body.idempotencyKey) || !validShortText(body.title, 180) || !validShortText(textForValidation, 1800)) throw statusError("Message invalide ou hors périmètre.", 422);
-      const { data, error } = await admin.rpc("crm_dot_send_private", {
-        p_actor: userId, p_key: body.idempotencyKey, p_kind: kind, p_recipient: body.recipientId,
+      const topic = typeof body.topic === "string" ? body.topic : "general";
+      if (!["general","quality","performance","attendance","training","recruitment"].includes(topic))
+        throw statusError("Thème invalide.",422);
+      const { data, error } = await admin.rpc("crm_dot_send_scoped", {
+        p_actor: userId, p_key: body.idempotencyKey, p_topic: topic, p_recipient: body.recipientId,
         p_title: body.title, p_message: body.message,
       });
       if (error) {
@@ -326,15 +422,15 @@ Deno.serve(async (request: Request) => {
     }
     if (body.action === "dot-inbox") {
       if (!isDot || !hasDotScope(identity, "threads.read")) throw statusError("Lecture refusée.", 403);
-      const { data, error } = await admin.rpc("crm_dot_pending", { p_actor: userId });
+      const { data, error } = await admin.rpc("crm_dot_pending_scoped", { p_actor: userId });
       if (error) throw statusError("Messages indisponibles.", 503);
-      const messages = data || [];
-      if (messages.length) {
-        const { data: topics, error: topicError } = await admin.from("crm_dot_messages")
-          .select("id,dot_topic").in("id",messages.map((m: any) => m.message_id));
-        if (topicError) throw statusError("Messages indisponibles.", 503);
-        const byId = new Map((topics || []).map((m: any) => [m.id,m.dot_topic] as const));
-        return json(request, { messages:messages.map((m: any) => ({...m,topic:byId.get(m.message_id) || null})) });
+      const messages = [];
+      for (const m of data || []) {
+        const route = await questionRoute(admin,m.sender_id,m.body);
+        const {sender_id,body:original,...meta} = m;
+        messages.push({...meta,body:route.mode === "refuse" ? null : route.clauses.map((c: any) => c.text).join(". "),
+          responsePolicy:route.mode,allowedTopics:route.clauses.map((c: any) => c.topic),
+          ...(route.mode === "refuse" ? {requiredReply:DOT_REFUSAL} : {})});
       }
       return json(request, { messages });
     }
@@ -360,18 +456,17 @@ Deno.serve(async (request: Request) => {
     if (body.action === "inbox-list") return json(request, await listInbox(admin, userId));
     if (body.action === "inbox-history") return json(request, await listAlertHistory(admin, userId));
     if (body.action === "inbox-validate") {
-      if (!uuid(body.threadId)) throw statusError("Fil invalide.", 422);
-      const { data, error } = await admin.rpc("crm_dot_validate", { p_actor: userId, p_thread: body.threadId });
-      if (error?.code === "42501") throw statusError("Validation refusée.", 403);
-      if (error?.code === "22023") throw statusError("Prenez d’abord la demande en charge.", 409);
-      if (error || data !== true) throw statusError("Validation non enregistrée.", 503);
-      return json(request, { confirmed: true, threadId: body.threadId });
+      throw statusError("Cette action n’est pas disponible.",403);
     }
     if (body.action === "inbox-read") {
       const threadId = String(body.threadId || "");
       if (!uuid(threadId)) throw statusError("Fil invalide.", 422);
       const membership = await isRecipient(admin, userId, threadId);
-      if (!membership) throw statusError("Fil indisponible.", 404);
+      if (!membership) {
+        const observed = (await observedAlerts(admin,userId)).find((r: any) => r.id === threadId);
+        if (!observed) throw statusError("Fil indisponible.",404);
+        return json(request,{thread:{...observed,messages:[],readOnly:true},unreadCount:(await listInbox(admin,userId)).unreadCount,replyEnabled:false});
+      }
       const { error } = await admin.from("crm_dot_thread_recipients").update({ last_read_at: new Date().toISOString() })
         .eq("profile_id", userId).eq("thread_id", threadId);
       if (error) throw statusError("Lecture non enregistrée.", 503);
@@ -383,8 +478,8 @@ Deno.serve(async (request: Request) => {
     if (body.action === "inbox-claim") {
       const threadId = String(body.threadId || "");
       if (!uuid(threadId) || !await isRecipient(admin, userId, threadId)) throw statusError("Fil indisponible.", 404);
-      const { data: current, error: currentError } = await admin.from("crm_dot_threads").select("id,status,claimed_by").eq("id", threadId).maybeSingle();
-      if (currentError || !current || current.status === "resolved") throw statusError("Fil indisponible.", 404);
+      const { data: current, error: currentError } = await admin.from("crm_dot_threads").select("id,kind,status,claimed_by").eq("id", threadId).maybeSingle();
+      if (currentError || !current || current.kind !== "alert" || current.status === "resolved") throw statusError("Fil indisponible.", 404);
       if (current.status === "claimed" && current.claimed_by && current.claimed_by !== userId) throw statusError("Ce fil est déjà pris en charge.", 409);
       const { error } = await admin.from("crm_dot_threads").update({ status: "claimed", claimed_by: userId, claimed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", threadId);
       if (error) throw statusError("Prise en charge non enregistrée.", 503);

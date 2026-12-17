@@ -43,18 +43,21 @@
   let sendAttempt = null, lastPublication = null;
   async function loadRecipients() {
     try {
-      const { recipients } = await dotAction("dot-recipients");
+      const topic = document.getElementById("operationalTopic").value || "general";
+      const { recipients } = await dotAction("dot-recipients",{topic});
       const select = document.getElementById("recipient");
       select.replaceChildren();
       for (const person of recipients || []) select.add(new Option(person.display_name, person.id));
-      document.getElementById("messageArea").hidden = !select.options.length;
+      document.getElementById("messageArea").hidden = false;
     } catch { document.getElementById("messageArea").hidden = true; }
   }
+  document.getElementById("operationalTopic").addEventListener("change",()=>void loadRecipients());
   document.getElementById("sendForm").addEventListener("submit", async event => {
     event.preventDefault();
     const button = event.currentTarget.querySelector("button");
     const values = {
       kind: document.getElementById("kind").value, recipientId: document.getElementById("recipient").value,
+      topic: document.getElementById("operationalTopic").value || "general",
       title: document.getElementById("subject").value.trim(), message: document.getElementById("message").value.trim(),
     };
     const signature = JSON.stringify(values);
@@ -87,9 +90,20 @@
       for (const message of messages) {
         const card = document.createElement("article"); card.className = "notice";
         const heading = document.createElement("strong"); heading.textContent = message.title + " · " + message.author;
-        const body = document.createElement("p"); body.textContent = message.body;
+        const body = document.createElement("p"); body.textContent = message.body || "Demande hors périmètre autorisé.";
         const time = document.createElement("small"); time.textContent = formatTime(message.created_at);
         const reply = document.createElement("textarea"); reply.placeholder = "Réponse de Dot dans ce fil";
+        if (message.responsePolicy === "refuse") reply.value = message.requiredReply || "";
+        for (const topic of message.allowedTopics || []) {
+          const context = document.createElement("button"); context.type = "button"; context.textContent = "Lire le contexte · " + topic;
+          context.onclick = async () => {
+            try {
+              const data = await dotAction("dot-context",{messageId:message.message_id,topic});
+              const result = document.createElement("pre"); result.textContent = JSON.stringify(data.context,null,2); card.append(result);
+            } catch(error) { setStatus(error.message,"error"); }
+          };
+          card.append(context);
+        }
         const send = document.createElement("button"); send.type = "button"; send.textContent = "Répondre et accuser réception";
         const ack = document.createElement("button"); ack.type = "button"; ack.textContent = "Marquer comme traité";
         const key = "dot-reply:" + message.message_id;

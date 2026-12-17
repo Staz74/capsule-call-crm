@@ -563,8 +563,14 @@
   }
   async function createTrainingEffectivenessFollowup(session,dueDate){
     if(!session?.id||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(dueDate||"")))throw new Error("Choisis une date valide pour vérifier l’efficacité.");
-    const sourceKey=`training-effectiveness:${session.id}`,current=profile();const {data:existing,error:readError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(readError)throw readError;if(existing?.id)return existing.id;
-    const payload={task_type:"operations",title:`Vérifier l’efficacité · ${session.title||"Formation"}`,description:"Écouter les participants après la séance et confirmer les corrections uniquement si elles sont appliquées.",creator_id:current.id,assigned_to_profile_id:current.id,assigned_to_role:role(),participant_ids:[],due_at:dueDate,priority:"normal",status:"todo",origin:"Formation",related_entity_type:"training",related_entity_id:String(session.id),quest_id:session.questId||null,source_key:sourceKey,metadata:{case_ids:session.caseIds||[],problem_key:session.problemKey||null}};
+      const sourceKey=`training-effectiveness:${session.id}`,current=profile();
+    if(!session.actualDate||dueDate<=session.actualDate||!["presence","off_target","validation","transformation"].includes(session.followupIndicator))throw new Error("Date ou indicateur de contrôle invalide.");
+    const {data:existing,error:readError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(readError)throw readError;if(existing?.id)return existing.id;
+    const {data:assignees,error:assigneeError}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});if(assigneeError)throw assigneeError;
+    const coaches=(assignees||[]).filter(p=>p.role==="chef_plateau");
+    if(coaches.length!==1)throw new Error("Responsable des écoutes à préciser.");
+    const owner=coaches[0];
+    const payload={task_type:"operations",title:`Vérifier l’efficacité · ${session.title||"Formation"}`,description:"Écouter les participants après la séance et confirmer les corrections uniquement si elles sont appliquées.",creator_id:current.id,assigned_to_profile_id:owner.profile_id,assigned_to_role:owner.role,participant_ids:[],due_at:dueDate,priority:"normal",status:"todo",origin:"Formation",related_entity_type:"training",related_entity_id:String(session.id),quest_id:session.questId||null,source_key:sourceKey,metadata:{case_ids:session.caseIds||[],problem_key:session.problemKey||null,dot_followup:{actualDate:session.actualDate,indicator:session.followupIndicator,participants:session.presentEmployeeIds||[],trainingId:session.libraryId||null,reason:session.problemKey||"session"}}};
     const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();if(error){if(error.code==="23505"){const {data:retry}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();if(retry?.id)return retry.id}throw error}await fetchTasks();return data.id;
   }
   window.ccCreateTrainingPreparationTask=createTrainingPreparationTask;

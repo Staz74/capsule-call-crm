@@ -293,29 +293,18 @@
         actions.appendChild(claim);
       } else if (thread.kind === "alert") {
         const status = document.createElement("span"); status.className = "cc-dot-claimed"; status.textContent = thread.status === "resolved" ? "Traitée" : "En cours"; actions.appendChild(status);
-        if (thread.status === "claimed" && thread.claimed_by === profile()?.id) {
-          const validate = document.createElement("button"); validate.type = "button"; validate.className = "cc-dot-claim"; validate.textContent = "Valider l’alerte";
-          validate.addEventListener("click", async () => {
-            validate.disabled = true;
-            try {
-              const result = await invoke("inbox-validate", { threadId: thread.id });
-              if (result.confirmed !== true || result.threadId !== thread.id) throw new Error("Validation non confirmée.");
-              currentThread = null; activeTab = "history"; renderTabs();
-              void play("validation");
-              await Promise.all([refreshInbox(), refreshHistory()]);
-            } catch (error) { validate.disabled = false; showError(error); }
-          });
-          actions.appendChild(validate);
-        }
       }
       const href = safeHref(thread.related_path);
-      if (href && thread.kind !== "alert") { const link = document.createElement("a"); link.className = "cc-dot-link"; link.href = href; link.textContent = "Ouvrir le dossier"; actions.appendChild(link); }
+      if (href && !thread.readOnly) { const link = document.createElement("a"); link.className = "cc-dot-link"; link.href = href; link.textContent = "Ouvrir le dossier"; actions.appendChild(link); }
       content.append(back, title, period, summary);
       if (metrics.childElementCount) content.appendChild(metrics);
       if (thread.suggested_action) content.append(action);
       if (messages.childElementCount) content.append(messages);
-      if (actions.childElementCount) { compose.append(actions); compose.hidden = false; }
-      if (canReply && thread.status !== "resolved") {
+      if (thread.readOnly) {
+        const note = document.createElement("p"); note.className = "cc-dot-state"; note.textContent = "Alerte d’équipe · lecture seule"; content.append(note);
+      }
+      if (!thread.readOnly && actions.childElementCount) { compose.append(actions); compose.hidden = false; }
+      if (canReply && !thread.readOnly && thread.status !== "resolved") {
         const form = document.createElement("form"); form.className = "cc-dot-reply-form";
         const textarea = document.createElement("textarea"); textarea.name = "message"; textarea.rows = 1; textarea.maxLength = 4000; textarea.required = true; textarea.placeholder = "Écrire à Dot"; textarea.setAttribute("aria-label", "Écrire à Dot");
         textarea.value = drafts.get(thread.id) || "";
@@ -337,7 +326,7 @@
           } catch (error) { send.disabled = false; showError(error); }
         });
         compose.appendChild(form); compose.hidden = false;
-      } else if (thread.status !== "resolved") {
+      } else if (!thread.readOnly && thread.status !== "resolved") {
         const pending = document.createElement("p"); pending.className = "cc-dot-reply-pending"; pending.textContent = "Réponse à Dot disponible après raccordement de son canal cloud."; compose.appendChild(pending); compose.hidden = false;
       }
       title.focus({ preventScroll: true });
