@@ -141,6 +141,21 @@
     ]]
   ];
   window.ccQualityObservationGroups=qualityObservationGroups.map(([theme,labels])=>[theme,labels.slice()]);
+  let qualityTaxonomyKeys=new Map();
+  window.ccQualityTaxonomyKey=(group,label)=>qualityTaxonomyKeys.get(JSON.stringify([group,label]))||("quality:"+String(group).trim()+":"+String(label).trim());
+  window.ccInstallQualityTaxonomy=rows=>{
+    if(!Array.isArray(rows)||!rows.length)return;
+    const groups=new Map(),keys=new Map();
+    for(const row of rows){
+      if(row.archived_at)continue;
+      const labels=groups.get(row.taxonomy_group)||[];labels.push(row.taxonomy_label);groups.set(row.taxonomy_group,labels);
+      keys.set(JSON.stringify([row.taxonomy_group,row.taxonomy_label]),row.taxonomy_key);
+    }
+    if(!keys.size)return;
+    qualityTaxonomyKeys=keys;
+    qualityObservationGroups.splice(0,qualityObservationGroups.length,...groups.entries());
+    window.ccQualityObservationGroups=qualityObservationGroups.map(([g,l])=>[g,l.slice()]);
+  };
   function applyQualityObservationCategories() {
     const normalizeCategoryContext=value=>String(value||"").toLocaleLowerCase("fr").normalize("NFD").replace(/[\u0300-\u036f]/g,"");
     const modalTitle=normalizeCategoryContext($("modalTitle")?.textContent);
