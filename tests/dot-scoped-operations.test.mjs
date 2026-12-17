@@ -73,6 +73,18 @@ test("scoped SQL, signals, idempotency and revocation", {skip:!process.env.PGLIT
     assert.equal(await value("select crm_dot_recipient_allowed($1,'quality','notify') v",[ids.anna]),true);
     assert.equal(await value("select crm_dot_recipient_allowed($1,'quality','notify') v",[ids.sarah]),false);
     assert.equal(await value("select crm_dot_recipient_allowed($1,'quality','notify') v",[ids.wael]),false);
+      // Synthetic private threads only. Each account can access its own thread.
+      const sendPrivate = (key, recipient, topic) => value(
+        "select crm_dot_send_scoped($1,$2,$3,$4,'Recette privée','Message fictif') v",
+        [ids.dot,key,recipient,topic]);
+      const annaThread = await sendPrivate("test-anna-private",ids.anna,"quality");
+      const myriamThread = await sendPrivate("test-myriam-private",ids.myriam,"training");
+      assert.equal((await sendPrivate("test-anna-private",ids.anna,"quality")).threadId,annaThread.threadId);
+      assert.equal((await sendPrivate("test-myriam-private",ids.myriam,"training")).threadId,myriamThread.threadId);
+      assert.equal(await value("select crm_dot_thread_allowed($1,$2) v",[ids.anna,annaThread.threadId]),true);
+      assert.equal(await value("select crm_dot_thread_allowed($1,$2) v",[ids.myriam,myriamThread.threadId]),true);
+      assert.equal(await value("select crm_dot_thread_allowed($1,$2) v",[ids.anna,myriamThread.threadId]),false);
+      assert.equal(await value("select crm_dot_thread_allowed($1,$2) v",[ids.myriam,annaThread.threadId]),false);
     const sig=await value("select crm_dot_read_signals($1,0) v",[ids.dot]);
     assert.equal(sig[0].payload.numerator,1); assert.equal(sig[0].payload.denominator,5);
     const publish=()=>value("select crm_dot_publish_signal($1,$2,$3,'À examiner','listen') v",[ids.dot,sig[0].version,ids.anna]);
