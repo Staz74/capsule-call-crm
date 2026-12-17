@@ -285,7 +285,7 @@
   }
   function showError(err){window.crmToast?.(err?.message||"Le Journal de quêtes n’a pas pu se synchroniser.");console.error("Quest journal",err)}
   function modal(title,body,buttons=""){
-    let root=$("#ccQuestModal");if(!root){root=document.createElement("div");root.id="ccQuestModal";root.className="qj-modal";root.onclick=e=>{if(e.target===root||e.target.closest("[data-q-close]")){root.__ccQuestOnClose?.();root.remove()}};document.body.append(root)}
+    let root=$("#ccQuestModal");if(!root){root=document.createElement("div");root.id="ccQuestModal";root.className="qj-modal";root.onclick=e=>{if(e.target.closest("[data-q-close]")){root.__ccQuestOnClose?.();root.remove()}};document.body.append(root)}
     root.innerHTML=`<section class="qj-dialog" role="dialog" aria-modal="true"><header><div><small>JOURNAL DE QUÊTES</small><h2>${esc(title)}</h2></div><button type="button" data-q-close aria-label="Fermer">×</button></header><div class="qj-dialog-content">${body}</div>${buttons?`<footer class="qj-dialog-actions">${buttons}</footer>`:""}</section>`;return root;
   }
   async function saveMapping(select){
