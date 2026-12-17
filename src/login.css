@@ -160,3 +160,198 @@ body.workspace-entering .app{animation:workspaceArrival .68s cubic-bezier(.2,.72
     transform: none !important;
   }
 }
+
+
+/* Capsule Call — connexion au clair de lune. Styles limités au portail. */
+#authGate {
+  --login-ink:#f8f3fa; --login-muted:#d1bfdc; --login-field:#2d1937;
+  --login-border:#d479bd; --login-pink:#f45cb5;
+  position:fixed; inset:0; z-index:1000; display:grid; place-items:center;
+  padding:40px 24px; overflow:auto; isolation:isolate;
+  color:var(--login-ink); font-family:Inter,"Segoe UI",system-ui,sans-serif;
+  color-scheme:dark;
+  background:#080f2b url("../assets/login-moonlight.svg") center center / cover no-repeat;
+}
+#authGate[hidden] {display:none!important}
+#authGate::before,#authGate::after {content:none!important}
+#authGate .auth-shell {
+  position:relative; isolation:isolate; display:grid;
+  grid-template-columns:minmax(0,54fr) minmax(0,46fr);
+  width:min(1360px,88vw); height:min(780px,calc(100svh - 80px));
+  min-height:580px; overflow:hidden; padding:0;
+  border:1px solid #f094dc; border-radius:34px;
+  background:transparent; box-shadow:0 0 0 1px #c77ae943,0 24px 75px #06051a80;
+  backdrop-filter:none;
+}
+#authGate .auth-visual {
+  position:relative; display:grid; place-items:center; min-height:0; padding:0;
+  background:transparent; overflow:hidden;
+}
+#authGate .auth-visual::before,#authGate .auth-visual::after {content:none!important}
+#authGate .auth-visual-top,#authGate .auth-visual-footer span {display:none}
+#authGate .auth-visual-footer {
+  display:grid; place-items:center; width:min(55%,370px); aspect-ratio:1;
+  border:2px solid transparent; border-radius:50%;
+  background:linear-gradient(#180e29,#180e29) padding-box,
+    conic-gradient(#f45cb5,#df80ed,#547eff,#8ec5ff,#f45cb5) border-box;
+  box-shadow:0 0 24px #c45ce9a6,0 0 50px #547eff85,0 0 74px #f45cb54d;
+}
+#authGate .auth-visual-footer img {
+  display:block; width:83%; height:83%; object-fit:contain; border-radius:50%;
+  opacity:1; mix-blend-mode:normal;
+}
+#authGate .auth-card {
+  align-self:stretch; justify-self:stretch; width:auto; margin:0;
+  padding:clamp(30px,4.1vw,68px) clamp(28px,3.2vw,54px);
+  display:flex; flex-direction:column; justify-content:center;
+  border:0; border-left:1px solid #c77ae963; border-radius:0;
+  background:linear-gradient(145deg,#1c1026f7,#180d23fa);
+  box-shadow:none; backdrop-filter:none;
+}
+#authGate .auth-brand {margin:0 0 clamp(25px,4vh,42px)}
+#authGate .auth-brand small {display:none}
+#authGate .auth-collab-lockup {gap:clamp(9px,1.1vw,18px);min-height:64px}
+#authGate .auth-partner-logo.broker {
+  width:74px;height:74px;background:none;border:0;box-shadow:none
+}
+#authGate .auth-partner-logo.broker img {filter:none;mix-blend-mode:normal}
+#authGate .auth-partner-logo.capsule {
+  width:58px;height:58px;border:1px solid #f394d8;border-radius:17px;
+  background:#2b1939;box-shadow:0 0 15px #f45cb533
+}
+#authGate .auth-partner-logo.capsule img {width:43px;height:43px;mix-blend-mode:normal;border-radius:50%}
+#authGate .auth-collab-x {font:400 27px/1 system-ui,sans-serif;color:#f8e9fa}
+#authGate .auth-brand-name,#authGate .auth-card h1 {font-family:Inter,"Segoe UI",system-ui,sans-serif;color:var(--login-ink);letter-spacing:-.035em}
+#authGate .auth-brand-name {font-size:clamp(19px,2vw,32px);font-weight:750}
+#authGate .auth-card h1 {font-size:clamp(35px,3.3vw,56px);line-height:1.1;font-weight:750;margin:0 0 8px}
+#authGate .auth-intro {font-size:clamp(14px,1.2vw,19px);line-height:1.5;color:var(--login-ink);margin:0 0 24px}
+#authGate #crmLoginModeSelector {display:grid;grid-template-columns:1fr 1fr;gap:0;margin:0 0 24px}
+#authGate #crmLoginModeSelector button {
+  min-height:47px;padding:10px 7px;border:1px solid var(--login-pink);
+  border-radius:0;background:#21112e;color:var(--login-ink);
+  font-family:inherit;font-size:clamp(12px,1.05vw,17px);font-weight:600;line-height:1.2;
+  cursor:pointer;box-shadow:none
+}
+#authGate #crmLoginModeSelector button:first-child {border-radius:14px 0 0 14px}
+#authGate #crmLoginModeSelector button:nth-child(2) {border-radius:0 14px 14px 0;border-left:0}
+#authGate #crmLoginModeSelector button[aria-pressed="true"] {
+  background:linear-gradient(110deg,#f45cb5,#e75ec9);color:#190d22;border-color:#f45cb5
+}
+#authGate #crmLoginModeHint {grid-column:1/-1;margin:12px 0 0;color:var(--login-muted);font-size:clamp(12px,1.05vw,17px)}
+#authGate .auth-card form {display:grid;gap:clamp(15px,2.2vh,25px)}
+#authGate .auth-card .field {display:grid;gap:8px}
+#authGate .auth-card .field label {color:var(--login-ink);font:700 clamp(14px,1.15vw,19px)/1.25 Inter,"Segoe UI",system-ui,sans-serif;letter-spacing:0}
+#authGate .auth-card .field input,#authGate .auth-card .field select {
+  width:100%;min-width:0;min-height:clamp(47px,5.8vh,59px);padding:11px 18px;
+  border:1px solid var(--login-border);border-radius:14px;background:var(--login-field);
+  color:var(--login-ink);font-size:clamp(15px,1.15vw,19px);font-weight:500;line-height:1.3;
+  font-family:inherit;outline:none;box-shadow:none
+}
+#authGate .auth-card .field input::placeholder {color:#c7a9ce;opacity:1}
+#authGate .auth-card .field input:hover {border-color:#f094dc}
+#authGate .auth-card .field input:focus,#authGate #crmLoginModeSelector button:focus-visible {
+  border-color:#f4a2db;outline:2px solid #c77ae9;outline-offset:2px;
+  box-shadow:0 0 0 4px #c77ae92b
+}
+#authGate .auth-card input:-webkit-autofill {
+  -webkit-text-fill-color:var(--login-ink);
+  -webkit-box-shadow:0 0 0 1000px var(--login-field) inset;
+  caret-color:var(--login-ink)
+}
+#authGate .auth-wide {
+  width:100%;min-height:clamp(52px,7vh,70px);margin-top:clamp(4px,1.2vh,14px);
+  border:1px solid #f083d4;border-radius:19px;
+  background:linear-gradient(110deg,#f45cb5,#c77ae9);color:#1b0c24;
+  font:750 clamp(17px,1.5vw,25px)/1.2 Inter,"Segoe UI",system-ui,sans-serif;
+  box-shadow:0 8px 22px #e451b32b;transition:filter .16s,box-shadow .16s
+}
+#authGate .auth-wide:hover:not(:disabled) {filter:brightness(1.08);transform:none}
+#authGate .auth-wide:disabled {opacity:.72;cursor:wait}
+#authGate .auth-message {color:#ffb4c9;font-size:13px;min-height:0}
+#authGate .auth-message.auth-success {color:#a4e5c4}
+#authGate .auth-link {color:#eab4e7}
+@media(max-width:900px) {
+  #authGate {padding:20px;align-items:center}
+  #authGate .auth-shell {
+    width:min(550px,100%);height:auto;min-height:0;grid-template-columns:1fr;
+    border-radius:25px;background:#1c1026b5
+  }
+  #authGate .auth-visual {min-height:155px;background:transparent}
+  #authGate .auth-visual-footer {width:104px}
+  #authGate .auth-card {padding:25px 30px 28px;border-left:0;border-top:1px solid #c77ae94d}
+  #authGate .auth-brand {margin-bottom:20px}
+  #authGate .auth-collab-lockup {min-height:48px}
+  #authGate .auth-partner-logo.broker {width:50px;height:50px}
+  #authGate .auth-partner-logo.capsule {width:39px;height:39px;border-radius:11px}
+  #authGate .auth-partner-logo.capsule img {width:30px;height:30px}
+  #authGate .auth-brand-name {font-size:21px}
+  #authGate .auth-card h1 {font-size:35px}
+  #authGate .auth-intro {font-size:15px;margin-bottom:16px}
+  #authGate #crmLoginModeSelector {margin-bottom:18px}
+}
+@media(max-width:520px) {
+  #authGate {
+    display:block;padding:max(12px,env(safe-area-inset-top)) 12px max(16px,env(safe-area-inset-bottom));
+    background-position:28% center;overscroll-behavior:contain
+  }
+  #authGate .auth-shell {margin:0 auto;width:100%;border-radius:22px}
+  #authGate .auth-visual {min-height:112px}
+  #authGate .auth-visual-footer {width:76px;box-shadow:0 0 18px #c45ce990}
+  #authGate .auth-card {padding:18px 20px 20px}
+  #authGate .auth-brand {margin-bottom:14px}
+  #authGate .auth-card h1 {font-size:31px}
+  #authGate .auth-card .field input {font-size:16px}
+  #authGate .auth-wide {border-radius:14px}
+}
+@media(prefers-reduced-motion:reduce) {
+  #authGate *,#authGate *::before,#authGate *::after {animation:none!important;transition:none!important}
+}
+
+/* Le thème historique impose un fond sur ce panneau. */
+body.cc-v2 #authGate .auth-visual {
+  background:transparent!important;display:grid;place-items:center;
+  justify-content:stretch;align-content:stretch;
+}
+body.cc-v2 #authGate .auth-visual-footer {
+  display:grid;place-items:center;justify-self:center;align-self:center;
+  width:min(55%,370px);height:auto;aspect-ratio:1;gap:0;
+}
+body.cc-v2 #authGate .auth-visual-footer img {width:83%;height:auto;aspect-ratio:1}
+body.cc-v2 #authGate .auth-card {
+  background:linear-gradient(145deg,#1c1026f7,#180d23fa);box-shadow:none;
+}
+body.cc-v2 #authGate .auth-partner-logo.broker img {
+  filter:brightness(1.9) saturate(1.35) drop-shadow(0 0 5px #4d7dff45);
+}
+/* La hauteur suit le formulaire, y compris les messages d’erreur. */
+#authGate {display:flex;flex-direction:column}
+#authGate .auth-shell {
+  flex:0 0 auto;margin:auto;height:auto;
+  min-height:min(780px,calc(100svh - 80px));
+}
+#authGate .auth-card {min-width:0}
+@media(max-width:900px) {
+  #authGate .auth-shell {min-height:0}
+}
+@media(max-width:900px) {
+  body.cc-v2 #authGate .auth-visual-footer {width:104px}
+}
+@media(max-width:520px) {
+  body.cc-v2 #authGate .auth-visual-footer {width:76px}
+}
+@media(min-width:901px) and (max-height:800px) {
+  #authGate {padding:24px}
+  #authGate .auth-shell {min-height:calc(100svh - 48px)}
+  #authGate .auth-card {padding:24px clamp(25px,3.2vw,54px)}
+  #authGate .auth-brand {margin-bottom:18px}
+  #authGate .auth-collab-lockup {min-height:52px}
+  #authGate .auth-partner-logo.broker {width:56px;height:56px}
+  #authGate .auth-partner-logo.capsule {width:46px;height:46px}
+  #authGate .auth-partner-logo.capsule img {width:34px;height:34px}
+  #authGate .auth-card h1 {font-size:clamp(34px,3vw,46px)}
+  #authGate .auth-intro {margin-bottom:14px}
+  #authGate #crmLoginModeSelector {margin-bottom:12px}
+  #authGate .auth-card form {gap:12px}
+  #authGate .auth-card .field {gap:6px}
+  #authGate .auth-wide {min-height:48px;margin-top:2px}
+}
