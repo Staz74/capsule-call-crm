@@ -11,6 +11,11 @@ test("question routing rejects private and foreign requests", () => {
   assert.equal(mixed.mode,"partial");
   assert.deepEqual(mixed.clauses.map(c=>c.topic),["performance"]);
   assert.equal(classifyDotQuestion("Que montre la qualité des écoutes ?").clauses[0].topic,"quality");
+  assert.equal(classifyDotQuestion("Quel taux de validation des RDV ?").clauses[0].topic,"validation");
+  assert.equal(classifyDotQuestion("Quel taux de transformation ?").clauses[0].topic,"transformation");
+  assert.equal(classifyDotQuestion("Quel taux hors cible ?").clauses[0].topic,"off_target");
+  assert.equal(topicAllowed("validation",["performance"]),true);
+  assert.equal(topicAllowed("validation",["recruitment"]),false);
   assert.equal(topicAllowed("recruitment",["quality","attendance"]),false);
   assert.equal(topicAllowed("recruitment",["recruitment"]),true);
   assert.match(DOT_REFUSAL,/Capsule Call/);
@@ -48,7 +53,7 @@ test("scoped SQL, signals, idempotency and revocation", {skip:!process.env.PGLIT
     await db.query("insert into crm_quest_audiences values ($1,'operations'),($2,'operations'),($3,'recruitment')",[ids.anna,ids.myriam,ids.sarah]);
     await db.query("insert into crm_dot_recipients(profile_id,enabled) values ($1,true)",[ids.wael]);
     await db.query("insert into crm_dot_identities values ($1,true,null,array['metrics.lpp.read','threads.publish','threads.read','threads.reply'])",[ids.dot]);
-    for (const name of ["20261217090000_dot_scoped_operations.sql","20261217090100_dot_signals_followups.sql","20261217090200_dot_context_access.sql","20261217090300_dot_work_events.sql","20261217090400_dot_direct_access_guard.sql","20261217090500_dot_activate_scoped_access.sql"]) {
+    for (const name of ["20261217090000_dot_scoped_operations.sql","20261217090100_dot_signals_followups.sql","20261217090200_dot_context_access.sql","20261217090300_dot_work_events.sql","20261217090400_dot_direct_access_guard.sql","20261217090500_dot_activate_scoped_access.sql","20261217090600_dot_training_results.sql","20261217090700_dot_distinct_metrics.sql"]) {
       await db.exec(await readFile(new URL("../supabase/migrations/"+name,import.meta.url),"utf8"));
     }
     await db.exec("insert into crm_dot_recipients(profile_id,enabled) select profile_id,true from crm_dot_access on conflict(profile_id) do update set enabled=true;"+
@@ -105,10 +110,18 @@ test("scoped SQL, signals, idempotency and revocation", {skip:!process.env.PGLIT
     `);
     const comparison=await value("select crm_dot_training_comparison('66666666-6666-4666-8666-666666666666') v");
     assert.equal(comparison.available,true); assert.equal(comparison.comparison,"amélioration observée");
+    await db.exec("update crm_manager_tasks set status='done' where source_key='training-effectiveness:fixture'; select crm_dot_hourly();");
+    const done=await value("select v.payload v from crm_dot_signal_current c join crm_dot_signal_versions v using(version) where c.signal_key like 'training-followup:%'");
+    assert.equal(done.status,"done"); assert.equal(done.comparison.comparison,"amélioration observée");
+    await db.exec("update crm_dot_signal_rules set enabled=false where code='off_target';");
+    assert.equal(Number(await value("select count(*) v from crm_dot_signal_current where signal_key like 'brokerlink:LPP:off_target:%'")),0);
     await db.query("insert into crm_dot_messages(thread_id,sender_kind,sender_auth_user_id,body,dot_topic) values($1,'crm_user',$2,'Qualité des écoutes ?','alert')",[first.threadId,ids.anna]);
     const mid=await value("select id v from crm_dot_messages limit 1");
     const context=await value("select crm_dot_question_context($1,$2,'quality') v",[ids.dot,mid]);
     assert.equal(context[0].employee_name,"Fixture");
+    assert.equal((await value("select crm_dot_question_context($1,$2,'validation') v",[ids.dot,mid])).available,false);
+    assert.ok((await value("select crm_dot_question_context($1,$2,'off_target') v",[ids.dot,mid])).bySource.length);
+    assert.equal((await value("select crm_dot_question_context($1,$2,'transformation') v",[ids.dot,mid])).available,false);
     await assert.rejects(value("select crm_dot_question_context($1,$2,'recruitment') v",[ids.dot,mid]));
     await db.query("update crm_profiles set role='caller' where id=$1",[ids.anna]);
     assert.equal(await value("select crm_dot_thread_allowed($1,$2) v",[ids.anna,first.threadId]),false);
