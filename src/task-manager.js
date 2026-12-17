@@ -183,7 +183,7 @@
   function modalShell(title,body,buttons=""){
     let modal=$("#ccTaskManagerModal");
     if(!modal||modal.style.display!=="flex")lastTaskTrigger=document.activeElement;
-    if(!modal){modal=document.createElement("div");modal.id="ccTaskManagerModal";modal.className="cc-manager-modal";modal.addEventListener("click",event=>{if(event.target===modal||event.target.closest("[data-task-close]")){modal.style.display="none";modal.innerHTML="";lastTaskTrigger?.focus?.();lastTaskTrigger=null}});document.body.append(modal)}
+    if(!modal){modal=document.createElement("div");modal.id="ccTaskManagerModal";modal.className="cc-manager-modal";modal.addEventListener("click",event=>{if(event.target.closest("[data-task-close]")){modal.style.display="none";modal.innerHTML="";lastTaskTrigger?.focus?.();lastTaskTrigger=null}});document.body.append(modal)}
     modal.onclick=null;
     modal.innerHTML=`<section class="cc-manager-dialog" role="dialog" aria-modal="true"><header><div><small>GESTIONNAIRE DE TÂCHES</small><h2>${esc(title)}</h2></div><button type="button" data-task-close aria-label="Fermer">✕</button></header><div class="cc-manager-dialog-body">${body}</div>${buttons?`<footer>${buttons}</footer>`:""}</section>`;
     modal.style.display="flex";$(".cc-manager-dialog>header button",modal)?.focus();return modal;
@@ -730,7 +730,7 @@
     });
     document.addEventListener("keydown",event=>{
       const modal=$("#ccTaskManagerModal");if(!modal||modal.style.display!=="flex")return;
-      if(event.key==="Escape"){modal.style.display="none";modal.innerHTML="";lastTaskTrigger?.focus?.();lastTaskTrigger=null;return}
+      if(event.key==="Escape"){event.preventDefault();return}
       if(event.key==="Tab"){
         const focusable=[...modal.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(item=>item.offsetParent!==null);
         if(!focusable.length)return;const first=focusable[0],last=focusable[focusable.length-1];
