@@ -388,11 +388,7 @@
           remote.delete(key);
           cloudBase.delete(key);
         } else {
-          const { data, error } = await client.rpc("crm_merge_state", {
-            p_state_key: key,
-            p_base: entry.base ?? null,
-            p_next: entry.payload
-          });
+          const { data, error } = await mergeStateRequest(key, entry.base ?? null, entry.payload);
           if (error) throw error;
           const merged = data ?? entry.payload;
           remote.set(key, merged);
@@ -409,7 +405,17 @@
     return allRestored;
   }
 
-  function performCloudSave(key, payload, pendingUserId) {
+  async function mergeStateRequest(key, base, payload, compact = false) {
+    if (key === "employees") {
+      return await client.rpc("crm_merge_employees", { p_base: base, p_next: payload });
+    }
+    return await client.rpc("crm_merge_state", {
+      p_state_key: key, p_base: base,
+      p_next: compact ? { __capsule_crm_merge_request: "v1", payload } : payload
+    });
+  }
+
+  function performCloudSave(key, payload, pendingUserId, queuedBase) {
     let pendingSaved = false;
     const prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(async () => {
@@ -420,11 +426,8 @@
         }
         return;
       }
-      const previousPayload = cloudBase.get(key);
-      const { data: mergeResult, error } = await client.rpc("crm_merge_state", {
-        p_state_key: key, p_base: previousPayload ?? null,
-        p_next: { __capsule_crm_merge_request: "v1", payload }
-      });
+      const previousPayload = queuedBase === undefined ? cloudBase.get(key) : queuedBase;
+      const { data: mergeResult, error } = await mergeStateRequest(key, previousPayload ?? null, payload, true);
       if (error) {
         pendingSaved = rememberPendingCloudWrite(key, previousPayload, payload, pendingUserId);
         throw error;
@@ -433,6 +436,7 @@
       const savedPayload = compactAck ? payload : (mergeResult ?? payload);
       cloudBase.set(key, savedPayload);
       clearPendingCloudWrite(key, pendingUserId, payload);
+      if (key === "employees" && !sameCloudPayload(savedPayload, payload)) scheduleRemoteStateRefresh(key);
       let identitySyncWarning = "";
       if (key === "employees" && ["admin", "rh", "chef_plateau"].includes(currentProfile?.role) &&
           Array.isArray(previousPayload) && Array.isArray(payload)) {
@@ -473,7 +477,10 @@
     queues.set(key, next);
     next.catch((error) => {
       console.error("CRM cloud save:", key, error);
-      setSync("Erreur de synchronisation", true);
+      if (error?.code === "40001") {
+        setSync("Conflit de modification · sauvegarde en attente", true);
+        window.toast?.("Cette fiche a été modifiée ailleurs. Ta modification reste en attente ; vérifie les versions avant de quitter.");
+      } else setSync("Erreur de synchronisation", true);
       if (isCloudAuthorizationError(error)) {
         pauseCloudForSessionIssue(pendingSaved
           ? "La session n’est plus autorisée à enregistrer. Les changements concernés sont gardés en attente ; reconnecte-toi pour les synchroniser."
@@ -506,7 +513,7 @@
     }
     cloudSaveQueued.delete(key);
     cloudSaveLastAt.set(key, Date.now());
-    const operation = performCloudSave(key, queued.payload, queued.userId);
+    const operation = performCloudSave(key, queued.payload, queued.userId, queued.base);
     cloudSaveRunning.set(key, operation);
     return operation.finally(() => {
       if (cloudSaveRunning.get(key) === operation) cloudSaveRunning.delete(key);
@@ -556,7 +563,7 @@
       setSync("Erreur de synchronisation", true);
       return Promise.resolve(false);
     }
-    cloudSaveQueued.set(key, { payload, userId });
+    cloudSaveQueued.set(key, { payload, userId, base });
     scheduleCloudSaveFlush(key);
     return Promise.resolve(true);
   };
@@ -783,18 +790,6 @@
           remote.set("employees",Array.isArray(normalizedData)?normalizedData:normalizedEmployees);
         } else remote.set("employees",normalizedEmployees);
         cloudBase.set("employees",remote.get("employees"));
-      }
-    }
-    if (["admin","rh","chef_plateau"].includes(currentProfile?.role) && Array.isArray(local.employees) && Array.isArray(remote.get("employees"))) {
-      const remoteEmployees = remote.get("employees"), localEmployees=normalizeEmployeeStatuses(local.employees), remoteIds = new Set(remoteEmployees.map(employee => String(employee?.id)));
-      const archived = new Set((Array.isArray(remote.get("archivedEmployees")) ? remote.get("archivedEmployees") : []).map(employee => String(employee?.id ?? employee)));
-      const localOnly = localEmployees.filter(employee => employee?.id != null && !remoteIds.has(String(employee.id)) && !archived.has(String(employee.id)) && !employee.archivedAt);
-      if (localOnly.length) {
-        const mergedEmployees = [...remoteEmployees, ...localOnly];
-        const { data: mergedData, error: mergeError } = await client.rpc("crm_merge_state", { p_state_key:"employees", p_base:remoteEmployees, p_next:mergedEmployees });
-        if (mergeError) throw mergeError;
-        const result = Array.isArray(mergedData) ? mergedData : mergedEmployees;
-        remote.set("employees", result); cloudBase.set("employees", result);
       }
     }
     if (Array.isArray(remote.get("tasks"))) {
@@ -1552,8 +1547,9 @@
 
   function renderRemoteStateChanges(keys){
     const set=new Set(keys);
-    const employees=set.has("employees")||[...set].some(key=>key.startsWith("local:cc_onboarding_steps_")||key==="onboardingHistory");
+    const employees=set.has("employees")||set.has("archivedEmployees")||[...set].some(key=>key.startsWith("local:cc_onboarding_steps_")||key==="onboardingHistory");
     const tasks=set.has("tasks")||set.has("taskHistory")||set.has("qualityHistory")||set.has("coachingHistory")||set.has("controlRules");
+    if(set.has("archivedEmployees")){window.renderEmployeeArchive?.();window.renderSettingsArchives?.();}
     if(employees){window.crmReconcileOnboardingProduction?.();window.renderEmployees?.();window.renderOnboarding?.();window.renderDash?.();window.renderTasks?.();window.crmRenderPerformanceModule?.();window.crmRenderSynthesis?.();}
     if(tasks){window.renderTasks?.();window.renderTaskHistory?.();window.renderDash?.();}
     if(set.has("qualityHistory")||set.has("coachingHistory")){window.renderQualityModule?.();window.renderCoachingModule?.();window.renderQualityMetrics?.();window.crmRenderSynthesis?.();}
@@ -1582,6 +1578,9 @@
     liveCollaboratorRefreshPending = false;
     liveCollaboratorRefreshKeys.clear();
     try {
+      for (const key of refreshKeys) {
+        if (cloudSaveQueued.has(key)) await flushCloudSave(key, true);
+      }
       await Promise.allSettled([...queues.values()]);
       if(needsFullRefresh){
         await syncState();
@@ -1605,11 +1604,35 @@
       if(applied.length){renderRemoteStateChanges(applied);setSync("Synchronisé");}
     } catch (error) {
       console.warn("CRM remote refresh:", error);
+      if (error?.code === "40001") {
+        setSync("Conflit de modification · sauvegarde en attente", true);
+        for (const key of refreshKeys) liveCollaboratorRefreshKeys.add(key);
+        return;
+      }
       for(const key of refreshKeys)liveCollaboratorRefreshKeys.add(key);
       liveCollaboratorRefreshPending = true;
       liveCollaboratorRefreshTimer = window.setTimeout(applyRemoteCollaboratorRefresh, 5000);
     }
   }
+
+  window.crmEmployeeArchiveTransition = async (id, action, related = {}) => {
+    if (!currentUser || !cloudReady) throw new Error("Connexion à la base requise.");
+    for (const key of ["employees", "archivedEmployees"]) {
+      if (!await window.crmFlushState(key)) throw new Error("Une modification reste à synchroniser.");
+    }
+    const { data, error } = await client.rpc("crm_employee_archive_transition", {
+      p_employee_id: String(id), p_action: action, p_related: related
+    });
+    if (error) throw error;
+    if (!Array.isArray(data?.employees) || !Array.isArray(data?.archivedEmployees)) throw new Error("Réponse de synchronisation invalide.");
+    for (const key of ["employees", "archivedEmployees"]) {
+      applyRemotePayloadToMemory(key, data[key]);
+      cloudBase.set(key, data[key]);
+    }
+    renderRemoteStateChanges(["employees", "archivedEmployees"]);
+    setSync("Synchronisé");
+    return data;
+  };
 
   function scheduleRemoteStateRefresh(stateKey) {
     if (!currentUser || !cloudReady) return;
@@ -3124,7 +3147,19 @@ function setupTaskBoardEnhancements() {
         });
       }
     });
-    const logout = async () => { cloudReady = false; await client.auth.signOut({ scope: "local" }); currentUser = currentProfile = null; location.reload(); };
+    const logout = async () => {
+      try {
+        const keys = new Set([...cloudSaveQueued.keys(), ...cloudSaveRunning.keys(), ...queues.keys()]);
+        for (const key of keys) {
+          if (!await window.crmFlushState(key)) throw new Error("Synchronisation en attente.");
+        }
+      } catch (error) {
+        setSync("Modifications en attente", true);
+        window.toast?.("Déconnexion suspendue : des modifications ne sont pas synchronisées. Réessaie avant de quitter.");
+        return;
+      }
+      cloudReady = false; await client.auth.signOut({ scope: "local" }); currentUser = currentProfile = null; location.reload();
+    };
     $("logoutBtn")?.addEventListener("click", logout);
     $("headerLogoutBtn")?.addEventListener("click", logout);
     $("changeOwnProfile")?.addEventListener("submit", async (event) => {
