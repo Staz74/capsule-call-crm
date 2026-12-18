@@ -36,3 +36,7 @@ Cette migration et cette version de l’API ne sont pas déployées. Le test de 
 ## Intégrité observée en production
 
 Trois contrôles agrégés en lecture seule ont donné zéro référence de tâche vers une quête absente, zéro clé source de tâche dupliquée et zéro identifiant de rendez-vous Brokerlink dupliqué. Requête reproductible dans `tests/sql/phase2_integrity_readonly.sql`. Ce contrôle ne couvre pas toutes les associations applicatives ni les conflits d’écriture.
+
+## Budget de synchronisation simulé
+
+Le test `tests/state-sync-budget.test.mjs` exécute la fonction de repli réelle avec une horloge virtuelle et un client réseau simulé. Sur huit heures, avec un rappel toutes les deux minutes et la limite de cinq minutes, il compte 80 lectures de métadonnées par onglet visible. Un onglet masqué en produit zéro dans ce scénario. Dix onglets visibles donneraient 800 lectures pour ce seul mécanisme. Le contrôle est exécuté même si Realtime est connecté. Ce sont des projections du code, pas des octets ni une facturation mesurés. Les événements de focus et les autres services peuvent augmenter le total. Une réduction de fréquence doit préserver la récupération des événements manqués ; elle reste à valider en recette avant publication.

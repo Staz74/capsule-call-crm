@@ -9,3 +9,4 @@ Collaborateurs,validation autonomie,gestionnaire simulé,attendre sauvegarde,éc
 Synchronisation,modification réelle,Anna et autre rôle,propagation et isolation,session supplémentaire absente,bloqué,phase2.md
 Dot,réveil et réponse,identité cloud,délai réel,aucun message de test envoyé,non vérifié,phase2.md
 Supabase,egress quotidien,compte facturation,mesure réelle,accès métriques requis,bloqué,phase2.md
+Synchronisation,budget huit heures,session simulée,lectures limitées,80 par onglet visible et zéro masqué,simulation,tests/state-sync-budget.test.mjs
