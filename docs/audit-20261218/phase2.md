@@ -60,3 +60,24 @@ Le contrat de référence isolé est dans `scripts/preview-signature-confirmatio
 Avant raccordement, vérifier auprès de la source l’identifiant stable, la date métier de réception, la provenance et la gestion des corrections. À défaut, prévoir une saisie autorisée et traçable de ces éléments. Ne pas inventer les dates historiques. Prévoir une contrainte d’unicité et des écritures transactionnelles pour les reprises simultanées. Les effets sur la paie et les données de production demandent une validation séparée.
 
 La liste des projets accessibles ne présentait que la production et aucune branche de recette existante. Les tests de la projection Dot et de ce contrat restent locaux. Aucun nouvel environnement payant n’a été créé. La vérification cloud de l’identité Dot et des écritures concurrentes reste ouverte en attente d’un environnement isolé autorisé. Aucun changement de production n’a été effectué.
+
+## Consommation observée le 17 décembre 2026
+
+Fenêtre Europe/Paris du 17 à 00 h au 18 à 00 h. Journaux Supabase du projet, toutes origines confondues. Impossible d’isoler avec certitude la première connexion des agents de l’activité automatique à partir de ces seuls compteurs.
+
+| Journaux | 16 décembre | 17 décembre |
+| --- | ---: | ---: |
+| Requêtes edge | 26 610 | 15 114 |
+| Appels Edge Functions | 6 720 | 1 568 |
+| HTTP 429, edge et fonctions | 0 | 0 |
+| HTTP 5xx, fonctions | 13 | 19 |
+| Octets entrants déclarés par les en-têtes disponibles, edge | 22,7 Mo | 33,7 Mo |
+| Octets sortants déclarés par les en-têtes disponibles, edge | 0,52 Mo | 1,39 Mo |
+
+Ce ne sont pas les volumes facturés. Les en-têtes de taille sont absents sur une partie des réponses et des requêtes. Le trafic Realtime et la mesure de facturation ne sont pas couverts par ces sommes. Les sources de journaux peuvent se recouper et ne doivent pas être additionnées.
+
+Le 17, `crm_merge_state` représente 262 appels et environ 15,2 Mo de corps de requête déclarés. `crm_sync_brokerlink_rows` représente 144 appels et environ 15,7 Mo. Les appels à `crm_manager_task_assignees`, `crm_dot_observed_alerts` et `crm_brokerlink_appointment_kpis` représentent respectivement 559, 465 et 374 appels. La synchronisation Brokerlink est planifiée toutes les dix minutes et produit une partie importante du trafic indépendamment des connexions humaines. Les journaux ne suffisent pas à attribuer chaque appel à une personne.
+
+Les erreurs des fonctions le 17 comprennent 13 réponses 500 de my-salary, 5 réponses 503 de google-calendar, 1 réponse 500 de brokerlink-sync et 18 réponses 401 de dot-api. Les 401 sont des refus d’authentification et ne font pas partie des 19 erreurs 5xx.
+
+Priorité proposée en recette : mesurer les changements effectifs avant d’envoyer les gros états, préparer des mises à jour différentielles et éviter les lectures répétées des mêmes données en conservant la synchronisation multi-utilisateur. Tester les corrections tardives, la reprise et les écritures concurrentes avant toute mise en production. Vérifier séparément les erreurs des fonctions et consulter l’usage facturé du compte Supabase pour mesurer l’egress réel. Aucun réglage de production n’a été modifié.
