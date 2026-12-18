@@ -368,6 +368,14 @@
       try { const data = await invoke("inbox-read", { threadId: id }); if (Number.isFinite(Number(data.unreadCount))) setBadge(data.unreadCount); replyEnabled = data.replyEnabled === true; renderThread(data.thread, replyEnabled); }
       catch (error) { showError(error); }
     }
+    window.addEventListener("cc:dot-open-thread", async event => {
+      const id = event.detail?.threadId;
+      if (!id || !authorized || root.hidden) return;
+      if (conversationPhase === "closed") await openPanel();
+      if (conversationPhase !== "conversation") return;
+      activeTab = "alerts";
+      await openThread(id); // The API checks access to the thread.
+    });
     const viewport = () => {
       const v = window.visualViewport;
       return { left:v?.offsetLeft || 0, top:v?.offsetTop || 0, width:v?.width || innerWidth, height:v?.height || innerHeight };

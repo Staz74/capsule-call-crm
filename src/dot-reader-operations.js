@@ -2,8 +2,8 @@
   "use strict";
   const el = id => document.getElementById(id);
   let request = null, subject = null, tested = false;
-  const cursors = { signals: 0, followups: null };
-  const next = { signals: 0, followups: null };
+  const cursors = { signals: 0, followups: null, listens: null };
+  const next = { signals: 0, followups: null, listens: null };
   function cursorKey() {
     const id = subject?.();
     return typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id)
@@ -16,6 +16,7 @@
       if (saved && Number.isSafeInteger(saved.signals) && saved.signals >= 0) cursors.signals = saved.signals;
       if (saved?.followups && typeof saved.followups.changedAt === "string" && typeof saved.followups.id === "string")
         cursors.followups = saved.followups;
+      if (saved?.listens && typeof saved.listens.changedAt === "string" && typeof saved.listens.id === "string") cursors.listens = saved.listens;
     } catch { /* Reading remains available without local cursor storage. */ }
   }
   function saveCursors() {
@@ -30,6 +31,7 @@
     tested = false;
     cursors.signals = next.signals = 0;
     cursors.followups = next.followups = null;
+    cursors.listens = next.listens = null;
     for (const id of ["signalResults", "followupResults"]) el(id).replaceChildren();
     status("");
   }
@@ -97,13 +99,23 @@
     b.disabled = true; status("Lecture en cours…");
     const target = el(kind === "signals" ? "signalResults" : "followupResults");
     try {
-      const data = await request(kind === "signals" ? "dot-signals" : "dot-followups",
+      const data = await request(kind === "signals" ? "dot-signals" : kind === "listens" ? "dot-listen-followups" : "dot-followups",
         kind === "signals" ? { after: cursors.signals } : { cursor: cursors.followups });
       target.replaceChildren();
-      const items = data[kind] || [];
+      const items = data[kind === "listens" ? "followups" : kind] || [];
       next[kind] = data.nextCursor;
       for (const item of items) {
-        const article = card(kind === "signals" ? "Signal · " + item.version : "Suivi de formation", item);
+        const article = card(kind === "signals" ? "Signal · " + item.version : kind === "listens" ? "Écoute ciblée" : "Suivi de formation", item);
+        if (kind === "followups" && data.relaunchEnabled && item.status === "done" && item.impact?.available && item.impact.comparison === "pas d’amélioration observée") {
+          const create = button("Créer la relance liée", async () => {
+            if (!confirm("Créer une quête de relance liée à ce bilan ?")) return;
+            create.disabled = true;
+            try { const result = await request("dot-training-relaunch", { taskId: item.id }); status("Relance liée · " + result.relaunch.questId, "success"); }
+            catch (error) { status(error.message, "error"); }
+            finally { create.disabled = false; }
+          });
+          article.append(create);
+        }
         if (kind === "signals" && item.payload?.state === "review") {
           const open = button("Préparer une publication", () => {
             if (!tested) { status("Effectuez d’abord la vérification privée avec Wael."); return; }
@@ -124,6 +136,7 @@
     request = fn; subject = getSubject;
     el("readSignals").onclick = event => void read("signals", event.currentTarget);
     el("readFollowups").onclick = event => void read("followups", event.currentTarget);
+    el("readListens").onclick = event => void read("listens", event.currentTarget);
     el("testPublication").onclick = async event => {
       const b = event.currentTarget;
       if (!confirm("Envoyer un unique message de diagnostic privé à Wael ?")) return;
