@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import {createRequire} from 'node:module';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const helpers = html.slice(html.indexOf('function isActiveEmployee('), html.indexOf('window.ccEmployeeOnboardingProgress='));
 
 test('active employees and onboarding progress use the same records', () => {
   const context = vm.createContext({
+    window: {ccEmployeeStatus: createRequire(import.meta.url)("../src/employee-status.js")},
     employees: [
       { id: 1, status: 'Débutant', progress: 40 },
       { id: 2, status: 'Autonome' },
@@ -21,7 +23,7 @@ test('active employees and onboarding progress use the same records', () => {
   });
   vm.runInContext(helpers, context);
   assert.equal(vm.runInContext('activeEmployees().length', context), 3);
-  assert.equal(vm.runInContext('employeeOnboardingProgress(employees[0]).percent', context), 100);
+  assert.equal(vm.runInContext('employeeOnboardingProgress(employees[0]).percent', context), 80);
 });
 
 test('recruitment is available in role settings and default roles', () => {

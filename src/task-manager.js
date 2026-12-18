@@ -90,8 +90,24 @@
     const dateNode=$("#ccTaskHeaderDate");if(dateNode){dateNode.dateTime=new Date().toISOString();dateNode.textContent=new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Zurich",weekday:"long",day:"numeric",month:"long",year:"numeric"}).format(new Date())}
     setSync(`${list.length} tâche(s) dans cette vue`);
   }
+  const assigneeCache=new Map(), assigneePending=new Map();
+  async function readAssignees(taskType) {
+    const key=JSON.stringify([profile().id||"",role(),taskType]);
+    const cached=assigneeCache.get(key);
+    if(cached&&Date.now()-cached.at<30000)return {data:cached.data,error:null};
+    if(assigneePending.has(key))return assigneePending.get(key);
+    const pending=(async()=>{
+      const result=await supabase().rpc("crm_manager_task_assignees",{p_task_type:taskType});
+      if(!result.error&&key===JSON.stringify([profile().id||"",role(),taskType]))
+        assigneeCache.set(key,{at:Date.now(),data:result.data||[]});
+      return result;
+    })();
+    assigneePending.set(key,pending);
+    try{return await pending}finally{assigneePending.delete(key)}
+  }
+  window.addEventListener?.("cc:crm-cloud-ready",()=>{assigneeCache.clear()});
   async function loadAssignees(taskType) {
-    const {data,error}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:taskType});
+    const {data,error}=await readAssignees(taskType);
     if(error)throw error;
     assignees=data||[]; return assignees;
   }
@@ -453,7 +469,7 @@
   async function ensureQualityTrainingTasks({questId,caseId,key,label},attempt=0){
     if(!questId||!caseId||!key||!supabase())return;
     const [{data:people,error:peopleError},{data:library,error:libraryError}]=await Promise.all([
-      supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"}),
+      readAssignees("operations"),
       supabase().from("crm_training_library").select("id,taxonomy_keys,archived_at,validated_at")
     ]);
     if(peopleError||libraryError)throw peopleError||libraryError;
@@ -532,7 +548,7 @@
   async function transmitQualityListen(record,file){
     if(!record?.id||!supabase())throw new Error("Le compte rendu d’écoute n’a pas de référence exploitable.");
     await window.crmFlushState?.("qualityHistory");
-    const {data:people,error:peopleError}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});
+    const {data:people,error:peopleError}=await readAssignees("operations");
     if(peopleError)throw peopleError;
     const myriam=(people||[]).find(item=>item.role==="responsable_formation");
     const sourceKey=`quality-listen:${record.id}`;
@@ -625,7 +641,7 @@
   function targetRoleLabel(task){return task.assigned_to_role==="responsable_formation"?"Contrôle des rendez-vous non signés":"Analyse des feedbacks"}
   async function syncSuspectDebriefTasks(){
     if(!supabase()||(!leadership()&&!['chef_plateau','responsable_formation'].includes(role())))return;
-    const {data:people,error:peopleError}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});if(peopleError)throw peopleError;
+    const {data:people,error:peopleError}=await readAssignees("operations");if(peopleError)throw peopleError;
     const myriam=(people||[]).find(person=>person.role==="responsable_formation");if(!myriam)return;
     const {data:sources,error:sourceError}=await supabase().from("crm_manager_tasks").select("id").eq("task_type","operations").eq("origin","Brokerlink").eq("assigned_to_role","chef_plateau").eq("related_entity_type","brokerlink_appointment_group").limit(500);if(sourceError)throw sourceError;if(!sources?.length)return;
     const {data:flagEvents,error:eventError}=await supabase().from("crm_manager_task_events").select("id,task_id,actor_id,body,payload,created_at").in("task_id",sources.map(item=>item.id)).eq("event_type","comment").limit(5000);if(eventError)throw eventError;
@@ -664,7 +680,7 @@
     window.ccPhase3FeedbackAuditSummary={available:false,reason:"Le contrôle Brokerlink n’a pas encore confirmé la couverture."};
     const roleName=role(),targetRole=roleName==="responsable_formation"?"responsable_formation":roleName==="chef_plateau"?"chef_plateau":"";
     if(!targetRole||!supabase())return;
-    const {data:assigneeData,error:assigneeError}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});
+    const {data:assigneeData,error:assigneeError}=await readAssignees("operations");
     if(assigneeError)throw assigneeError;
     const target=(assigneeData||[]).find(item=>item.role===targetRole);
     if(!target)return;
@@ -710,7 +726,7 @@
   async function ensureDailyCoordinationPoint(){
     if(![1,2,3,4,5].includes(new Date(`${today()}T12:00:00Z`).getUTCDay())||!supabase())return;
     if(!leadership()&&!['chef_plateau','responsable_formation'].includes(role()))return;
-    const {data:people,error}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});
+    const {data:people,error}=await readAssignees("operations");
     if(error)throw error;
     const anna=(people||[]).find(person=>person.role==="chef_plateau"),myriam=(people||[]).find(person=>person.role==="responsable_formation");
     if(!anna||!myriam)return;

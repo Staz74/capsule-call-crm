@@ -12,7 +12,7 @@ function harness(){
   let ms=1_800_000_000_000, requests=0;
   const document={visibilityState:"visible"};
   const client={from(){return {select(){return {async neq(){requests++;return {data:[],error:null};}}}}}};
-  const context=vm.createContext({Date:{now:()=>ms},document,client,currentUser:{},cloudReady:true,
+  const context=vm.createContext({Date:{now:()=>ms},document,client,currentUser:{id:"test"},currentProfile:null,sharedStatePoll:null,applyStateVersionRows(){},cloudReady:true,
     liveCollaboratorPollRunning:false,liveCollaboratorLastPollAt:0,liveCollaboratorLogWarned:false,
     liveStateVersions:new Map(),scheduleRemoteStateRefresh(){},console});
   vm.runInContext(auth.slice(start,end)+";this.poll=pollRemoteCollaboratorChanges",context);

@@ -1,0 +1,12 @@
+import {changedBrokerlinkRows,flatRowFingerprint} from "../supabase/functions/_shared/brokerlink-fingerprints.mjs";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url),delta=require("../src/state-delta.js");
+const bytes=x=>Buffer.byteLength(JSON.stringify(x));
+const rows=Array.from({length:900},(_,i)=>({source:"brokerlink-api",email:"person"+Math.floor(i/30)+"@example.test",brokerlink_email:"person"+Math.floor(i/30)+"@example.test",name:"Personne "+Math.floor(i/30),date:"2026-11-"+String(i%30+1).padStart(2,"0"),appels_passes:20,appels_repondus:12,rdv_pris:4,ouvertures_lpp:2,signatures_lca:1,secondes_en_ligne:6000,fuseau:"Europe/Zurich"}));
+const stored=await Promise.all(rows.map(async row=>({email:row.email,date:row.date,hash:await flatRowFingerprint(row)})));
+const changed=rows.map((r,i)=>i===10?{...r,rdv_pris:5}:r);
+const sent=await changedBrokerlinkRows(changed,stored);
+const tasks=Array.from({length:1000},(_,id)=>({id,title:"Écoute qualité",status:"À faire",desc:"Écoute du jour"}));
+const next=tasks.map(t=>t.id===10?{...t,status:"En cours"}:t);
+const diff=delta.build("tasks",tasks,next);
+console.log(JSON.stringify({fixture:"900 lignes KPI, une modifiée ; 1000 tâches, une modifiée",brokerlink:{fullBytes:bytes(changed),changedRows:sent.length,changedBytes:bytes(sent),fingerprintsBytes:bytes(stored)},tasks:{fullRequestBytes:bytes({p_base:tasks,p_next:next}),deltaRequestBytes:bytes(diff)}},null,2));

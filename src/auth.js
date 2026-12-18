@@ -232,12 +232,9 @@
       if (isPlaceholderTask(task)) return false;
       if (lower === "action à réaliser" && /ouvrir le formulaire|enregistrer le compte rendu/i.test(String(task?.desc || action))) return false;
       if (/days$/i.test(action) && String(task?.source || "").toLocaleLowerCase("fr").includes("contrôle")) return false;
-      if (resetOldDone && ["Terminée","Terminé","Effectué","Done"].includes(String(task?.status || ""))) {
-        const completed = String(task.completedOn || task.completed_on || task.completedAt || task.completed_at || "").slice(0,10);
-        if (!completed || completed < today) return false;
-      }
+
       return true;
-    }).map(task => ["En cours","In progress"].includes(String(task.status || "")) ? { ...task, status:"À faire" } : task);
+    });
   }
   const dataKeys = ["employees","candidates","archivedEmployees","archivedCandidates","appPermissions","tasks","taskHistory","qualityHistory","coachingHistory","synthesisActions","onboardingHistory","attendanceHistory","reports","meetings","docs","kpiRows","controlRules","trainingThemes","trainingAgenda","trainingHistory","trainingObservationArchive","trainingObservationArchiveInitialized","appointmentReviewHistory"];
   const storedOriginal = Storage.prototype.setItem;
@@ -371,6 +368,8 @@
     const wasActive = Boolean(currentUser || cloudReady);
     if (!wasActive) return;
     pendingSessionUserId = currentUser?.id || pendingSessionUserId;
+    sharedStatePoll?.close();
+    liveStateVersions.clear();
     currentUser = currentProfile = null;
     cloudReady = false;
     setSync("Reconnexion requise", true);
@@ -427,7 +426,18 @@
     return allRestored;
   }
 
+  let deltaRpcUnavailable = false;
   async function mergeStateRequest(key, base, payload, compact = false) {
+    const delta = compact && !deltaRpcUnavailable ? window.ccStateDelta?.build(key,base,payload) : null;
+    if (delta) {
+      if (delta.empty) return {data:{__capsule_crm_merge_ack:"v1"},error:null};
+      const result = await client.rpc("crm_merge_state_delta", {
+        p_state_key:key,p_base:delta.p_base,p_next:delta.p_next
+      });
+      if (!result.error || result.error.code !== "PGRST202") return result;
+      // Older servers do not expose the new RPC. Keep the existing save path.
+      deltaRpcUnavailable = true;
+    }
     if (key === "employees") {
       return await client.rpc("crm_merge_employees", { p_base: base, p_next: payload });
     }
@@ -458,6 +468,7 @@
       const savedPayload = compactAck ? payload : (mergeResult ?? payload);
       cloudBase.set(key, savedPayload);
       clearPendingCloudWrite(key, pendingUserId, payload);
+      if (compactAck && window.ccStateDelta?.build(key,previousPayload,payload)) scheduleRemoteStateRefresh(key);
       if (key === "employees" && !sameCloudPayload(savedPayload, payload)) scheduleRemoteStateRefresh(key);
       let identitySyncWarning = "";
       if (key === "employees" && ["admin", "rh", "chef_plateau"].includes(currentProfile?.role) &&
@@ -1572,6 +1583,7 @@
     const employees=set.has("employees")||set.has("archivedEmployees")||[...set].some(key=>key.startsWith("local:cc_onboarding_steps_")||key==="onboardingHistory");
     const tasks=set.has("tasks")||set.has("taskHistory")||set.has("qualityHistory")||set.has("coachingHistory")||set.has("controlRules");
     if(set.has("archivedEmployees")){window.renderEmployeeArchive?.();window.renderSettingsArchives?.();}
+    if(set.has("onboardingHistory"))window.crmReconcileOnboardingProduction?.();
     if(employees){window.crmReconcileOnboardingProduction?.();window.renderEmployees?.();window.renderOnboarding?.();window.ccRefreshOnboardingDetail?.();window.ccRefreshEmployeeProfile?.();window.renderDash?.();window.renderTasks?.();window.crmRenderPerformanceModule?.();window.crmRenderSynthesis?.();}
     if(tasks){window.renderTasks?.();window.renderTaskHistory?.();window.renderDash?.();}
     if(set.has("qualityHistory")||set.has("coachingHistory")){window.renderQualityModule?.();window.renderCoachingModule?.();window.renderQualityMetrics?.();window.crmRenderSynthesis?.();}
@@ -1664,6 +1676,19 @@
     liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250);
   }
 
+  const sharedStatePoll=window.ccStatePoll?.create();
+  function applyStateVersionRows(data) {
+    if(!currentUser||!cloudReady)return;
+    const changedKeys=[];
+    for (const row of data||[]) {
+      const version=row?.updated_at||null, key=row?.state_key;
+      if (!key) continue;
+      if (!liveStateVersions.has(key) || liveStateVersions.get(key)!==version) {
+        liveStateVersions.set(key,version);changedKeys.push(key);
+      }
+    }
+    changedKeys.forEach(key=>scheduleRemoteStateRefresh(key));
+  }
   async function pollRemoteCollaboratorChanges(force = false) {
     if (!currentUser || !cloudReady || liveCollaboratorPollRunning || document.visibilityState === "hidden") return;
     const now = Date.now();
@@ -1671,20 +1696,20 @@
     liveCollaboratorLastPollAt = now;
     liveCollaboratorPollRunning = true;
     try {
-      const { data, error } = await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key","kpiRows");
-      if (error) {
-        if (!liveCollaboratorLogWarned) { console.warn("CRM live state fallback sync:",error); liveCollaboratorLogWarned=true; }
-        return;
-      }
+      const userScope=String(currentUser.id||"")+"|"+String(currentProfile?.role||"");
+      const fetchVersions=async()=>{
+        const {data,error}=await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key","kpiRows");
+        if(error)throw error;
+        return data||[];
+      };
+      const data=sharedStatePoll&&currentUser.id
+        ? await sharedStatePoll.read(userScope,force===true,fetchVersions,rows=>{
+            if(document.visibilityState!=="hidden" && userScope===String(currentUser?.id||"")+"|"+String(currentProfile?.role||""))applyStateVersionRows(rows);
+          })
+        : await fetchVersions();
+      if(userScope!==String(currentUser?.id||"")+"|"+String(currentProfile?.role||""))return;
       liveCollaboratorLogWarned=false;
-      const changedKeys=[];
-      for (const row of data||[]) {
-        const version=row?.updated_at||null, key=row?.state_key;
-        if (!key) continue;
-        if (!liveStateVersions.has(key)) { liveStateVersions.set(key,version); changedKeys.push(key); continue; }
-        if (liveStateVersions.get(key)!==version) { liveStateVersions.set(key,version); changedKeys.push(key); }
-      }
-      changedKeys.forEach(key=>scheduleRemoteStateRefresh(key));
+      applyStateVersionRows(data);
     } catch (error) {
       if (!liveCollaboratorLogWarned) { console.warn("CRM live state fallback sync:",error); liveCollaboratorLogWarned=true; }
     } finally { liveCollaboratorPollRunning = false; }
@@ -2985,7 +3010,7 @@ function setupTaskBoardEnhancements() {
     table.addEventListener("click", event => {
       if (event.target.closest(".cc-onboard-status-select")) event.stopPropagation();
     });
-    table.addEventListener("change", event => {
+    table.addEventListener("change", async event => {
       const select = event.target.closest(".cc-onboard-status-select");
       if (!select) return;
       event.stopPropagation();
@@ -2996,6 +3021,15 @@ function setupTaskBoardEnhancements() {
       if (!employee || !["Débutant", "Autonome"].includes(nextStatus)) return;
       const previousStatus = employee.status || "En onboarding";
       if (previousStatus === nextStatus) { select.value = ""; return; }
+      if (nextStatus === "Autonome") {
+        select.value = "";
+        if (previousStatus !== "Débutant" || typeof window.validateEmployeeAutonomy !== "function") {
+          window.toast?.("Valide d’abord l’entrée en production depuis le parcours d’onboarding.",true);
+          return;
+        }
+        void window.validateEmployeeAutonomy(employeeId, select);
+        return;
+      }
       const prompt = nextStatus === "Débutant"
         ? "Passer " + employee.name + " au statut Débutant ? Le suivi renforcé sera appliqué."
         : "Passer " + employee.name + " au statut Autonome ? Le rythme autonome sera appliqué.";
@@ -3020,6 +3054,17 @@ function setupTaskBoardEnhancements() {
           "Statut modifié depuis le parcours d’onboarding (" + previousStatus + " → " + nextStatus + ").");
       }
       localStorage.setItem("capsule_employees", JSON.stringify(employees));
+      try {
+        if (!window.crmFlushState || !await window.crmFlushState("employees")) throw new Error("Fiche en attente de synchronisation.");
+        const saved = await Promise.all([
+          window.crmFlushState("local:cc_onboarding_steps_" + employeeId),
+          window.crmFlushState("onboardingHistory")
+        ]);
+        if (saved.some(value => !value)) throw new Error("Historique en attente de synchronisation.");
+      } catch (error) {
+        window.toast?.("Synchronisation à vérifier : " + (error.message || "enregistrement impossible."), true);
+        return;
+      }
       if (typeof ensureMandatoryTasks === "function") ensureMandatoryTasks();
       if (typeof renderEmployees === "function") renderEmployees();
       if (typeof renderOnboarding === "function") renderOnboarding();

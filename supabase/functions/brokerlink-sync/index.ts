@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
 import { collectAppointments } from "../_shared/brokerlink-appointments.mjs";
+import { changedBrokerlinkRows } from "../_shared/brokerlink-fingerprints.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -396,8 +397,21 @@ Deno.serve(async (request: Request) => {
     if (rows.length === 0 && sourceRows > 0 && unlinkedRows === sourceRows) {
       return reply({ error: "Aucune ligne reçue ne correspond aux e-mails Brokerlink reliés au CRM. Les données enregistrées n’ont pas été remplacées.", sourceRows, linkedCollaborators: linkedEmails.size }, 422);
     }
+    // Missing or unavailable fingerprint RPC falls back to the existing full import.
+    // The server lock remains held through the merge and maintenance.
+    let rowsToSave = rows;
+    try {
+      const { data: fingerprints, error: fingerprintError } = await storageClient.rpc(
+        "crm_brokerlink_kpi_fingerprints", { p_from: from, p_to: to }
+      );
+      if (!fingerprintError && Array.isArray(fingerprints)) {
+        rowsToSave = await changedBrokerlinkRows(rows, fingerprints);
+      }
+    } catch {
+      rowsToSave = rows;
+    }
     const { error: kpiSaveError } = await storageClient.rpc("crm_sync_brokerlink_rows", {
-      p_next: rows,
+      p_next: rowsToSave,
     });
     if (kpiSaveError) throw kpiSaveError;
 

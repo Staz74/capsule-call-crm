@@ -354,7 +354,7 @@
         try {
           const data = await invoke("inbox-list");
           if (epoch !== inboxEpoch || owner !== (profile()?.id || null)) return;
-          inboxSnapshot = data; inboxCheckedAt = Date.now(); renderInbox(data); return data;
+          inboxSnapshot = data; inboxCheckedAt = Date.now(); if (!currentThread) renderInbox(data); else if (Number.isFinite(Number(data.unreadCount))) setBadge(data.unreadCount); return data;
         } catch {
           if (!inboxSnapshot && !preview) root.hidden = true;
           if (!panel.hidden) { clearCompose(); empty("La boîte Dot est temporairement indisponible."); }
@@ -412,6 +412,7 @@
     async function openPanel() {
       if (conversationPhase !== "closed") return;
       const version = ++conversationVersion;
+      const inboxLoad = refreshInbox();
       conversationPhase = "transition"; rest(); clearTimeout(idleTimer);
       clearTimeout(surpriseTimer); root.dataset.surprise = "true";
       surpriseTimer = setTimeout(() => delete root.dataset.surprise, 1150);
@@ -429,7 +430,7 @@
       panel.hidden = false; panel.dataset.open = "true";
       $(".cc-dot-close", root).focus({preventScroll:true});
       conversationBreath(version);
-      void refreshInbox().then(data => {
+      void inboxLoad.then(data => {
         if (version !== conversationVersion) return;
         const unread = data?.threads?.find(thread => thread.unread && thread.kind === "alert");
         if (unread && !currentThread && activeTab === "alerts") void openThread(unread.id);
