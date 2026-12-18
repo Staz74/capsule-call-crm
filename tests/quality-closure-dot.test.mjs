@@ -42,7 +42,8 @@ if(!process.env.PGLITE_MODULE){
     create table crm_dot_thread_recipients(thread_id uuid,profile_id uuid);
     create function crm_quality_can_manage() returns boolean language sql stable as
       $$select exists(select 1 from public.crm_profiles where id=auth.uid() and is_active and role in ('admin','responsable_formation'))$$;
-    create function crm_role_has_module(text,text) returns boolean language sql stable as $$select true$$;
+    create function crm_role_has_module(text,text) returns boolean language sql stable as
+      $$select coalesce(nullif(current_setting('test.documents',true),'')::boolean,true)$$;
     create function crm_quest_can_read(uuid) returns boolean language sql stable as $$select true$$;
     create function crm_training_reconcile_tasks(uuid) returns void language sql as $$select$$;
     create function crm_dot_thread_allowed(uuid,uuid) returns boolean language sql stable as
@@ -53,6 +54,7 @@ if(!process.env.PGLITE_MODULE){
   `);
   const migration=await readFile(new URL("../supabase/migrations/20261218030358_quality_closure_dot_followup.sql",import.meta.url),"utf8");
   await run(migration);
+  await run(await readFile(new URL("../supabase/migrations/20261218034500_training_private_pdf_access.sql",import.meta.url),"utf8"));
   const admin="00000000-0000-0000-0000-000000000001",anna="00000000-0000-0000-0000-000000000002",
     dot="00000000-0000-0000-0000-000000000003",quest="10000000-0000-0000-0000-000000000001",
     training="20000000-0000-0000-0000-000000000001";
@@ -69,7 +71,7 @@ if(!process.env.PGLITE_MODULE){
       ('30000000-0000-0000-0000-000000000003','13','${quest}');
     insert into crm_quest_taxonomy_links values ('quality:test',null);
     insert into crm_training_library(id,content,taxonomy_keys) values
-      ('${training}','{"document_path":"formation/test.pdf"}',array['quality:test']);
+      ('${training}','{}',array['quality:test']);
     insert into crm_state values ('trainingAgenda','[{"id":"session-1","title":"Formation","status":"completed",
       "actualDate":"2026-12-01","followupDate":"2026-12-12","followupIndicator":"presence","libraryId":"${training}",
       "employeeIds":["11","12","13"],"presentEmployeeIds":["11","12"],
@@ -79,7 +81,15 @@ if(!process.env.PGLITE_MODULE){
   test("private PDF must exist with PDF metadata before validation",async()=>{
     await assert.rejects(run(`select crm_training_validate_library('${training}')`));
     await run(`insert into storage.objects values ('crm-documents','formation/test.pdf','{"mimetype":"application/pdf"}');
+      select set_config('test.documents','false',false);`);
+    await assert.rejects(run(`update crm_training_library set content='{"document_path":"formation/test.pdf"}' where id='${training}'`));
+    await run(`select set_config('test.documents','true',false);
+      update crm_training_library set content='{"document_path":"formation/test.pdf"}' where id='${training}';
+      select set_config('test.documents','false',false);
       select crm_training_validate_library('${training}')`);
+    assert.equal((await rows("select crm_training_document_can_read('formation/test.pdf') ok"))[0].ok,true);
+    assert.equal((await rows("select crm_training_document_can_read('other/private.pdf') ok"))[0].ok,false);
+    await run("select set_config('test.documents','true',false)");
     assert.ok((await rows("select validated_at from crm_training_library"))[0].validated_at);
   });
   test("two attendees create two controls, replay does not duplicate and absent remains untrained",async()=>{

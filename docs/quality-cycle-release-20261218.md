@@ -1,7 +1,8 @@
 # Mise en service du cycle qualité
 
 Appliquer dans l’ordre les migrations `20261217094338_quality_training_cycle` puis
-`20261218030358_quality_closure_dot_followup`, déployer `dot-api` avec JWT,
+`20261218030358_quality_closure_dot_followup` et
+`20261218034500_training_private_pdf_access`, déployer `dot-api` avec JWT,
 puis publier le front. La relance Dot reste désactivée par défaut et aucun
 compte ne reçoit automatiquement `followups.relaunch`.
 
@@ -26,6 +27,10 @@ réinitialiser le projet. La clôture qualité est contrôlée par
 `crm_training_control_resolution_guard` ; en cas d’incident avéré, leur
 désactivation temporaire doit être consignée et suivie d’une vérification
 des clôtures concernées.
+
+Pour retirer uniquement l’accès de lecture aux PDF liés, supprimer la
+politique `crm_training_linked_pdf_read` sur `storage.objects` dans une
+migration corrective. Les PDF et leurs associations restent conservés.
 
 ## Recette métier
 
