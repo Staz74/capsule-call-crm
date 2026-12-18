@@ -2,19 +2,19 @@
 
 ## État de la mission
 
-Audit technique initial réalisé. La recette authentifiée en production reste à effectuer. La page de connexion a été observée sur https://capsule-call.com/ dans le navigateur disponible. Aucun identifiant n’a été saisi, aucune écriture de test ni notification n’a été envoyée en production. Une deuxième session autorisée est nécessaire pour prouver la synchronisation entre utilisateurs.
+La recette authentifiée a parcouru les écrans de la session administrateur en production. Voir [les observations et limites](production-recipe.md). Deux corrections sont préparées localement. Aucune écriture de test ni notification n’a été envoyée en production. Une deuxième session autorisée reste nécessaire pour prouver la synchronisation entre utilisateurs.
 
-Référence source `e054914c0e4c530b90f74114c71ccf1d9dda40c7` sur `main`. Les métadonnées Supabase indiquent `dot-api` v23, `brokerlink-sync` v25 et `google-calendar` v3. Ces versions ne prouvent pas à elles seules l’identité du front servi ni le fonctionnement de chaque parcours.
+Référence source `e054914c0e4c530b90f74114c71ccf1d9dda40c7` sur `main`. Le HTML public et deux scripts ont été comparés à cette référence. Les métadonnées Supabase indiquent `dot-api` v23, `brokerlink-sync` v25 et `google-calendar` v3.
 
 ## Méthode et preuves
 
 `source-inventory.json` recense les contrôles HTML statiques et les attributs d’interaction présents dans les scripts. Régénérer avec `node scripts/audit-inventory.mjs`. Les contrôles générés à l’exécution, les états conditionnels et les droits nécessitent encore une inspection navigateur. Les nombres ne représentent donc pas une couverture exhaustive.
 
-La suite locale `node --test tests/*.test.mjs tests/*.test.cjs`, avec PGlite configuré pour les tests SQL, a donné 166 réussites, 0 échec, 1 ignoré. Les scripts `check-security-boundaries.mjs` et `check-supabase-performance.mjs` passent. Une partie des tests vérifie le code statiquement ou simule le serveur. Ces résultats ne constituent pas une recette authentifiée.
+La suite locale `node --test tests/*.test.mjs tests/*.test.cjs` utilise PGlite pour les tests SQL. Les scripts `check-security-boundaries.mjs` et `check-supabase-performance.mjs` passent. Une partie des tests vérifie le code statiquement ou simule le serveur. Les observations en production sont décrites séparément.
 
 ## Matrice de reprise
 
-| Module | Parcours à vérifier | Preuve disponible | Production authentifiée |
+| Module | Parcours à vérifier | Preuve disponible | Parcours complet en production |
 |---|---|---|---|
 | Vue d’ensemble | Compteurs, filtres, raccourcis vers sources | Tests tableau de bord et tâches | Non vérifié |
 | Candidats et recrutement | Annonce, présélection, entretien, validation, agenda et envoi | Tests recrutement et calendrier SQL en CI | Non vérifié |
@@ -43,7 +43,7 @@ Les quotas facturés et le détail des octets transférés par session restent n
 
 ## Vérifications suivantes
 
-1. Après connexion autorisée, parcourir chaque écran visible, filtres et fenêtres de lecture. Noter rôle, geste, résultat et preuve sans données personnelles. Tester les autres rôles depuis leurs propres sessions autorisées.
+1. Compléter les fenêtres conditionnelles et tester les autres rôles depuis leurs propres sessions autorisées.
 2. Observer une modification métier normale et sa propagation dans une deuxième session autorisée. Relever l’heure et le délai, vérifier l’absence de visibilité dans un troisième rôle. Ne provoquer aucune écriture de test en production.
 3. Rejouer les écritures, pannes, scénarios concurrents et volumes en environnement isolé. Contrôler la cohérence entre modules et les restrictions serveur.
 4. Mesurer les requêtes et octets d’une session connectée et l’usage du compte Supabase. Vérifier un import Brokerlink autorisé et un délai Dot réel. Ne pas envoyer d’alerte ni de courriel de test en production.
@@ -51,4 +51,4 @@ Les quotas facturés et le détail des octets transférés par session restent n
 
 ## Limites et retour arrière
 
-Aucune migration, modification de permissions ou livraison en production dans cette passe. Aucun dossier fictif créé en production. Les fichiers de cet audit sont documentaires et leur retrait n’affecte pas le CRM. Les résultats de recette restent à compléter avant de déclarer l’ensemble validé.
+Aucune migration, modification de permissions ou livraison en production dans cette passe. Aucun dossier fictif créé en production. Les corrections locales sont réversibles depuis la référence. Les résultats de recette restent à compléter avant de déclarer l’ensemble validé.

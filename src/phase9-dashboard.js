@@ -3,6 +3,7 @@
  if(window.ccPhase9DashboardLoaded)return; window.ccPhase9DashboardLoaded=true;
  const $=(s,r=document)=>r.querySelector(s), esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
  const role=()=>window.crmCurrentRole?.()||"", state=()=>window.crmGetLocalState?.()||{}, isDir=()=>["admin","imperator","directeur_operationnel"].includes(role()), isOps=()=>["chef_plateau","responsable_formation"].includes(role()), isRh=()=>role()==="rh";
+ const activePerson=e=>window.crmIsActiveEmployee?window.crmIsActiveEmployee(e):!!e&&["En onboarding","Débutant","Autonome"].includes(e.status)&&!e.archivedAt&&!(state().archivedEmployees||[]).some(a=>String(a.id)===String(e.id));
  // The isolated local preview may render this dashboard using its read-only fixture.
  // Real CRM sessions continue to require cloud readiness and the existing permissions.
  const previewReadOnly=()=>location.hostname==="127.0.0.1"&&location.port==="8787"&&window.ccDashboardPreviewReadOnly===true;
@@ -78,7 +79,7 @@
   let target=isDir()?monthTarget():null;
   if(isDir()&&target==null)try{const o=await src?.officialTargets?.(m.start,endMonth(today()),"company");const row=(o||[]).find(x=>x.metric_key==="openings");target=row?.target_value==null?null:Number(row.target_value);if(target!=null)sessionStorage.setItem("cc-p9-target-"+today().slice(0,7),String(target));}catch{}
   const employees=d.employees||[];
-  snapshot={range:r,daily,monthDaily,appointments:ap,target,employees,active:employees.filter(e=>!e.archivedAt&&!/archiv|parti|sorti|inactif|pause/i.test(String(e.status||""))).length};
+  snapshot={range:r,daily,monthDaily,appointments:ap,target,employees,active:employees.filter(activePerson).length};
   snapshotKey=key;stamp=Date.now();return snapshot;
  }
  function alerts(){
@@ -152,7 +153,7 @@
  function rank(openings){return openings>=20?"CHALLENGER":openings>=15?"MASTER":openings>=10?"DIAMOND":openings>=5?"GOLD":"IRON";}
  function teamStabilityMetrics(){
   const base=window.crmPerformanceContext?.()||{},archived=state().archivedEmployees||[],d={...base,archivedEmployees:archived};
-  const people=(d.employees||[]).filter(e=>!e.archivedAt&&!/archiv|parti|sorti|pause|inactif/i.test(String(e.status||""))&&/autonom/i.test(String(e.status||"")));
+  const people=(d.employees||[]).filter(e=>activePerson(e)&&/autonom/i.test(String(e.status||"")));
   const curr=today(),m0=startMonth(curr),priorEnd=addDay(m0,-1),priorStart=startMonth(priorEnd),prior=window.ccPhase8DashboardSources;
   const monthNow=prior?.dailyTotals?.(m0,lastDate()||priorEnd,d)||{complete:false},monthClosed=prior?.dailyTotals?.(priorStart,priorEnd,d)||{complete:false};
   const rows=brokerRows(),totals=(from,to)=>{const by=new Map();rows.filter(r=>r.date>=from&&r.date<=to).forEach(r=>{const e=String(r.brokerlink_email||r.email||"").trim().toLowerCase();if(e)by.set(e,(by.get(e)||0)+Number(r.ouvertures_lpp||0));});return by;};
@@ -217,8 +218,8 @@
  function overviewEmployees(s){
   if(isRh()){const r=window.ccRecruitmentDashboardSummary?.();if(!r)return '<div class="p9-empty">Données de recrutement en chargement.</div>';return Object.entries(r.statuses||{}).slice(0,5).map(([label,value])=>'<div class="cc-team-stat"><span class="cc-team-dot"></span><b>'+n(value)+'</b><small>'+esc(label)+'</small></div>').join("")||'<div class="p9-empty">Aucun état de candidature disponible.</div>'}
   const people=s.employees||[];if(!people.length)return '<div class="p9-empty">Les effectifs ne sont pas disponibles pour ce profil.</div>';
-  const active=people.filter(e=>!e.archivedAt&&!/archiv|parti|sorti|inactif|pause/i.test(String(e.status||"")));
-  return [["En poste",active.length,"team"],["Autonomes",active.filter(e=>/autonom/i.test(String(e.status||""))).length,"presence"],["Débutants",active.filter(e=>/début|debut/i.test(String(e.status||""))).length,"chart"],["Conseillers",active.filter(e=>/conseill/i.test(String(e.role||e.jobTitle||e.position||""))).length,"conversion"],["Onboarding",people.filter(e=>/onboard|formation|intégration|integration/i.test(String(e.status||""))).length,"bell"]].map(([label,value,symbol])=>'<button type="button" class="cc-team-stat" data-p9-go="employees"><span class="cc-team-icon">'+icon(symbol)+'</span><b>'+n(value)+'</b><small>'+label+'</small></button>').join("");
+  const active=people.filter(activePerson);
+  return [["En poste",active.length,"team"],["Autonomes",active.filter(e=>/autonom/i.test(String(e.status||""))).length,"presence"],["Débutants",active.filter(e=>/début|debut/i.test(String(e.status||""))).length,"chart"],["Conseillers",active.filter(e=>/conseill/i.test(String(e.role||e.jobTitle||e.position||""))).length,"conversion"],["Onboarding",active.filter(e=>/onboard|formation|intégration|integration/i.test(String(e.status||""))).length,"bell"]].map(([label,value,symbol])=>'<button type="button" class="cc-team-stat" data-p9-go="employees"><span class="cc-team-icon">'+icon(symbol)+'</span><b>'+n(value)+'</b><small>'+label+'</small></button>').join("");
  }
  function overviewPerformance(){
   if(isRh()){const r=window.ccRecruitmentDashboardSummary?.();return '<div class="cc-performance-grid">'+[["Candidatures",r?n(r.intake):"—","pink","recruitment"],["Entretiens à venir",r?n(r.interviewsUpcoming):"—","gold","recruitment"],["En production",r?n(r.inProduction):"—","green","recruitment"]].map(([label,value,tone,page])=>'<button class="cc-performance-card '+tone+'" type="button" data-p9-go="'+page+'"><span>'+icon("chart")+'</span><small>'+label+'</small><b>'+value+'</b></button>').join("")+'</div>'}

@@ -37,15 +37,57 @@
   function initialize() {
     const button = document.getElementById("sidebarToggle");
     if (!button) return;
-    const setCollapsed = collapsed => {
-      document.body.classList.toggle("cc-nav-collapsed", collapsed);
-      button.setAttribute("aria-expanded", String(!collapsed));
-      button.setAttribute("aria-label", collapsed ? "Développer la navigation" : "Réduire la navigation");
-      button.title = collapsed ? "Développer la navigation" : "Réduire la navigation";
-      saveCollapsed(collapsed);
+    const sidebar = document.getElementById("sidebar");
+    const compact = window.matchMedia("(max-width: 900px)");
+    if (sidebar) {
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "cc-compact-nav-close";
+      close.textContent = "Fermer la navigation";
+      close.addEventListener("click", () => { sidebar.classList.remove("open"); button.focus(); });
+      sidebar.prepend(close);
+      document.addEventListener("click", event => {
+        if (compact.matches && sidebar.classList.contains("open") &&
+            !sidebar.contains(event.target) && !button.contains(event.target)) sidebar.classList.remove("open");
+      });
+      document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && compact.matches && sidebar.classList.contains("open")) {
+          sidebar.classList.remove("open"); button.focus();
+        }
+      });
+    }
+    const describe = expanded => {
+      button.setAttribute("aria-controls", "sidebar");
+      button.setAttribute("aria-expanded", String(expanded));
+      if (sidebar) sidebar.inert = compact.matches && !expanded;
+      button.setAttribute("aria-label", expanded ? "Réduire la navigation" : "Développer la navigation");
+      button.title = expanded ? "Réduire la navigation" : "Développer la navigation";
     };
-    setCollapsed(readCollapsed());
-    button.addEventListener("click", () => setCollapsed(!document.body.classList.contains("cc-nav-collapsed")));
+    const setCollapsed = (collapsed, persist = true) => {
+      document.body.classList.toggle("cc-nav-collapsed", collapsed);
+      describe(!collapsed);
+      if (persist) saveCollapsed(collapsed);
+    };
+    const updateLayout = () => {
+      sidebar?.classList.remove("open");
+      if (compact.matches) {
+        document.body.classList.remove("cc-nav-collapsed");
+        describe(false);
+      } else setCollapsed(readCollapsed(), false);
+    };
+    updateLayout();
+    button.addEventListener("click", () => {
+      if (compact.matches && sidebar) {
+        const expanded = sidebar.classList.toggle("open");
+        describe(expanded);
+      } else setCollapsed(!document.body.classList.contains("cc-nav-collapsed"));
+    });
+    compact.addEventListener("change", updateLayout);
+    if (sidebar && "MutationObserver" in window) {
+      new MutationObserver(() => {
+        if (compact.matches) describe(sidebar.classList.contains("open"));
+      }).observe(sidebar, { attributes: true, attributeFilter: ["class"] });
+    }
     labelNavigation();
     const nav = document.getElementById("nav");
     if (nav && "MutationObserver" in window) {

@@ -300,6 +300,15 @@ body.cc-v2.cc-nav-collapsed .admin { display:flex; justify-content:center; }
   body.cc-v2 #ccQuestJournal .qj-objectives-layout { grid-template-columns:1fr; }
   body.cc-v2 #ccQuestJournal .qj-detail-panel { position:static; }
 }
+
+.cc-compact-nav-close { display:none; }
+@media (max-width:900px) {
+  body.cc-v2 .sidebar { overflow-y:auto; overscroll-behavior:contain; }
+  body.cc-v2 .cc-compact-nav-close {
+    display:block; flex-shrink:0; margin:0 0 12px; padding:9px 12px;
+    border:1px solid #674653; border-radius:9px; background:#30222a; color:#f4d8de;
+  }
+}
 @media (max-width:620px) {
   body.cc-v2 .top { min-height:52px; height:52px; }
   body.cc-v2 .crumb { display:none; }

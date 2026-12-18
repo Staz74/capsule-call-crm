@@ -1,0 +1,530 @@
+{
+  "scope": "Repérage textuel uniquement. Les appels peuvent être inactifs, indirects ou commentés. Vérifier le cycle de vie à l’exécution.",
+  "hooks": [
+    {
+      "file": "index.html",
+      "kind": "timeout",
+      "line": 766
+    },
+    {
+      "file": "index.html",
+      "kind": "timeout",
+      "line": 1412
+    },
+    {
+      "file": "src/appointment-reviews.js",
+      "kind": "interval",
+      "line": 280
+    },
+    {
+      "file": "src/appointment-reviews.js",
+      "kind": "timeout",
+      "line": 255
+    },
+    {
+      "file": "src/appointment-reviews.js",
+      "kind": "timeout",
+      "line": 264
+    },
+    {
+      "file": "src/appointment-reviews.js",
+      "kind": "timeout",
+      "line": 275
+    },
+    {
+      "file": "src/appointment-reviews.js",
+      "kind": "timeout",
+      "line": 279
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "interval",
+      "line": 749
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "interval",
+      "line": 1417
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "interval",
+      "line": 2167
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "interval",
+      "line": 2263
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 556
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 1371
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 1372
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 1373
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 1386
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 1392
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 1400
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 1411
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 1597
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 1636
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 1664
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 1769
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 2156
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 2173
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 2244
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 2249
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 2266
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 2268
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 2456
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 2536
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 2762
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 2766
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "timeout",
+      "line": 2863
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "realtime",
+      "line": 2271
+    },
+    {
+      "file": "src/auth.js",
+      "kind": "realtime",
+      "line": 2277
+    },
+    {
+      "file": "src/contracts.js",
+      "kind": "timeout",
+      "line": 254
+    },
+    {
+      "file": "src/contracts.js",
+      "kind": "timeout",
+      "line": 361
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "timeout",
+      "line": 124
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "timeout",
+      "line": 156
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "timeout",
+      "line": 159
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "timeout",
+      "line": 406
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "timeout",
+      "line": 417
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "timeout",
+      "line": 549
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "timeout",
+      "line": 562
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "timeout",
+      "line": 569
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "timeout",
+      "line": 582
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "timeout",
+      "line": 596
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "timeout",
+      "line": 599
+    },
+    {
+      "file": "src/dot-assistant.js",
+      "kind": "fetch",
+      "line": 42
+    },
+    {
+      "file": "src/dot-hwang-sprites.js",
+      "kind": "timeout",
+      "line": 90
+    },
+    {
+      "file": "src/dot-reader.js",
+      "kind": "fetch",
+      "line": 38
+    },
+    {
+      "file": "src/dot-reader.js",
+      "kind": "fetch",
+      "line": 170
+    },
+    {
+      "file": "src/dot-reader.js",
+      "kind": "fetch",
+      "line": 193
+    },
+    {
+      "file": "src/dot-reader.js",
+      "kind": "fetch",
+      "line": 302
+    },
+    {
+      "file": "src/formation-agenda.js",
+      "kind": "interval",
+      "line": 590
+    },
+    {
+      "file": "src/formation-agenda.js",
+      "kind": "timeout",
+      "line": 596
+    },
+    {
+      "file": "src/login-samurai.js",
+      "kind": "timeout",
+      "line": 25
+    },
+    {
+      "file": "src/phase8-reporting.js",
+      "kind": "timeout",
+      "line": 87
+    },
+    {
+      "file": "src/phase8-reporting.js",
+      "kind": "timeout",
+      "line": 104
+    },
+    {
+      "file": "src/phase8-reporting.js",
+      "kind": "timeout",
+      "line": 358
+    },
+    {
+      "file": "src/phase8-reporting.js",
+      "kind": "timeout",
+      "line": 359
+    },
+    {
+      "file": "src/phase8-reporting.js",
+      "kind": "timeout",
+      "line": 380
+    },
+    {
+      "file": "src/phase8-reporting.js",
+      "kind": "realtime",
+      "line": 94
+    },
+    {
+      "file": "src/phase8-reporting.js",
+      "kind": "realtime",
+      "line": 96
+    },
+    {
+      "file": "src/phase8-reporting.js",
+      "kind": "realtime",
+      "line": 100
+    },
+    {
+      "file": "src/phase9-dashboard.js",
+      "kind": "timeout",
+      "line": 290
+    },
+    {
+      "file": "src/phase9-dashboard.js",
+      "kind": "timeout",
+      "line": 303
+    },
+    {
+      "file": "src/phase9-dashboard.js",
+      "kind": "timeout",
+      "line": 304
+    },
+    {
+      "file": "src/phase9-dashboard.js",
+      "kind": "timeout",
+      "line": 312
+    },
+    {
+      "file": "src/quality-training.js",
+      "kind": "timeout",
+      "line": 56
+    },
+    {
+      "file": "src/quality-training.js",
+      "kind": "timeout",
+      "line": 56
+    },
+    {
+      "file": "src/quality-training.js",
+      "kind": "timeout",
+      "line": 56
+    },
+    {
+      "file": "src/quality-training.js",
+      "kind": "timeout",
+      "line": 109
+    },
+    {
+      "file": "src/quality-training.js",
+      "kind": "fetch",
+      "line": 43
+    },
+    {
+      "file": "src/quality-training.js",
+      "kind": "realtime",
+      "line": 56
+    },
+    {
+      "file": "src/quality-training.js",
+      "kind": "realtime",
+      "line": 56
+    },
+    {
+      "file": "src/quest-journal.js",
+      "kind": "timeout",
+      "line": 459
+    },
+    {
+      "file": "src/quest-journal.js",
+      "kind": "timeout",
+      "line": 469
+    },
+    {
+      "file": "src/quest-journal.js",
+      "kind": "realtime",
+      "line": 462
+    },
+    {
+      "file": "src/quest-journal.js",
+      "kind": "realtime",
+      "line": 464
+    },
+    {
+      "file": "src/quest-journal.js",
+      "kind": "realtime",
+      "line": 464
+    },
+    {
+      "file": "src/recruitment.js",
+      "kind": "timeout",
+      "line": 70
+    },
+    {
+      "file": "src/recruitment.js",
+      "kind": "timeout",
+      "line": 77
+    },
+    {
+      "file": "src/recruitment.js",
+      "kind": "timeout",
+      "line": 195
+    },
+    {
+      "file": "src/recruitment.js",
+      "kind": "timeout",
+      "line": 288
+    },
+    {
+      "file": "src/recruitment.js",
+      "kind": "realtime",
+      "line": 75
+    },
+    {
+      "file": "src/recruitment.js",
+      "kind": "realtime",
+      "line": 78
+    },
+    {
+      "file": "src/recruitment.js",
+      "kind": "realtime",
+      "line": 86
+    },
+    {
+      "file": "src/request-tools.js",
+      "kind": "timeout",
+      "line": 18
+    },
+    {
+      "file": "src/salary.js",
+      "kind": "interval",
+      "line": 169
+    },
+    {
+      "file": "src/salary.js",
+      "kind": "timeout",
+      "line": 56
+    },
+    {
+      "file": "src/salary.js",
+      "kind": "timeout",
+      "line": 77
+    },
+    {
+      "file": "src/synthesis.js",
+      "kind": "timeout",
+      "line": 92
+    },
+    {
+      "file": "src/task-manager.js",
+      "kind": "timeout",
+      "line": 152
+    },
+    {
+      "file": "src/task-manager.js",
+      "kind": "timeout",
+      "line": 748
+    },
+    {
+      "file": "src/task-manager.js",
+      "kind": "timeout",
+      "line": 766
+    },
+    {
+      "file": "src/task-manager.js",
+      "kind": "timeout",
+      "line": 767
+    },
+    {
+      "file": "src/task-manager.js",
+      "kind": "timeout",
+      "line": 805
+    },
+    {
+      "file": "src/task-manager.js",
+      "kind": "timeout",
+      "line": 814
+    },
+    {
+      "file": "src/task-manager.js",
+      "kind": "timeout",
+      "line": 828
+    },
+    {
+      "file": "src/task-manager.js",
+      "kind": "realtime",
+      "line": 793
+    },
+    {
+      "file": "src/task-manager.js",
+      "kind": "realtime",
+      "line": 797
+    },
+    {
+      "file": "src/task-manager.js",
+      "kind": "realtime",
+      "line": 800
+    },
+    {
+      "file": "src/work-schedules.js",
+      "kind": "timeout",
+      "line": 214
+    }
+  ]
+}

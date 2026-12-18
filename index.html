@@ -1013,6 +1013,7 @@ function employeeOnboardingProgress(e){
  return {done,percent:Math.round(done/steps.length*100),data};
 }
 window.ccEmployeeOnboardingProgress=employeeOnboardingProgress;
+window.crmIsActiveEmployee=isActiveEmployee;
 function renderOnboarding(){
  const active=activeEmployees();
  $("#onboardingTable").innerHTML=active.map(e=>{
