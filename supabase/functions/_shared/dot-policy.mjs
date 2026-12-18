@@ -7,11 +7,21 @@ export const DOT_SCOPES = Object.freeze([
   "alerts.publish",
   "signals.read",
   "followups.read",
+  "analytics.read",
+  "analytics.quality.read",
+  "analytics.people.read",
 ]);
 
 export function hasDotScope(identity, scope) {
   return Boolean(identity && identity.enabled === true && identity.revoked_at == null &&
     DOT_SCOPES.includes(scope) && Array.isArray(identity.scopes) && identity.scopes.includes(scope));
+}
+
+// The caller ID must come from verified Auth, never from the request body.
+export function dotAnalyticsAccess(identity, callerId) {
+  if (!callerId || identity?.auth_user_id !== callerId || !hasDotScope(identity, "analytics.read")) return null;
+  return { quality: hasDotScope(identity, "analytics.quality.read"),
+    people: hasDotScope(identity, "analytics.people.read") };
 }
 
 export function validPeriod(from, to, maxDays = 31) {

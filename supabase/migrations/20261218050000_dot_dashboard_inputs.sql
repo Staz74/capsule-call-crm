@@ -16,7 +16,7 @@ begin
     cross join lateral jsonb_array_elements(case when jsonb_typeof(s.payload)='array' then s.payload else '[]'::jsonb end) x
   ), people as (
     select state_key, jsonb_build_object(
-      'id',v->'id','role',v->'role','occupation',v->'occupation',
+      'id',v->'id','name',left(coalesce(v->>'name',''),120),'role',v->'role','occupation',v->'occupation',
       'date',v->'date','archivedAt',v->'archivedAt',
       'brokerlinkEmail',case when nullif(btrim(coalesce(v->>'brokerlinkEmail',v->>'brokerlink_email','')),'') is not null
         then md5(lower(btrim(coalesce(nullif(v->>'brokerlinkEmail',''),v->>'brokerlink_email')))) end

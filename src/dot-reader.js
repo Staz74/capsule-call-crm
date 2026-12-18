@@ -297,6 +297,17 @@
     event.preventDefault();
     await readPeriod({ from: document.getElementById("from").value, to: document.getElementById("to").value }, document.getElementById("readButton"));
   });
+  document.getElementById("readDashboard").addEventListener("click", async event => {
+    const button=event.currentTarget, result=document.getElementById("dashboardResult");
+    result.hidden=true; result.textContent=""; button.disabled=true;
+    try {
+      const data=await dotAction("dot-analytics",{
+        from:document.getElementById("from").value,to:document.getElementById("to").value
+      });
+      result.textContent=JSON.stringify(data,null,2); result.hidden=false;
+    } catch(error) { setStatus(error.message,"error"); }
+    finally { button.disabled=false; }
+  });
   document.getElementById("logoutButton").addEventListener("click", async () => {
     const session = readSession();
     if (session) {
@@ -308,6 +319,8 @@
       } catch { /* The local session is cleared even if remote revocation is unavailable. */ }
     }
     clearSession();
+    document.getElementById("dashboardResult").textContent="";
+    document.getElementById("dashboardResult").hidden=true;
     document.getElementById("metricResult").hidden = true;
     document.getElementById("loginForm").reset();
     setView(false);

@@ -18,7 +18,9 @@ test("Dot uses explicit, revocable scopes and receives no payroll scope", () => 
   assert.equal(hasDotScope(active, "threads.reply"), false);
   assert.equal(hasDotScope({ ...active, enabled: false }, "metrics.read"), false);
   assert.equal(hasDotScope({ ...active, revoked_at: new Date().toISOString() }, "metrics.read"), false);
-  assert.deepEqual(DOT_SCOPES, ["metrics.lpp.read", "metrics.read", "threads.publish", "threads.read", "threads.reply", "alerts.publish", "signals.read", "followups.read"]);
+  assert.deepEqual(DOT_SCOPES, ["metrics.lpp.read", "metrics.read", "threads.publish", "threads.read", "threads.reply", "alerts.publish", "signals.read", "followups.read",
+    "analytics.read", "analytics.quality.read", "analytics.people.read"]);
+  assert.equal(hasDotScope(active, "analytics.read"), false);
   assert.equal(DOT_SCOPES.some(scope => /salary|payroll/i.test(scope)), false);
 });
 

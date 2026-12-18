@@ -21,7 +21,7 @@
   </style>
   <script defer src="./src/supabase-config.js"></script>
   <script defer src="./src/dot-reader-operations.js?v=1"></script>
-  <script defer src="./src/dot-reader.js?v=20261217-author"></script>
+  <script defer src="./src/dot-reader.js?v=20261218-analytics"></script>
 </head>
 <body>
   <main>
@@ -42,6 +42,8 @@
         <form id="periodForm"><div class="row"><div><label for="from">Du</label><input id="from" type="date" required></div><div><label for="to">Au</label><input id="to" type="date" required></div></div>
           <div class="actions"><button class="primary" id="readButton" type="submit">Lire les données</button><span class="muted" style="margin:0;font-size:12px">Lecture agrégée · accès révocable</span></div>
         </form>
+        <div class="actions"><button id="readDashboard" type="button">Lire les statistiques de pilotage</button></div>
+        <pre id="dashboardResult" hidden aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
         <div id="metricResult" hidden aria-live="polite">
           <div class="metric"><div><b>Résultat sur la période</b><small id="availability"></small></div><strong id="presenceValue">—</strong></div>
           <div class="meta"><div><b>RDV honorés / dénominateur</b><span id="volume">—</span></div><div><b>Total de lignes LPP</b><span id="records">—</span></div><div><b>Données actualisées</b><span id="freshness">Indisponible</span></div><div><b>Lecture exécutée</b><span id="generated">—</span></div></div>

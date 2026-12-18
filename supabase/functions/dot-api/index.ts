@@ -1,10 +1,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
 import { analyzeAppointments } from "../_shared/brokerlink-analytics.mjs";
-import { canExposeReplyControl, hasDotScope, isSafeRelatedPath, safeStateMetricsShape, validIdempotencyKey, validMetricSummary, validPeriod, validShortText } from "../_shared/dot-policy.mjs";
+import { canExposeReplyControl, dotAnalyticsAccess, hasDotScope, isSafeRelatedPath, safeStateMetricsShape, validIdempotencyKey, validMetricSummary, validPeriod, validShortText } from "../_shared/dot-policy.mjs";
 import { drainWakes, wakeConfig } from "../_shared/dot-wake.mjs";
 import { classifyDotQuestion, DOT_REFUSAL, topicAllowed, dotAuthorIdentity } from "../_shared/dot-operations.mjs";
-import { compareDashboard, dashboardProjection, previousPeriod } from "../_shared/dashboard-analytics.mjs";
+import { compareDashboard, dashboardProjection, previousPeriod, selectDashboardScope, restrictDashboardPeriod } from "../_shared/dashboard-analytics.mjs";
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 const statusError = (message: string, status = 400) => Object.assign(new Error(message), { status, publicMessage: true });
@@ -213,7 +213,8 @@ async function appointmentMetrics(admin: any, from: string, to: string) {
 
 // Read-only, aggregate projection for an authenticated, authorized admin's CRM question.
 // Raw source fields never leave the Edge Function.
-async function dashboardPeriod(admin: any, from: string, to: string, state: any, includeQuality: boolean) {
+async function dashboardPeriod(admin: any, from: string, to: string, state: any, access: any, selection: any) {
+  const includeQuality=access.quality===true;
   const [general,internal] = await Promise.all([
     admin.rpc("crm_brokerlink_appointment_kpis",{p_from:from,p_to:to}),
     admin.rpc("crm_brokerlink_internal_counselor_kpis",{p_from:from,p_to:to})
@@ -222,41 +223,51 @@ async function dashboardPeriod(admin: any, from: string, to: string, state: any,
   const details:any[] = [];
   let complete=true;
   for (let offset=0;includeQuality && offset<10000;offset+=1000) {
-    const {data,error}=await admin.from("crm_brokerlink_appointments")
+    let query=admin.from("crm_brokerlink_appointments")
       .select("id:brokerlink_appointment_id,date:appointment_date,time:appointment_time,status:status_value,received:feedback_received,contact:feedback_contact,argumentation:feedback_argumentation,result:feedback_result,reason:feedback_non_signature_reason,source:feedback_details->>source,motif:feedback_details->>motif,precision:feedback_details->>impossible_precision")
-      .eq("campaign","LPP").gte("appointment_date",from).lte("appointment_date",to)
-      .order("appointment_date").order("brokerlink_appointment_id").range(offset,offset+999);
+      .eq("campaign","LPP").gte("appointment_date",from).lte("appointment_date",to);
+    if (selection.callerId) query=query.eq("caller_employee_id",selection.callerId);
+    if (selection.counselorId) query=query.eq("counselor_employee_id",selection.counselorId);
+    const {data,error}=await query.order("appointment_date").order("brokerlink_appointment_id").range(offset,offset+999);
     if (error) throw statusError("Détail analytique indisponible.",503);
-    details.push(...(data||[]));
+    details.push(...(data||[]).filter((row:any)=>!selection.source ||
+      (["interne","partenaire"].includes(row.source)?row.source:"unknown")===selection.source));
     if ((data||[]).length<1000) break;
     if (offset===9000) complete=false;
   }
-  const result:any=dashboardProjection({from,to,rows:general.data||[],internalRows:internal.data||[],
+  const rows=(general.data||[]).filter((r:any)=>!selection.callerId || r.row_type==="sync" || String(r.employee_id)===selection.callerId);
+  const internalRows=(internal.data||[]).filter((r:any)=>!selection.counselorId || r.row_type==="sync" || String(r.employee_id)===selection.counselorId);
+  const result:any=dashboardProjection({from,to,rows,internalRows,
     appointments:complete?details:null,employees:state.employees||[],archived:state.archived||[],
     reviews:state.reviews||[],daily:state.daily||[],
-    dailyUpdatedAt:state.dailyUpdatedAt||null,includeCounselors:true});
+    dailyUpdatedAt:state.dailyUpdatedAt||null,includeCounselors:access.people===true});
   if (!includeQuality) {
     delete result.offTargetBySource;
     delete result.metrics.qualityReviewValidation;
     delete result.metrics.debriefCoverage;
     delete result.coverage.unmatchedQuality;
   }
-  return result;
+  return restrictDashboardPeriod(result,selection);
 }
 
-async function dashboardContext(admin:any, body:Record<string,unknown>, profileId:string) {
+async function dashboardContext(admin:any, body:Record<string,unknown>, access:any) {
   const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const shift=(n:number)=>new Date(Date.parse(today+"T00:00:00Z")+n*86400000).toISOString().slice(0,10);
   const {from,to}=body.from==null && body.to==null ? {from:shift(-7),to:shift(-1)} : dateRange(body);
   const previous=previousPeriod(from,to);
-  const [{data,error},{data:qualityAllowed,error:qualityError}]=await Promise.all([
-    admin.rpc("crm_dot_dashboard_inputs",{p_from:previous.from,p_to:to}),
-    admin.rpc("crm_dot_recipient_allowed",{p_profile:profileId,p_topic:"quality",p_mode:"read"})
-  ]);
+  const {data,error}=await admin.rpc("crm_dot_dashboard_inputs",{p_from:previous.from,p_to:to});
   if(error) throw statusError("Sources analytiques indisponibles.",503);
-  const includeQuality=!qualityError && qualityAllowed===true;
-  const [current,prior]=await Promise.all([dashboardPeriod(admin,from,to,data,includeQuality),dashboardPeriod(admin,previous.from,previous.to,data,includeQuality)]);
+  let scoped:any;
+  try { scoped=selectDashboardScope(data,{callerId:body.callerId,counselorId:body.counselorId,source:body.source},access); }
+  catch(error) {
+    const code=error instanceof Error?error.message:"invalid_id";
+    if(code==="people_denied" || code==="quality_denied") throw statusError("Périmètre refusé.",403);
+    throw statusError("Filtre individuel invalide ou indisponible.",422);
+  }
+  const [current,prior]=await Promise.all([dashboardPeriod(admin,from,to,scoped.state,access,scoped.selection),
+    dashboardPeriod(admin,previous.from,previous.to,scoped.state,access,scoped.selection)]);
   return {version:"dashboard-v1",current,previous:prior,changes:compareDashboard(current,prior),generatedAt:new Date().toISOString(),
+    selection:scoped.selection,
     comparison:"Comparer uniquement les mesures disponibles et de même définition. Le statut signé est daté au RDV, pas à la signature."};
 }
 
@@ -375,6 +386,16 @@ Deno.serve(async (request: Request) => {
     if (identityError) throw statusError("Identité Dot indisponible.", 503);
     const isDot = Boolean(identity && identity.enabled && identity.revoked_at == null && identity.auth_user_id === userId);
 
+    // Service-only aggregate read. No CRM thread, author, or message is required.
+    if (body.action === "dot-analytics") {
+      const access=dotAnalyticsAccess(identity,userId);
+      if (!isDot || !access) throw statusError("Lecture analytique refusée.",403);
+      if (Object.keys(body).some(key=>!["action","from","to","callerId","counselorId","source"].includes(key)))
+        throw statusError("Filtre analytique invalide.",422);
+      const period=dateRange(body);
+      return json(request,await dashboardContext(admin,{...period,callerId:body.callerId,counselorId:body.counselorId,source:body.source},access));
+    }
+
     if (body.action === "metrics-lpp") {
       if (!isDot || !hasDotScope(identity, "metrics.lpp.read")) throw statusError("Accès aux statistiques de présence LPP refusé.", 403);
       const { from, to } = dateRange(body);
@@ -452,7 +473,10 @@ Deno.serve(async (request: Request) => {
         if (access?.role_at_grant!=="admin" || !topicAllowed("performance",access?.topics) ||
             !["performance","transformation","validation","off_target"].includes(body.topic))
           throw statusError("Projection hors périmètre refusée.",403);
-        return json(request,{topic:body.topic,context:await dashboardContext(admin,body,source.sender_auth_user_id)});
+          const {data:qualityAllowed,error:qualityError}=await admin.rpc("crm_dot_recipient_allowed",{
+            p_profile:source.sender_auth_user_id,p_topic:"quality",p_mode:"read"});
+          return json(request,{topic:body.topic,context:await dashboardContext(admin,body,{
+            quality:!qualityError && qualityAllowed===true,people:true})});
       }
       return json(request,{topic:body.topic,context:data});
     }

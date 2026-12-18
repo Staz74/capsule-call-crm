@@ -11,19 +11,81 @@ const rate = (n,d,reason = null) => ({
   ...(reason ? {reason} : d ? {} : {reason:"Dénominateur nul."})
 });
 
+// Only one dimension can be selected. The underlying daily aggregates do not
+// support a caller × counselor intersection.
+export function selectDashboardScope(state, selection, access) {
+  const {callerId=null,counselorId=null,source=null}=selection;
+  if (source!==null && !["interne","partenaire","unknown"].includes(source)) throw new Error("invalid_source");
+  if (source!==null && !access?.quality) throw new Error("quality_denied");
+  for (const value of [callerId,counselorId]) {
+    if (value!==null && (typeof value!=="string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(value)))
+      throw new Error("invalid_id");
+  }
+  if (callerId===null && counselorId===null) return {state,selection:{callerId:null,counselorId:null,source}};
+  if (!access?.people) throw new Error("people_denied");
+  if (callerId && counselorId) throw new Error("intersection_unsupported");
+  const id=callerId||counselorId;
+  if (typeof id!=="string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error("invalid_id");
+  const all=[...(state.employees||[]),...(state.archived||[])];
+  const person=all.find(e=>String(e.id)===id);
+  const counselor=person?.occupation==="conseiller";
+  const caller=person?.occupation==="teleprospection" || /^Appointment setter/i.test(String(person?.role||""));
+  if (!person || (callerId && !caller) || (counselorId && !counselor)) throw new Error("unknown_person");
+  if (callerId) {
+    const address=email(person);
+    return {selection:{callerId,counselorId:null,source},state:{...state,
+      employees:(state.employees||[]).filter(e=>String(e.id)===id),
+      archived:(state.archived||[]).filter(e=>String(e.id)===id),
+      daily:(state.daily||[]).filter(r=>String(r.brokerlink_email||r.email||"").toLowerCase()===address),
+      reviews:(state.reviews||[]).filter(r=>String(r.employeeId??r.collaboratorId)===id)}};
+  }
+  return {selection:{callerId:null,counselorId,source},state};
+}
+
+export function restrictDashboardPeriod(result, selection) {
+  const unavailable={available:false,value:null,reason:"Croisement indisponible pour ce périmètre."};
+  if (selection.callerId) {
+    result.metrics.counselorTransformation=unavailable;
+    delete result.counselors;
+  }
+  if (selection.counselorId) {
+    for (const key of Object.keys(result.metrics)) {
+      if (!["counselorTransformation","debriefCoverage"].includes(key)) result.metrics[key]=unavailable;
+    }
+    result.coverage={};
+    if (result.counselors) result.counselors=result.counselors.filter(c=>c.employeeId===selection.counselorId);
+  }
+  if (selection.source) {
+    for (const key of Object.keys(result.metrics)) {
+      if (key!=="debriefCoverage") result.metrics[key]=unavailable;
+    }
+    if (result.offTargetBySource) result.offTargetBySource={[selection.source]:result.offTargetBySource[selection.source]};
+    delete result.counselors;
+    result.coverage={};
+  }
+  return result;
+}
+
 export function previousPeriod(from,to) {
   const a = Date.parse(from+"T00:00:00Z"), b = Date.parse(to+"T00:00:00Z"), span = b-a+86400000;
   return {from:new Date(a-span).toISOString().slice(0,10),to:new Date(a-86400000).toISOString().slice(0,10)};
 }
 
 export function compareDashboard(current,previous) {
-  return Object.fromEntries(Object.entries(current.metrics).map(([key,a])=>{
+  const changes=Object.fromEntries(Object.entries(current.metrics).map(([key,a])=>{
     const b=previous.metrics[key];
     return [key,{available:!!a.available&&!!b?.available,
       change:a.available&&b?.available?a.value-b.value:null,
       unit:["presence","signedPerHonored","counselorTransformation","debriefCoverage","validation","qualityReviewValidation"].includes(key)
         ?"points de pourcentage":"volume"}];
   }));
+  if (current.offTargetBySource && previous.offTargetBySource) {
+    changes.offTargetBySource=Object.fromEntries(Object.entries(current.offTargetBySource).map(([key,a])=>{
+      const b=previous.offTargetBySource[key], available=!!a.rate.available && !!b?.rate.available;
+      return [key,{available,change:available?a.rate.value-b.rate.value:null,unit:"points de pourcentage"}];
+    }));
+  }
+  return changes;
 }
 
 /** @param {any} options */
@@ -79,7 +141,7 @@ export function dashboardProjection({from,to,rows=[],internalRows=[],appointment
     const group=facts.filter(f=>f.honored && (["interne","partenaire"].includes(f.source)?f.source:"unknown")===source);
     const known=group.filter(f=>f.reason==="impossible"||knownMotifs.has(f.motif));
     const off=known.filter(f=>f.reason==="impossible"||f.motif==="hors_cible").length;
-    return [source,{total:group.length,known:known.length,coverage:group.length?known.length/group.length:null,
+    return [source,{total:appointments===null?null:group.length,known:appointments===null?null:known.length,coverage:group.length?known.length/group.length:null,
       rate:rate(off,known.length,appointments===null?"Source détaillée indisponible.":null)}];
   }));
   const due=facts.filter(f=>f.dueForFeedback), knownFeedback=due.filter(f=>f.feedbackKnown);
@@ -101,7 +163,8 @@ export function dashboardProjection({from,to,rows=[],internalRows=[],appointment
   const reviewRejected=reviewed.filter(r=>["invalid","refused","rejected"].includes(String(r.status||"").toLowerCase())).length;
   const counselors=includeCounselors ? counselorRows.filter(r=>r.row_type==="counselor" &&
     [...employees,...archived].some(e=>String(e.id)===String(r.employee_id) && isCounselor(e)))
-    .map(r=>({employeeId:String(r.employee_id),honored:counselorComplete?Number(r.honored||0):null,
+    .map(r=>({employeeId:String(r.employee_id),name:String([...employees,...archived].find(e=>String(e.id)===String(r.employee_id))?.name||""),
+      honored:counselorComplete?Number(r.honored||0):null,
       signed:counselorComplete?Number(r.signed||0):null,noShow:counselorComplete?Number(r.no_show||0):null,
       transformation:rate(Number(r.feedback_summary?.eligibleSigned||0),Number(r.feedback_summary?.eligibleArgumented||0),
         counselorComplete?null:"Rattachement ou débrief conseiller incomplet.")})) : undefined;
@@ -118,6 +181,7 @@ export function dashboardProjection({from,to,rows=[],internalRows=[],appointment
       debriefCoverage:rate(knownFeedback.filter(f=>f.usable).length,knownFeedback.length,appointments===null?"Source détaillée indisponible.":null),
       qualityReviewValidation:rate(reviewValid,reviewValid+reviewRejected,reviewValid+reviewRejected?null:"Contrôles qualité absents."),
       validation:rate(0,0,"Compteurs internes validés et refusés indisponibles."),
+      attendance:rate(0,0,"Planning et pointages non vérifiés dans cette projection."),
       signatureDate:count(null,"signatures","Date de signature distincte absente de la source disponible.")
     },
     offTargetBySource:bySource,...(counselors?{counselors}:{}),
