@@ -183,7 +183,7 @@
   function modalShell(title,body,buttons=""){
     let modal=$("#ccTaskManagerModal");
     if(!modal||modal.style.display!=="flex")lastTaskTrigger=document.activeElement;
-    if(!modal){modal=document.createElement("div");modal.id="ccTaskManagerModal";modal.className="cc-manager-modal";modal.addEventListener("click",event=>{if(event.target===modal||event.target.closest("[data-task-close]")){modal.style.display="none";modal.innerHTML="";lastTaskTrigger?.focus?.();lastTaskTrigger=null}});document.body.append(modal)}
+    if(!modal){modal=document.createElement("div");modal.id="ccTaskManagerModal";modal.className="cc-manager-modal";modal.addEventListener("click",event=>{if(event.target.closest("[data-task-close]")){modal.style.display="none";modal.innerHTML="";lastTaskTrigger?.focus?.();lastTaskTrigger=null}});document.body.append(modal)}
     modal.onclick=null;
     modal.innerHTML=`<section class="cc-manager-dialog" role="dialog" aria-modal="true"><header><div><small>GESTIONNAIRE DE TÂCHES</small><h2>${esc(title)}</h2></div><button type="button" data-task-close aria-label="Fermer">✕</button></header><div class="cc-manager-dialog-body">${body}</div>${buttons?`<footer>${buttons}</footer>`:""}</section>`;
     modal.style.display="flex";$(".cc-manager-dialog>header button",modal)?.focus();return modal;
@@ -351,6 +351,9 @@
       linkedRecordMarkup=`<section class="cc-manager-brokerlink"><h3>${label}</h3><p><b>${esc(title)}</b> · ${esc(record?.date||record?.meetingDate||"")}</p><p>Référence conservée : ${esc(task.related_entity_id)}. Les données restent dans leur module d’origine.</p></section>`;
     }
     let controlMarkup="";
+    if(task.related_entity_type==="dot_alert" && task.metadata?.dot_thread_id){
+      linkedRecordMarkup=`<section class="cc-manager-brokerlink"><h3>Alerte Dot associée</h3><p>Vérifie les cas indiqués dans le fil privé.</p><button type="button" class="btn" data-open-dot-thread>Ouvrir l’alerte</button></section>`;
+    }
     const individualControl=String(task.source_key||"").startsWith("training-effectiveness:") && String(task.source_key).split(":").length>2;
     if(individualControl){
       const follow=task.metadata?.dot_followup||{},employee=String(follow.participants?.[0]||"");
@@ -375,6 +378,11 @@
     const modal=modalShell(task.title,body,buttons);
     $("#ccManagerCommentForm",modal).addEventListener("submit",async event=>{event.preventDefault();const text=String(new FormData(event.currentTarget).get("comment")||"").trim();if(!text)return;try{await addEvent(task.id,"comment",text);await openTaskDetail(id)}catch(error){setNotice(error.message,true)}});
     modal.onclick=async event=>{
+      if(event.target.closest("[data-open-dot-thread]")){
+        modal.style.display="none";
+        window.dispatchEvent(new CustomEvent("cc:dot-open-thread",{detail:{threadId:task.metadata.dot_thread_id}}));
+        return;
+      }
       const markAppointment=event.target.closest("[data-mark-appointment]");
       if(markAppointment){const appointmentId=String(markAppointment.dataset.markAppointment);try{await addEvent(task.id,"checklist",task.related_entity_type==="brokerlink_suspect_group"?"Débriefing suspect analysé.":"Feedback Brokerlink consulté.",{appointment_id:appointmentId});if(task.status==="todo")await updateTask(task,{status:"in_progress"},"status","Contrôle commencé.");await fetchTasks();await openTaskDetail(id)}catch(error){setNotice(error.message,true)}return}
       const flagAppointment=event.target.closest("[data-flag-appointment]");
@@ -436,6 +444,12 @@
     const task=tasks.find(item=>String(item.legacyOriginalId)===String(id));
     if(task&&$("#screen-tasks.active"))openDailyQualityTask(task);
   };
+  async function linkExistingTraining(questId,trainingId){
+    const {error}=await supabase().from("crm_quest_links").insert({
+      quest_id:questId,link_type:"training",source_id:String(trainingId),created_by:profile().id
+    });
+    if(error&&error.code!=="23505")throw error;
+  }
   async function ensureQualityTrainingTasks({questId,caseId,key,label},attempt=0){
     if(!questId||!caseId||!key||!supabase())return;
     const [{data:people,error:peopleError},{data:library,error:libraryError}]=await Promise.all([
@@ -448,6 +462,8 @@
     const owner=named.length===1?named[0]:trainers.length===1?trainers[0]:null;
     if(!owner)throw new Error("Aucun responsable formation actif n’est disponible pour cette quête.");
     const matching=(library||[]).filter(item=>!item.archived_at&&item.validated_at&&(item.taxonomy_keys||[]).includes(key));
+    if(matching.length===1)await linkExistingTraining(questId,matching[0].id);
+
     for(const phase of matching.length?["deliver"]:["create","deliver"]){
       const sourceKey=`quality-training:${questId}:${phase}`;
       const {data:existing,error:readError}=await supabase().from("crm_manager_tasks").select("*").eq("source_key",sourceKey).maybeSingle();
@@ -464,7 +480,7 @@
         creator_id:profile().id,assigned_to_profile_id:owner.profile_id,assigned_to_role:owner.role,participant_ids:[],
         status:"todo",priority:"normal",origin:"Formation",related_entity_type:"quality_training",
         related_entity_id:String(questId),quest_id:questId,source_key:sourceKey,
-        metadata:{phase,taxonomy_key:key,case_ids:[String(caseId)],library_ids:matching.map(item=>item.id)}
+        metadata:{phase,taxonomy_key:key,case_ids:[String(caseId)],library_ids:matching.map(item=>item.id),selected_library_id:matching.length===1?matching[0].id:null}
       });
       if(error?.code==="23505"){
         if(attempt>=3)throw new Error("Le suivi de formation a été modifié simultanément. Réessayez.");
@@ -475,6 +491,20 @@
     await fetchTasks(true);
   }
   window.ccEnsureQualityTrainingTasks=ensureQualityTrainingTasks;
+  window.ccReconcileQualityTrainingTasks=async keys=>{
+    if(!Array.isArray(keys)||!keys.length||!supabase())return;
+    const {data:library,error:le}=await supabase().from("crm_training_library").select("id,taxonomy_keys,archived_at");if(le)throw le;
+    const {data:rows,error:te}=await supabase().from("crm_manager_tasks").select("*").like("source_key","quality-training:%").in("status",["todo","in_progress"]);if(te)throw te;
+    for(const task of rows||[]){
+      const key=task.metadata?.taxonomy_key;if(!keys.includes(key))continue;
+      const matches=(library||[]).filter(x=>!x.archived_at&&(x.taxonomy_keys||[]).includes(key)).map(x=>x.id);
+      if(!matches.length)continue;
+      if(matches.length===1&&task.quest_id)await linkExistingTraining(task.quest_id,matches[0]);
+      const metadata={...task.metadata,library_ids:matches,selected_library_id:matches.length===1?matches[0]:null};
+      if(task.metadata?.phase==="create")await updateTask(task,{status:"cancelled",cancelled_reason:"Formation existante associée à la problématique.",metadata},"cancelled","Préparation remplacée par une formation existante.");
+      else if(task.metadata?.phase==="deliver")await updateTask(task,{metadata},"status","Formation existante associée.");
+    }
+  };
   async function openQualityTrainingTask(task){
     const phase=task.metadata?.phase,key=task.metadata?.taxonomy_key;
     const {data,error}=await supabase().from("crm_training_library").select("id,title,taxonomy_keys,archived_at,validated_at");
@@ -583,41 +613,10 @@
     if(!session.actualDate||dueDate<=session.actualDate||!["presence","off_target","validation","transformation"].includes(session.followupIndicator))throw new Error("Date ou indicateur de contrôle invalide.");
     const participants=[...new Set((session.presentEmployeeIds||[]).map(String))].filter(id=>(session.employeeIds||[]).map(String).includes(id));
     if(!participants.length)throw new Error("Aucun participant présent à contrôler.");
-    const baseKey="training-effectiveness:"+session.id;
-    const {data:legacy,error:legacyError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",baseKey).maybeSingle();
-    if(legacyError)throw legacyError;
-    // Existing shared follow-ups retain their history; do not duplicate them.
-    if(legacy?.id)return [legacy.id];
-    const {data:assignees,error:assigneeError}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});if(assigneeError)throw assigneeError;
-    const coaches=(assignees||[]).filter(p=>p.role==="chef_plateau");
-    if(coaches.length!==1)throw new Error("Responsable des écoutes à préciser.");
-    const owner=coaches[0],current=profile();
-    let linkedCases=[];
-    if(session.caseIds?.length){
-      const {data,error}=await supabase().from("crm_quality_problem_cases").select("id,employee_id,quest_id").in("id",session.caseIds);
-      if(error)throw error;linkedCases=data||[];
-    }
-    const ids=[];
-    for(const employeeId of participants){
-      const sourceKey=baseKey+":"+employeeId;
-      const {data:existing,error:readError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();
-      if(readError)throw readError;if(existing?.id){ids.push(existing.id);continue}
-      const own=linkedCases.filter(c=>String(c.employee_id)===employeeId);
-      const payload={task_type:"operations",title:"Vérifier l’efficacité · "+(session.title||"Formation"),
-        description:"Documenter le comportement observé pour ce participant après la formation.",
-        creator_id:current.id,assigned_to_profile_id:owner.profile_id,assigned_to_role:owner.role,
-        participant_ids:[],due_at:dueDate,priority:"normal",status:"todo",origin:"Formation",
-        related_entity_type:"training",related_entity_id:String(session.id),quest_id:own[0]?.quest_id||session.questId||null,source_key:sourceKey,
-        metadata:{case_ids:own.map(c=>c.id),problem_key:session.problemKey||null,
-          dot_followup:{actualDate:session.actualDate,indicator:session.followupIndicator,participants:[employeeId],trainingId:session.libraryId||null,reason:session.problemKey||"session"}}};
-      const {data,error}=await supabase().from("crm_manager_tasks").insert(payload).select("id").single();
-      if(error?.code==="23505"){
-        const {data:retry,error:retryError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).single();
-        if(retryError)throw retryError;ids.push(retry.id);continue;
-      }
-      if(error)throw error;ids.push(data.id);
-    }
-    await fetchTasks();return ids;
+    const {error}=await supabase().rpc("crm_training_create_controls",{p_session:String(session.id)});
+    if(error)throw error;
+    await fetchTasks();
+
   }
   window.ccCreateTrainingPreparationTask=createTrainingPreparationTask;
   window.ccCompleteTrainingPreparationTask=completeTrainingPreparationTask;
@@ -731,6 +730,7 @@
         .cc-task-manager-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:10px 13px;border:1px solid #493b3e;border-radius:12px;background:#272122;color:#f3e7e8;font:12px Inter,Segoe UI,sans-serif}
         .cc-task-manager-toolbar label{display:flex;align-items:center;gap:8px;font-weight:700}.cc-task-manager-toolbar select{padding:7px 10px;border:1px solid #59484c;border-radius:8px;background:#33282b;color:#f5e9eb;font:inherit;color-scheme:dark}
         .cc-task-manager-sync{color:#cbb8bb}.cc-task-manager-notice{margin:0 0 12px;padding:11px 13px;border:1px solid #785e38;border-radius:10px;background:#342b20;color:#f5d591;font-size:12px}.cc-task-manager-notice.error{border-color:#79424a;background:#382428;color:#ffbbc2}
+        #taskBoard .cc-manager-task-card.dot-quality{border-left-color:#a68af0}#taskBoard .cc-dot-quality-badge{display:inline-block;color:#d3bfff;background:#38294d;border:1px solid #68528e;border-radius:20px;padding:2px 8px;font-size:11px;margin:4px 0}
         #taskBoard .cc-manager-task-card{position:relative;margin:0 0 8px;padding:11px;border:1px solid #55474a;border-left:4px solid #d99da9;border-radius:11px;background:linear-gradient(140deg,rgba(236,190,198,.09),rgba(31,27,28,.98) 76%);color:#f5e9eb;font-family:Inter,Segoe UI,sans-serif}
         #taskBoard .cc-manager-task-card.late{border-color:#8b4249;border-left-color:#f17c86;background:linear-gradient(130deg,rgba(176,54,64,.2),rgba(31,27,28,.98) 80%)}#taskBoard .cc-manager-task-card.done{border-left-color:#4aa678}#taskBoard .cc-manager-task-card.cancelled{opacity:.65;border-left-color:#81777a}
         .cc-manager-task-top,.cc-manager-task-meta,.cc-manager-task-bottom{display:flex;justify-content:space-between;align-items:center;gap:8px}.cc-manager-task-top{margin-bottom:6px}.cc-manager-task-kind{color:#f1c6ce;font-size:9px;font-weight:850;letter-spacing:.08em;text-transform:uppercase}.cc-manager-task-priority{font-size:10px;color:#d4c7c9}.cc-manager-task-priority.p-urgent,.cc-manager-task-priority.p-high{color:#ff9ca5;font-weight:800}
@@ -755,7 +755,7 @@
     });
     document.addEventListener("keydown",event=>{
       const modal=$("#ccTaskManagerModal");if(!modal||modal.style.display!=="flex")return;
-      if(event.key==="Escape"){modal.style.display="none";modal.innerHTML="";lastTaskTrigger?.focus?.();lastTaskTrigger=null;return}
+      if(event.key==="Escape"){event.preventDefault();return}
       if(event.key==="Tab"){
         const focusable=[...modal.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(item=>item.offsetParent!==null);
         if(!focusable.length)return;const first=focusable[0],last=focusable[focusable.length-1];

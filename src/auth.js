@@ -56,7 +56,14 @@
   let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false, liveCollaboratorPollRunning = false, liveRealtimeConnected = false, liveCollaboratorLastPollAt = 0;
   const liveCollaboratorRefreshKeys = new Set();
   const liveStateVersions = new Map();
-  const queues = new Map(), cloudBase = new Map();
+  // Keep the server baseline independent from mutable UI records.
+  class CloudSnapshotMap extends Map {
+    set(key, value) {
+      const snapshot = value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+      return super.set(key, snapshot);
+    }
+  }
+  const queues = new Map(), cloudBase = new CloudSnapshotMap();
   const $ = (id) => document.getElementById(id);
   // Dynamic agenda modules store their own shared arrays in localStorage. Make
   // those keys part of the central state reader so every view and sync hook sees them.
@@ -403,11 +410,7 @@
           remote.delete(key);
           cloudBase.delete(key);
         } else {
-          const { data, error } = await client.rpc("crm_merge_state", {
-            p_state_key: key,
-            p_base: entry.base ?? null,
-            p_next: entry.payload
-          });
+          const { data, error } = await mergeStateRequest(key, entry.base ?? null, entry.payload);
           if (error) throw error;
           const merged = data ?? entry.payload;
           remote.set(key, merged);
@@ -424,7 +427,17 @@
     return allRestored;
   }
 
-  function performCloudSave(key, payload, pendingUserId) {
+  async function mergeStateRequest(key, base, payload, compact = false) {
+    if (key === "employees") {
+      return await client.rpc("crm_merge_employees", { p_base: base, p_next: payload });
+    }
+    return await client.rpc("crm_merge_state", {
+      p_state_key: key, p_base: base,
+      p_next: compact ? { __capsule_crm_merge_request: "v1", payload } : payload
+    });
+  }
+
+  function performCloudSave(key, payload, pendingUserId, queuedBase) {
     let pendingSaved = false;
     const prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(async () => {
@@ -435,11 +448,8 @@
         }
         return;
       }
-      const previousPayload = cloudBase.get(key);
-      const { data: mergeResult, error } = await client.rpc("crm_merge_state", {
-        p_state_key: key, p_base: previousPayload ?? null,
-        p_next: { __capsule_crm_merge_request: "v1", payload }
-      });
+      const previousPayload = queuedBase === undefined ? cloudBase.get(key) : queuedBase;
+      const { data: mergeResult, error } = await mergeStateRequest(key, previousPayload ?? null, payload, true);
       if (error) {
         pendingSaved = rememberPendingCloudWrite(key, previousPayload, payload, pendingUserId);
         throw error;
@@ -448,6 +458,7 @@
       const savedPayload = compactAck ? payload : (mergeResult ?? payload);
       cloudBase.set(key, savedPayload);
       clearPendingCloudWrite(key, pendingUserId, payload);
+      if (key === "employees" && !sameCloudPayload(savedPayload, payload)) scheduleRemoteStateRefresh(key);
       let identitySyncWarning = "";
       if (key === "employees" && ["admin", "rh", "chef_plateau"].includes(currentProfile?.role) &&
           Array.isArray(previousPayload) && Array.isArray(payload)) {
@@ -488,7 +499,10 @@
     queues.set(key, next);
     next.catch((error) => {
       console.error("CRM cloud save:", key, error);
-      setSync("Erreur de synchronisation", true);
+      if (error?.code === "40001") {
+        setSync("Conflit de modification · sauvegarde en attente", true);
+        window.toast?.("Cette fiche a été modifiée ailleurs. Ta modification reste en attente ; vérifie les versions avant de quitter.");
+      } else setSync("Erreur de synchronisation", true);
       if (isCloudAuthorizationError(error)) {
         pauseCloudForSessionIssue(pendingSaved
           ? "La session n’est plus autorisée à enregistrer. Les changements concernés sont gardés en attente ; reconnecte-toi pour les synchroniser."
@@ -521,7 +535,7 @@
     }
     cloudSaveQueued.delete(key);
     cloudSaveLastAt.set(key, Date.now());
-    const operation = performCloudSave(key, queued.payload, queued.userId);
+    const operation = performCloudSave(key, queued.payload, queued.userId, queued.base);
     cloudSaveRunning.set(key, operation);
     return operation.finally(() => {
       if (cloudSaveRunning.get(key) === operation) cloudSaveRunning.delete(key);
@@ -571,7 +585,7 @@
       setSync("Erreur de synchronisation", true);
       return Promise.resolve(false);
     }
-    cloudSaveQueued.set(key, { payload, userId });
+    cloudSaveQueued.set(key, { payload, userId, base });
     scheduleCloudSaveFlush(key);
     return Promise.resolve(true);
   };
@@ -798,18 +812,6 @@
           remote.set("employees",Array.isArray(normalizedData)?normalizedData:normalizedEmployees);
         } else remote.set("employees",normalizedEmployees);
         cloudBase.set("employees",remote.get("employees"));
-      }
-    }
-    if (["admin","rh","chef_plateau"].includes(currentProfile?.role) && Array.isArray(local.employees) && Array.isArray(remote.get("employees"))) {
-      const remoteEmployees = remote.get("employees"), localEmployees=normalizeEmployeeStatuses(local.employees), remoteIds = new Set(remoteEmployees.map(employee => String(employee?.id)));
-      const archived = new Set((Array.isArray(remote.get("archivedEmployees")) ? remote.get("archivedEmployees") : []).map(employee => String(employee?.id ?? employee)));
-      const localOnly = localEmployees.filter(employee => employee?.id != null && !remoteIds.has(String(employee.id)) && !archived.has(String(employee.id)) && !employee.archivedAt);
-      if (localOnly.length) {
-        const mergedEmployees = [...remoteEmployees, ...localOnly];
-        const { data: mergedData, error: mergeError } = await client.rpc("crm_merge_state", { p_state_key:"employees", p_base:remoteEmployees, p_next:mergedEmployees });
-        if (mergeError) throw mergeError;
-        const result = Array.isArray(mergedData) ? mergedData : mergedEmployees;
-        remote.set("employees", result); cloudBase.set("employees", result);
       }
     }
     if (Array.isArray(remote.get("tasks"))) {
@@ -1567,9 +1569,10 @@
 
   function renderRemoteStateChanges(keys){
     const set=new Set(keys);
-    const employees=set.has("employees")||[...set].some(key=>key.startsWith("local:cc_onboarding_steps_")||key==="onboardingHistory");
+    const employees=set.has("employees")||set.has("archivedEmployees")||[...set].some(key=>key.startsWith("local:cc_onboarding_steps_")||key==="onboardingHistory");
     const tasks=set.has("tasks")||set.has("taskHistory")||set.has("qualityHistory")||set.has("coachingHistory")||set.has("controlRules");
-    if(employees){window.crmReconcileOnboardingProduction?.();window.renderEmployees?.();window.renderOnboarding?.();window.renderDash?.();window.renderTasks?.();window.crmRenderPerformanceModule?.();window.crmRenderSynthesis?.();}
+    if(set.has("archivedEmployees")){window.renderEmployeeArchive?.();window.renderSettingsArchives?.();}
+    if(employees){window.crmReconcileOnboardingProduction?.();window.renderEmployees?.();window.renderOnboarding?.();window.ccRefreshOnboardingDetail?.();window.ccRefreshEmployeeProfile?.();window.renderDash?.();window.renderTasks?.();window.crmRenderPerformanceModule?.();window.crmRenderSynthesis?.();}
     if(tasks){window.renderTasks?.();window.renderTaskHistory?.();window.renderDash?.();}
     if(set.has("qualityHistory")||set.has("coachingHistory")){window.renderQualityModule?.();window.renderCoachingModule?.();window.renderQualityMetrics?.();window.crmRenderSynthesis?.();}
     if(set.has("reports")||set.has("meetings")){window.renderReports?.();window.crmRenderSynthesis?.();if(set.has("meetings"))window.crmRenderFormationAgenda?.();}
@@ -1597,6 +1600,9 @@
     liveCollaboratorRefreshPending = false;
     liveCollaboratorRefreshKeys.clear();
     try {
+      for (const key of refreshKeys) {
+        if (cloudSaveQueued.has(key)) await flushCloudSave(key, true);
+      }
       await Promise.allSettled([...queues.values()]);
       if(needsFullRefresh){
         await syncState();
@@ -1620,11 +1626,35 @@
       if(applied.length){renderRemoteStateChanges(applied);setSync("Synchronisé");}
     } catch (error) {
       console.warn("CRM remote refresh:", error);
+      if (error?.code === "40001") {
+        setSync("Conflit de modification · sauvegarde en attente", true);
+        for (const key of refreshKeys) liveCollaboratorRefreshKeys.add(key);
+        return;
+      }
       for(const key of refreshKeys)liveCollaboratorRefreshKeys.add(key);
       liveCollaboratorRefreshPending = true;
       liveCollaboratorRefreshTimer = window.setTimeout(applyRemoteCollaboratorRefresh, 5000);
     }
   }
+
+  window.crmEmployeeArchiveTransition = async (id, action, related = {}) => {
+    if (!currentUser || !cloudReady) throw new Error("Connexion à la base requise.");
+    for (const key of ["employees", "archivedEmployees"]) {
+      if (!await window.crmFlushState(key)) throw new Error("Une modification reste à synchroniser.");
+    }
+    const { data, error } = await client.rpc("crm_employee_archive_transition", {
+      p_employee_id: String(id), p_action: action, p_related: related
+    });
+    if (error) throw error;
+    if (!Array.isArray(data?.employees) || !Array.isArray(data?.archivedEmployees)) throw new Error("Réponse de synchronisation invalide.");
+    for (const key of ["employees", "archivedEmployees"]) {
+      applyRemotePayloadToMemory(key, data[key]);
+      cloudBase.set(key, data[key]);
+    }
+    renderRemoteStateChanges(["employees", "archivedEmployees"]);
+    setSync("Synchronisé");
+    return data;
+  };
 
   function scheduleRemoteStateRefresh(stateKey) {
     if (!currentUser || !cloudReady) return;
@@ -1634,10 +1664,10 @@
     liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250);
   }
 
-  async function pollRemoteCollaboratorChanges() {
-    if (!currentUser || !cloudReady || liveRealtimeConnected || liveCollaboratorPollRunning || document.visibilityState === "hidden") return;
+  async function pollRemoteCollaboratorChanges(force = false) {
+    if (!currentUser || !cloudReady || liveCollaboratorPollRunning || document.visibilityState === "hidden") return;
     const now = Date.now();
-    if (now - liveCollaboratorLastPollAt < 300000) return;
+    if (now - liveCollaboratorLastPollAt < (force === true ? 15000 : 300000)) return;
     liveCollaboratorLastPollAt = now;
     liveCollaboratorPollRunning = true;
     try {
@@ -2231,8 +2261,8 @@ function setupTaskBoardEnhancements() {
     if (!liveCollaboratorWatcherStarted) {
       liveCollaboratorWatcherStarted=true;
       window.setInterval(pollRemoteCollaboratorChanges,120000);
-      document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="hidden")void pollRemoteCollaboratorChanges()});
-      window.addEventListener("focus",()=>void pollRemoteCollaboratorChanges());
+      document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="hidden")void pollRemoteCollaboratorChanges(true)});
+      window.addEventListener("focus",()=>void pollRemoteCollaboratorChanges(true));
       document.addEventListener("focusout",()=>{if(liveCollaboratorRefreshPending){window.clearTimeout(liveCollaboratorRefreshTimer);liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250)}});
       const modal=$("modalbg");
       if(modal)new MutationObserver(()=>{if(liveCollaboratorRefreshPending&&!modal.classList.contains("open")){window.clearTimeout(liveCollaboratorRefreshTimer);liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250)}}).observe(modal,{attributes:true,attributeFilter:["class"]});
@@ -2444,6 +2474,7 @@ function setupTaskBoardEnhancements() {
       return false;
     }
     currentUser = user; currentProfile = profile; pendingSessionUserId = user.id;
+    window.CrmLoginCinematic?.identify(profile.display_name || profile.username);
     if (profile.role === "caller") return await activateCaller(profile);
     sessionStorage.removeItem("ccCallerCacheCleared");
     const displayNameField = $("ownDisplayName"); if (displayNameField) displayNameField.value = profile.display_name || "";
@@ -2498,7 +2529,7 @@ function setupTaskBoardEnhancements() {
     const gate = $("authGate");
     if (gate) {
       const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      if (document.body.classList.contains("auth-pending") && !reduceMotion) {
+      if (document.body.classList.contains("auth-pending") && !reduceMotion && !window.CrmLoginCinematic?.isActive()) {
         gate.getBoundingClientRect();
         document.body.classList.add("workspace-entering");
         gate.classList.add("auth-exiting");
@@ -2605,48 +2636,6 @@ function setupTaskBoardEnhancements() {
       const hint=$("crmLoginModeHint");if(hint)hint.textContent=mode==="caller"?"Accès personnel à la page Mon salaire.":"Connexion à l’espace de gestion de l’équipe.";
     };
     switcher.addEventListener("click",event=>{const button=event.target.closest("[data-login-mode]");if(button)apply(button.dataset.loginMode)});
-  }
-  function playCherryTransition(button) {
-    installLoginAnimationStyles();
-    if(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)return Promise.resolve();
-    document.body.classList.add("cc-transition-active");
-    const curtain=document.createElement("div");
-    curtain.id="ccLoginTransitionCurtain";
-    const destination=selectedLoginMode==="caller"?"Ouverture de Mon salaire":"Ouverture de ton espace de travail";
-    curtain.innerHTML='<div class="cc-transition-copy"><i class="cc-transition-mark" aria-hidden="true">✿</i><small>Capsule Call · Sakura</small><strong>'+destination+'</strong><span>Préparation de tes indicateurs…</span><div class="cc-transition-track" aria-hidden="true"><i></i></div></div>';
-    document.body.appendChild(curtain);
-    const canvas=document.createElement("canvas");canvas.id="ccLoginPetalsCanvas";document.body.appendChild(canvas);
-    const ctx=canvas.getContext("2d");
-    if(!ctx){canvas.remove();curtain.remove();document.body.classList.remove("cc-transition-active");return Promise.resolve()}
-    const dpr=Math.min(window.devicePixelRatio||1,2),width=window.innerWidth,height=window.innerHeight;
-    canvas.width=width*dpr;canvas.height=height*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
-    const colors=["#f3b4c3","#ffe3e9","#d95e7d","#f8cbd4"],count=width<700?35:65;
-    const petals=Array.from({length:count},()=>({x:Math.random()*width,y:Math.random()*height,vx:width*.68+Math.random()*width*.36,vy:18+Math.random()*height*.28,size:4+Math.random()*11,angle:Math.random()*6.28,spin:(Math.random()-.5)*8,phase:Math.random()*6.28,sway:12+Math.random()*38,color:colors[Math.floor(Math.random()*colors.length)],depth:.35+Math.random()*.65}));
-    let raf=0,start=performance.now();const duration=1000;
-    return new Promise(resolve=>{
-      const draw=now=>{
-        const t=Math.min(1,(now-start)/duration),ease=t*t*(3-2*t);
-        ctx.clearRect(0,0,width,height);
-        const bloom=Math.sin(Math.PI*t);
-        ctx.save();ctx.globalAlpha=.14*bloom;ctx.strokeStyle="#ffdce5";ctx.lineWidth=1.5;
-        ctx.beginPath();ctx.arc(width*.5,height*.47,Math.max(12,ease*Math.min(width,height)*.76),0,Math.PI*2);ctx.stroke();ctx.restore();
-        for(const petal of petals){
-          const x=petal.x-width*.24+petal.vx*ease+Math.sin(t*10+petal.phase)*petal.sway+Math.sin(Math.PI*t+petal.phase)*18;
-          const y=petal.y+petal.vy*t+Math.sin(t*8+petal.phase)*petal.sway*.65;
-          if(x<-30||x>width+30||y<-30||y>height+30)continue;
-          const flip=Math.abs(Math.cos(petal.angle+t*petal.spin));
-          ctx.save();ctx.globalAlpha=(.42+.52*petal.depth)*(t>.78?(1-t)/.22:1);ctx.translate(x,y);ctx.rotate(petal.angle+t*petal.spin);ctx.scale(Math.max(.12,flip),1);
-          ctx.fillStyle=petal.color;ctx.beginPath();ctx.moveTo(0,petal.size);ctx.bezierCurveTo(-petal.size*1.1,petal.size*.25,-petal.size*.8,-petal.size,0,-petal.size*1.15);ctx.bezierCurveTo(petal.size*.8,-petal.size,petal.size*1.1,petal.size*.25,0,petal.size);ctx.fill();ctx.restore();
-        }
-        if(t<1)raf=requestAnimationFrame(draw);
-        else {
-          cancelAnimationFrame(raf);
-          canvas.style.opacity="0";curtain.classList.add("cc-transition-leaving");
-          setTimeout(()=>{canvas.remove();curtain.remove();document.body.classList.remove("cc-transition-active");resolve()},500);
-        }
-      };
-      raf=requestAnimationFrame(draw);
-    });
   }
   function renderProfileMonthlyMetrics() {
     if (!currentProfile || currentProfile.role === "caller") return;
@@ -3088,12 +3077,16 @@ function setupTaskBoardEnhancements() {
           return;
         }
         showMessage("loginMessage", "Ouverture de votre espace…", false);
-        const transition = playCherryTransition(button);
+        window.CrmLoginCinematic?.start();
         const activated = await activate(data.session);
-        if (activated === "reloading") return;
-        await transition;
-        if (activated) pendingLoginSession = null;
+        if (activated === "reloading") { window.CrmLoginCinematic?.cancel(); return; }
+        if (activated) {
+          window.CrmLoginCinematic?.identify(currentProfile?.display_name || currentProfile?.username);
+          await window.CrmLoginCinematic?.finish();
+          pendingLoginSession = null;
+        }
         if (!activated) {
+          window.CrmLoginCinematic?.cancel();
           setBusy(false);
           if (pendingLoginSession) {
             if (button) button.innerHTML = "Réessayer le chargement";
@@ -3101,6 +3094,7 @@ function setupTaskBoardEnhancements() {
           document.body.classList.remove("auth-pending", "workspace-entering");
         }
       } catch (error) {
+        window.CrmLoginCinematic?.cancel();
         console.error("Connexion CRM:", error);
         showMessage("loginMessage", "Connexion impossible pour le moment. Vérifie ta connexion et réessaie.");
         setBusy(false);
@@ -3175,7 +3169,19 @@ function setupTaskBoardEnhancements() {
         });
       }
     });
-    const logout = async () => { cloudReady = false; await client.auth.signOut({ scope: "local" }); currentUser = currentProfile = null; location.reload(); };
+    const logout = async () => {
+      try {
+        const keys = new Set([...cloudSaveQueued.keys(), ...cloudSaveRunning.keys(), ...queues.keys()]);
+        for (const key of keys) {
+          if (!await window.crmFlushState(key)) throw new Error("Synchronisation en attente.");
+        }
+      } catch (error) {
+        setSync("Modifications en attente", true);
+        window.toast?.("Déconnexion suspendue : des modifications ne sont pas synchronisées. Réessaie avant de quitter.");
+        return;
+      }
+      cloudReady = false; await client.auth.signOut({ scope: "local" }); currentUser = currentProfile = null; location.reload();
+    };
     $("logoutBtn")?.addEventListener("click", logout);
     $("headerLogoutBtn")?.addEventListener("click", logout);
     $("changeOwnProfile")?.addEventListener("submit", async (event) => {

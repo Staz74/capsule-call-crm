@@ -345,15 +345,31 @@ Deno.serve(async (request: Request) => {
       if (error) throw statusError("Signaux indisponibles.",503);
       return json(request,{signals:data || [],nextCursor:data?.at(-1)?.version ?? after});
     }
-    if (body.action === "dot-followups") {
+    if (body.action === "dot-followups" || body.action === "dot-listen-followups") {
       if (!isDot || !hasDotScope(identity,"followups.read")) throw statusError("Lecture refusée.",403);
       const cursor = body.cursor as {changedAt?:unknown,id?:unknown} | null;
       if (cursor != null && (typeof cursor !== "object" || typeof cursor.changedAt !== "string" ||
           !Number.isFinite(Date.parse(cursor.changedAt)) || !uuid(cursor.id))) throw statusError("Curseur invalide.",422);
-      const { data,error } = await admin.rpc("crm_dot_read_followups",{p_actor:userId,p_after:cursor?.changedAt || null,p_id:cursor?.id || null});
+      const { data,error } = await admin.rpc(body.action==="dot-listen-followups"?"crm_dot_read_listen_followups":"crm_dot_read_followups",{p_actor:userId,p_after:cursor?.changedAt || null,p_id:cursor?.id || null});
       if (error) throw statusError("Suivis indisponibles.",503);
       const last = data?.at(-1);
-      return json(request,{followups:data || [],nextCursor:last ? {changedAt:last.changed_at,id:last.id} : cursor || null});
+      let relaunchEnabled=false;
+      if (body.action==="dot-followups" && hasDotScope(identity,"followups.relaunch")) {
+        const {data:settings,error:settingsError}=await admin.from("crm_dot_training_relaunch_settings")
+          .select("enabled").eq("singleton",true).maybeSingle();
+        if (!settingsError) relaunchEnabled=Boolean(settings?.enabled);
+      }
+      return json(request,{followups:data || [],relaunchEnabled,nextCursor:last ? {changedAt:last.changed_at,id:last.id} : cursor || null});
+    }
+    if (body.action === "dot-training-relaunch") {
+      if (!isDot || !hasDotScope(identity,"followups.read") || !hasDotScope(identity,"followups.relaunch"))
+        throw statusError("Relance refusée.",403);
+      if (!uuid(body.taskId)) throw statusError("Bilan invalide.",422);
+      const {data,error}=await admin.rpc("crm_dot_create_training_relaunch",{p_actor:userId,p_task:body.taskId});
+      if (error?.code==="42501") throw statusError("Relance non autorisée.",403);
+      if (error?.code==="22023") throw statusError("Bilan non éligible à une relance.",422);
+      if (error) throw statusError("Relance indisponible.",503);
+      return json(request,{relaunch:data});
     }
     if (body.action === "dot-signal-publish") {
       if (!isDot || !hasDotScope(identity,"signals.read") || !hasDotScope(identity,"alerts.publish"))
@@ -488,7 +504,8 @@ Deno.serve(async (request: Request) => {
       const { data: current, error: currentError } = await admin.from("crm_dot_threads").select("id,kind,status,claimed_by").eq("id", threadId).maybeSingle();
       if (currentError || !current || current.kind !== "alert" || current.status === "resolved") throw statusError("Fil indisponible.", 404);
       if (current.status === "claimed" && current.claimed_by && current.claimed_by !== userId) throw statusError("Ce fil est déjà pris en charge.", 409);
-      const { error } = await admin.from("crm_dot_threads").update({ status: "claimed", claimed_by: userId, claimed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", threadId);
+      const { error } = await admin.rpc("crm_dot_claim_with_listen",{p_actor:userId,p_thread:threadId});
+      if (error?.code==="42501") throw statusError("Fil indisponible.",404);
       if (error) throw statusError("Prise en charge non enregistrée.", 503);
       await audit(admin, userId, "thread_claimed", threadId);
       return json(request, { claimed: true });

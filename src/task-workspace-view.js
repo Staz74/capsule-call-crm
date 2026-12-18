@@ -141,8 +141,10 @@
     const frequency=recurrenceFrequency(task,options.roots);
     const quick=task.status==="todo"&&!task.legacyHistoryEntry&&(task.origin!=="Brokerlink"||task.legacyTaskSource)
       ?`<button class="cc-task-quick is-start" type="button" data-task-quick-status="in_progress" data-task-quick-id="${escapeHtml(task.id)}">▶ Commencer</button>`:"";
-    return `<article class="cc-manager-task-card cc-task-card lane-${lane||"todo"}${lane==="overdue"?" late":""}${lane==="done"?" done":""}${lane==="cancelled"?" cancelled":""}" data-manager-task="${escapeHtml(task.id)}">
+    const dotQuality=/^(training-effectiveness:|dot-listen:)/.test(String(task.source_key||""));
+    return `<article class="cc-manager-task-card cc-task-card${dotQuality?" dot-quality":""} lane-${lane||"todo"}${lane==="overdue"?" late":""}${lane==="done"?" done":""}${lane==="cancelled"?" cancelled":""}" data-manager-task="${escapeHtml(task.id)}">
       <div class="cc-manager-task-top"><span class="cc-manager-task-kind kind-${cat}"><i aria-hidden="true">${categoryIcons[cat]}</i>${escapeHtml(categoryNames[cat])}</span><span class="cc-manager-task-priority p-${escapeHtml(task?.priority||"normal")}">${escapeHtml(priority)}</span></div>
+      ${dotQuality?'<span class="cc-dot-quality-badge">✦ Dot</span>':""}
       ${frequency?`<span class="cc-task-recurrence-frequency">${escapeHtml(frequency)}</span>`:""}
       <button type="button" class="cc-manager-task-title" data-task-detail="${escapeHtml(task.id)}">${escapeHtml(task?.title||"Tâche sans titre")}</button>
       ${task?.description||task?.desc?`<p class="cc-task-card-description">${escapeHtml(task.description||task.desc)}</p>`:""}

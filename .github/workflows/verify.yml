@@ -29,6 +29,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Enable isolated quality-cycle SQL tests
+        run: |
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/quality-sql" @electric-sql/pglite@0.3.15
+          echo "PGLITE_MODULE=file://$RUNNER_TEMP/quality-sql/node_modules/@electric-sql/pglite/dist/index.js" >> "$GITHUB_ENV"
       - name: Run automated tests
         run: node --test tests/*.test.mjs
       - name: Install PostgreSQL client

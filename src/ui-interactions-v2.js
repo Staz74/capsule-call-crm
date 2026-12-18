@@ -43,7 +43,7 @@
     if (!wasOpen || document.querySelector("dialog[open]")) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      close?.click(); // Keep the existing close and reset behavior.
+      // Keep the dialog open until its close or cancel control is used.
     } else if (event.key === "Tab") {
       const items = focusable(), first = items[0], last = items.at(-1);
       if (!first) { event.preventDefault(); return; }
@@ -95,7 +95,7 @@
     if (!current || document.querySelector("dialog[open],#modalbg.open")) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      current.querySelector("[data-q-close]")?.click();
+      // Closing requires an explicit control.
     } else if (event.key === "Tab") {
       const list = items(current), first = list[0], last = list.at(-1);
       if (!first) { event.preventDefault(); return; }
