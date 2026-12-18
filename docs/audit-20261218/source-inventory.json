@@ -1,0 +1,1673 @@
+{
+  "scope": "Static HTML and source references; screen attribution is approximate. Not a browser test.",
+  "screens": [
+    "screen-dashboard",
+    "screen-employees",
+    "screen-profile",
+    "screen-candidates",
+    "screen-recruitment",
+    "screen-employee-archive",
+    "screen-onboarding",
+    "screen-appointments",
+    "screen-performance",
+    "screen-quality",
+    "screen-tasks",
+    "screen-quests",
+    "screen-synthesis",
+    "screen-reports",
+    "screen-documents",
+    "screen-control",
+    "screen-payroll",
+    "screen-settings"
+  ],
+  "controls": [
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "input",
+      "id": "loginUsername",
+      "label": "Ton identifiant",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "input",
+      "id": "loginPassword",
+      "label": "Ton mot de passe",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "Se connecter",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": "showBootstrap",
+      "label": "Créer le compte administrateur",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "input",
+      "id": "bootstrapName",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "input",
+      "id": "bootstrapUsername",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "input",
+      "id": "bootstrapCode",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "input",
+      "id": "bootstrapBackup",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "input",
+      "id": "bootstrapPassword",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "input",
+      "id": "bootstrapPasswordConfirm",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "Créer mon compte",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": "backToLogin",
+      "label": "Retour à la connexion",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "Vue d’ensemble",
+      "data": {
+        "data-page": "dashboard"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "♙ Candidats validés 0",
+      "data": {
+        "data-page": "candidates"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "♧ Recrutement",
+      "data": {
+        "data-page": "recruitment"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "Collaborateurs 8",
+      "data": {
+        "data-page": "employees"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "Onboarding",
+      "data": {
+        "data-page": "onboarding"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "▦ Rendez-vous &amp; Débriefs",
+      "data": {
+        "data-page": "appointments"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "Performance & assiduité",
+      "data": {
+        "data-page": "performance"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "Qualité & coaching",
+      "data": {
+        "data-page": "quality"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "Tâches & actions",
+      "data": {
+        "data-page": "tasks"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "✦ Journal de quêtes",
+      "data": {
+        "data-page": "quests"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "✦ Synthèse opérationnelle",
+      "data": {
+        "data-page": "synthesis"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "Rapports & réunions",
+      "data": {
+        "data-page": "reports"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "Gestion des salaires",
+      "data": {
+        "data-page": "payroll"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "Documents",
+      "data": {
+        "data-page": "documents"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "⚙ Contrôle & règles",
+      "data": {
+        "data-page": "control"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": null,
+      "label": "",
+      "data": {
+        "data-page": "settings"
+      }
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": "profileBadge",
+      "label": "?",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 586,
+      "type": "button",
+      "id": "logoutBtn",
+      "label": "Déconnexion",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 587,
+      "type": "button",
+      "id": "sidebarToggle",
+      "label": "Réduire la navigation",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 587,
+      "type": "button",
+      "id": "menu",
+      "label": "☰",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 587,
+      "type": "input",
+      "id": "globalSearch",
+      "label": "Rechercher un collaborateur…",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 587,
+      "type": "button",
+      "id": "headerProfileBadge",
+      "label": "?",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 587,
+      "type": "button",
+      "id": "headerLogoutBtn",
+      "label": "Déconnexion",
+      "data": {}
+    },
+    {
+      "screen": "screen-dashboard",
+      "line": 589,
+      "type": "button",
+      "id": null,
+      "label": "＋ Nouveau collaborateur",
+      "data": {
+        "data-modal": "employee"
+      }
+    },
+    {
+      "screen": "screen-dashboard",
+      "line": 599,
+      "type": "button",
+      "id": null,
+      "label": "Voir toute l’équipe ↗",
+      "data": {
+        "data-go": "employees"
+      }
+    },
+    {
+      "screen": "screen-dashboard",
+      "line": 599,
+      "type": "button",
+      "id": null,
+      "label": "Gérer l’équipe →",
+      "data": {
+        "data-go": "employees"
+      }
+    },
+    {
+      "screen": "screen-dashboard",
+      "line": 602,
+      "type": "button",
+      "id": null,
+      "label": "Voir toutes les tâches ↗",
+      "data": {
+        "data-go": "tasks"
+      }
+    },
+    {
+      "screen": "screen-employees",
+      "line": 604,
+      "type": "button",
+      "id": null,
+      "label": "Téléprospecteurs",
+      "data": {
+        "data-employee-occupation": "teleprospection"
+      }
+    },
+    {
+      "screen": "screen-employees",
+      "line": 604,
+      "type": "button",
+      "id": null,
+      "label": "Conseillers",
+      "data": {
+        "data-employee-occupation": "conseiller"
+      }
+    },
+    {
+      "screen": "screen-employees",
+      "line": 604,
+      "type": "button",
+      "id": null,
+      "label": "À préciser",
+      "data": {
+        "data-employee-occupation": "unknown"
+      }
+    },
+    {
+      "screen": "screen-employees",
+      "line": 609,
+      "type": "button",
+      "id": "csvExport",
+      "label": "↓ Exporter CSV",
+      "data": {}
+    },
+    {
+      "screen": "screen-employees",
+      "line": 609,
+      "type": "button",
+      "id": null,
+      "label": "＋ Ajouter un collaborateur",
+      "data": {
+        "data-modal": "employee"
+      }
+    },
+    {
+      "screen": "screen-employees",
+      "line": 610,
+      "type": "input",
+      "id": "empSearch",
+      "label": "Rechercher un collaborateur",
+      "data": {}
+    },
+    {
+      "screen": "screen-employees",
+      "line": 610,
+      "type": "select",
+      "id": "statusFilter",
+      "label": "Filtrer par statut",
+      "data": {}
+    },
+    {
+      "screen": "screen-employees",
+      "line": 610,
+      "type": "select",
+      "id": "roleFilter",
+      "label": "Filtrer par rôle",
+      "data": {}
+    },
+    {
+      "screen": "screen-profile",
+      "line": 618,
+      "type": "button",
+      "id": null,
+      "label": "← Retour aux collaborateurs",
+      "data": {
+        "data-go": "employees"
+      }
+    },
+    {
+      "screen": "screen-profile",
+      "line": 630,
+      "type": "button",
+      "id": null,
+      "label": "Informations",
+      "data": {
+        "data-profile-tab": "info"
+      }
+    },
+    {
+      "screen": "screen-profile",
+      "line": 631,
+      "type": "button",
+      "id": null,
+      "label": "Parcours de formation",
+      "data": {
+        "data-profile-tab": "journey"
+      }
+    },
+    {
+      "screen": "screen-profile",
+      "line": 632,
+      "type": "button",
+      "id": null,
+      "label": "Écoutes & coaching",
+      "data": {
+        "data-profile-tab": "quality"
+      }
+    },
+    {
+      "screen": "screen-profile",
+      "line": 633,
+      "type": "button",
+      "id": null,
+      "label": "Assiduité",
+      "data": {
+        "data-profile-tab": "attendance"
+      }
+    },
+    {
+      "screen": "screen-candidates",
+      "line": 640,
+      "type": "button",
+      "id": null,
+      "label": "＋ Ajouter un candidat validé",
+      "data": {
+        "data-modal": "candidate"
+      }
+    },
+    {
+      "screen": "screen-candidates",
+      "line": 642,
+      "type": "select",
+      "id": "candidateOccupationFilter",
+      "label": "Métier",
+      "data": {}
+    },
+    {
+      "screen": "screen-candidates",
+      "line": 642,
+      "type": "select",
+      "id": "candidateStatusFilter",
+      "label": "Tous les statuts En attente Arrivé Absent Désisté Reporté",
+      "data": {}
+    },
+    {
+      "screen": "screen-onboarding",
+      "line": 650,
+      "type": "button",
+      "id": null,
+      "label": "＋ Nouvelle recrue",
+      "data": {
+        "data-modal": "employee"
+      }
+    },
+    {
+      "screen": "screen-performance",
+      "line": 659,
+      "type": "button",
+      "id": null,
+      "label": "Performance & KPI",
+      "data": {
+        "data-performance-tab": "kpi"
+      }
+    },
+    {
+      "screen": "screen-performance",
+      "line": 659,
+      "type": "button",
+      "id": null,
+      "label": "Assiduité",
+      "data": {
+        "data-performance-tab": "assiduity"
+      }
+    },
+    {
+      "screen": "screen-performance",
+      "line": 660,
+      "type": "button",
+      "id": "template",
+      "label": "↓ Modèle CSV",
+      "data": {}
+    },
+    {
+      "screen": "screen-performance",
+      "line": 660,
+      "type": "button",
+      "id": "importBtn",
+      "label": "↑ Importer CSV",
+      "data": {}
+    },
+    {
+      "screen": "screen-performance",
+      "line": 660,
+      "type": "input",
+      "id": "csvFile",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-performance",
+      "line": 661,
+      "type": "input",
+      "id": "performanceFrom",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-performance",
+      "line": 661,
+      "type": "input",
+      "id": "performanceTo",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-performance",
+      "line": 661,
+      "type": "button",
+      "id": null,
+      "label": "Tout sélectionner",
+      "data": {
+        "data-select-all-employees": "performance"
+      }
+    },
+    {
+      "screen": "screen-performance",
+      "line": 666,
+      "type": "button",
+      "id": null,
+      "label": "Suivi d’assiduité",
+      "data": {
+        "data-attendance-view": "summary"
+      }
+    },
+    {
+      "screen": "screen-performance",
+      "line": 666,
+      "type": "button",
+      "id": null,
+      "label": "Absences non justifiées",
+      "data": {
+        "data-attendance-view": "unjustified"
+      }
+    },
+    {
+      "screen": "screen-performance",
+      "line": 667,
+      "type": "input",
+      "id": "attendanceFrom",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-performance",
+      "line": 667,
+      "type": "input",
+      "id": "attendanceTo",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-performance",
+      "line": 667,
+      "type": "button",
+      "id": null,
+      "label": "Tout sélectionner",
+      "data": {
+        "data-select-all-employees": "attendance"
+      }
+    },
+    {
+      "screen": "screen-quality",
+      "line": 670,
+      "type": "button",
+      "id": null,
+      "label": "＋ Enregistrer une écoute",
+      "data": {
+        "data-modal": "quality"
+      }
+    },
+    {
+      "screen": "screen-quality",
+      "line": 670,
+      "type": "select",
+      "id": "qualityEmployeeFilter",
+      "label": "Tous les collaborateurs",
+      "data": {}
+    },
+    {
+      "screen": "screen-quality",
+      "line": 670,
+      "type": "button",
+      "id": null,
+      "label": "Écoutes",
+      "data": {
+        "data-quality-tab": "listens"
+      }
+    },
+    {
+      "screen": "screen-quality",
+      "line": 670,
+      "type": "button",
+      "id": null,
+      "label": "Coaching",
+      "data": {
+        "data-quality-tab": "coaching"
+      }
+    },
+    {
+      "screen": "screen-quality",
+      "line": 670,
+      "type": "button",
+      "id": null,
+      "label": "＋ Nouveau coaching",
+      "data": {
+        "data-modal": "coaching"
+      }
+    },
+    {
+      "screen": "screen-tasks",
+      "line": 674,
+      "type": "button",
+      "id": "ccTaskManagerNewTask",
+      "label": "＋ Nouvelle tâche",
+      "data": {}
+    },
+    {
+      "screen": "screen-tasks",
+      "line": 680,
+      "type": "input",
+      "id": "ccTaskSearch",
+      "label": "Rechercher une tâche",
+      "data": {}
+    },
+    {
+      "screen": "screen-tasks",
+      "line": 681,
+      "type": "select",
+      "id": "ccTaskManagerFilter",
+      "label": "Mes tâches Aujourd’hui À venir En retard Tâches de mon équipe Terminées Annulées",
+      "data": {}
+    },
+    {
+      "screen": "screen-tasks",
+      "line": 682,
+      "type": "select",
+      "id": "ccTaskCategoryFilter",
+      "label": "Toutes Qualité Coaching Formation Recrutement Réunion Production Quête liée Récurrente",
+      "data": {}
+    },
+    {
+      "screen": "screen-tasks",
+      "line": 683,
+      "type": "select",
+      "id": "ccTaskAssigneeFilter",
+      "label": "Tous les responsables",
+      "data": {}
+    },
+    {
+      "screen": "screen-tasks",
+      "line": 684,
+      "type": "button",
+      "id": "ccTaskResetFilters",
+      "label": "Réinitialiser",
+      "data": {}
+    },
+    {
+      "screen": "screen-synthesis",
+      "line": 692,
+      "type": "button",
+      "id": "synthesisSelectAll",
+      "label": "Tout le monde",
+      "data": {}
+    },
+    {
+      "screen": "screen-synthesis",
+      "line": 692,
+      "type": "input",
+      "id": "synthesisDateFrom",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-synthesis",
+      "line": 692,
+      "type": "input",
+      "id": "synthesisDateTo",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-synthesis",
+      "line": 692,
+      "type": "select",
+      "id": "synthesisColorFilter",
+      "label": "Toutes les couleurs À traiter À suivre Point fort Traité",
+      "data": {}
+    },
+    {
+      "screen": "screen-reports",
+      "line": 698,
+      "type": "button",
+      "id": null,
+      "label": "▤ Rapport journalier Faire un rapport journalier",
+      "data": {
+        "data-report-type": "daily"
+      }
+    },
+    {
+      "screen": "screen-reports",
+      "line": 699,
+      "type": "button",
+      "id": null,
+      "label": "☀ Réunion du matin Faire le compte rendu de la réunion",
+      "data": {
+        "data-report-type": "morning"
+      }
+    },
+    {
+      "screen": "screen-reports",
+      "line": 700,
+      "type": "button",
+      "id": null,
+      "label": "☾ Réunion du soir Faire le compte rendu de la réunion",
+      "data": {
+        "data-report-type": "evening"
+      }
+    },
+    {
+      "screen": "screen-reports",
+      "line": 701,
+      "type": "button",
+      "id": null,
+      "label": "✦ Réunion formation Faire le compte rendu de formation",
+      "data": {
+        "data-report-type": "training"
+      }
+    },
+    {
+      "screen": "screen-reports",
+      "line": 702,
+      "type": "button",
+      "id": null,
+      "label": "! Réunion urgence Faire le compte rendu d’une réunion urgente",
+      "data": {
+        "data-report-type": "urgent"
+      }
+    },
+    {
+      "screen": "screen-documents",
+      "line": 706,
+      "type": "select",
+      "id": "docCategorySelect",
+      "label": "Scripts & procédures Formation Contrats & administration",
+      "data": {}
+    },
+    {
+      "screen": "screen-documents",
+      "line": 706,
+      "type": "button",
+      "id": "uploadBtn",
+      "label": "↑ Ajouter un fichier",
+      "data": {}
+    },
+    {
+      "screen": "screen-documents",
+      "line": 706,
+      "type": "input",
+      "id": "docFile",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-documents",
+      "line": 706,
+      "type": "button",
+      "id": null,
+      "label": "▤ Tous les documents Afficher toutes les ressources.",
+      "data": {
+        "data-doc-category": "all"
+      }
+    },
+    {
+      "screen": "screen-documents",
+      "line": 706,
+      "type": "button",
+      "id": null,
+      "label": "▱ Scripts & procédures Scripts d’appel, consignes et procédures opérationnelles.",
+      "data": {
+        "data-doc-category": "scripts"
+      }
+    },
+    {
+      "screen": "screen-documents",
+      "line": 706,
+      "type": "button",
+      "id": null,
+      "label": "▤ Formation Supports, quiz, documents d’intégration et guides.",
+      "data": {
+        "data-doc-category": "formation"
+      }
+    },
+    {
+      "screen": "screen-documents",
+      "line": 706,
+      "type": "button",
+      "id": null,
+      "label": "▣ Contrats & administration Modèles de contrat et documents administratifs.",
+      "data": {
+        "data-doc-category": "administration"
+      }
+    },
+    {
+      "screen": "screen-control",
+      "line": 708,
+      "type": "button",
+      "id": "saveControlRules",
+      "label": "Enregistrer les règles",
+      "data": {}
+    },
+    {
+      "screen": "screen-control",
+      "line": 711,
+      "type": "button",
+      "id": "saveControlRulesBottom",
+      "label": "Enregistrer les règles",
+      "data": {}
+    },
+    {
+      "screen": "screen-payroll",
+      "line": 714,
+      "type": "input",
+      "id": "payrollMonth",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-payroll",
+      "line": 714,
+      "type": "button",
+      "id": "payrollRefresh",
+      "label": "Actualiser",
+      "data": {}
+    },
+    {
+      "screen": "screen-payroll",
+      "line": 714,
+      "type": "button",
+      "id": "payrollVerify",
+      "label": "Vérifier le mois",
+      "data": {}
+    },
+    {
+      "screen": "screen-payroll",
+      "line": 714,
+      "type": "button",
+      "id": "payrollClose",
+      "label": "Clôturer la période",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "button",
+      "id": null,
+      "label": "Comptes & accès",
+      "data": {
+        "data-settings-view": "accounts"
+      }
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "button",
+      "id": null,
+      "label": "Archives",
+      "data": {
+        "data-settings-view": "archives"
+      }
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "button",
+      "id": null,
+      "label": "Droits par rôle",
+      "data": {
+        "data-settings-view": "permissions"
+      }
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "newDisplayName",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "newUsername",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "select",
+      "id": "newUserRole",
+      "label": "Chef de plateau Directeur opérationnel Direction (Imperator) Responsable formation et qualité RH — R",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "newUserPassword",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "button",
+      "id": null,
+      "label": "＋ Créer le compte",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "ownDisplayName",
+      "label": "Pr&#233;nom Nom",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "ownUsername",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "button",
+      "id": null,
+      "label": "Enregistrer mon profil",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "ownPassword",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "ownPasswordConfirm",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "button",
+      "id": null,
+      "label": "Modifier mon mot de passe",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "button",
+      "id": "reset",
+      "label": "Réinitialiser les données",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "select",
+      "id": "permissionRole",
+      "label": "Chef de plateau Directeur opérationnel Imperator RH — Recrutement Responsable formation et qualité",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "permissionCanArchiveEmployee",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "button",
+      "id": "saveRolePermissions",
+      "label": "Enregistrer les droits",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "button",
+      "id": "saveSettings",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "supabaseUrl",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "supabaseKey",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "permDeleteHR",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "permDeleteManager",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "screen-settings",
+      "line": 714,
+      "type": "input",
+      "id": "permDeleteLead",
+      "label": "",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 716,
+      "type": "button",
+      "id": "closeModal",
+      "label": "Fermer",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 716,
+      "type": "button",
+      "id": "cancel",
+      "label": "Annuler",
+      "data": {}
+    },
+    {
+      "screen": "global",
+      "line": 716,
+      "type": "button",
+      "id": null,
+      "label": "Enregistrer",
+      "data": {}
+    }
+  ],
+  "dynamic": [
+    {
+      "file": "account-password-ui.js",
+      "dataAttributes": [
+        "data-close",
+        "data-copy",
+        "data-generate",
+        "data-save"
+      ],
+      "eventListeners": 8
+    },
+    {
+      "file": "appointment-reviews.js",
+      "dataAttributes": [
+        "data-appointment-review-task",
+        "data-rdv-review-close",
+        "data-rdv-review-id",
+        "data-review-finish",
+        "data-status",
+        "data-task-history-card",
+        "data-task-open",
+        "data-updated"
+      ],
+      "eventListeners": 7
+    },
+    {
+      "file": "assiduity.js",
+      "dataAttributes": [
+        "data-assiduity-employee",
+        "data-open-assiduity-profile"
+      ],
+      "eventListeners": 2
+    },
+    {
+      "file": "auth.js",
+      "dataAttributes": [
+        "data-account-active",
+        "data-account-id",
+        "data-account-role",
+        "data-admin-only",
+        "data-cc-contracts-option",
+        "data-cc-salary-access-option",
+        "data-change-account-password",
+        "data-close-task-history",
+        "data-copy-brokerlink-password",
+        "data-custom-cancel",
+        "data-custom-save",
+        "data-delete-crm-account",
+        "data-employee-id",
+        "data-hide-brokerlink-password",
+        "data-login-mode",
+        "data-modal",
+        "data-onboard-detail",
+        "data-open-dashboard-collaborator",
+        "data-open-salary-access",
+        "data-page",
+        "data-payroll-only",
+        "data-permission-module",
+        "data-profile",
+        "data-reset-salary-access",
+        "data-salary-status",
+        "data-save-account",
+        "data-save-employee-schedule",
+        "data-save-invalid-appointment-rule",
+        "data-settings-view",
+        "data-task-history-card",
+        "data-task-history-index",
+        "data-task-open",
+        "data-updated"
+      ],
+      "eventListeners": 43
+    },
+    {
+      "file": "brokerlink-analytics.mjs",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "brokerlink-workspace.js",
+      "dataAttributes": [
+        "data-a",
+        "data-act",
+        "data-b",
+        "data-control",
+        "data-dialog-close",
+        "data-field",
+        "data-filter",
+        "data-id",
+        "data-key",
+        "data-problems",
+        "data-quality",
+        "data-quests",
+        "data-tab",
+        "data-task",
+        "data-tasks",
+        "data-training",
+        "data-value",
+        "data-week"
+      ],
+      "eventListeners": 6
+    },
+    {
+      "file": "capsule-v2-ui.js",
+      "dataAttributes": [
+        "data-page"
+      ],
+      "eventListeners": 2
+    },
+    {
+      "file": "contracts.js",
+      "dataAttributes": [
+        "data-page"
+      ],
+      "eventListeners": 5
+    },
+    {
+      "file": "crm-time.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "dot-assistant.js",
+      "dataAttributes": [
+        "data-dot-tab"
+      ],
+      "eventListeners": 25
+    },
+    {
+      "file": "dot-conversation-motion.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "dot-hwang-sprites.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "dot-reader-operations.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "dot-reader.js",
+      "dataAttributes": [],
+      "eventListeners": 7
+    },
+    {
+      "file": "formation-agenda.js",
+      "dataAttributes": [
+        "data-agenda-create",
+        "data-agenda-detail",
+        "data-agenda-new",
+        "data-agenda-person",
+        "data-agenda-week-nav",
+        "data-employee-id",
+        "data-formation-agenda-option",
+        "data-formation-v2",
+        "data-meeting-delete",
+        "data-meeting-edit",
+        "data-page",
+        "data-permission-module",
+        "data-priority",
+        "data-synthesis",
+        "data-theme-add",
+        "data-theme-detail",
+        "data-theme-person",
+        "data-theme-plan",
+        "data-theme-schedule",
+        "data-theme-select",
+        "data-theme-selection",
+        "data-theme-selection-count",
+        "data-training-delete",
+        "data-training-dialog-close",
+        "data-training-edit",
+        "data-training-edit-person",
+        "data-training-result",
+        "data-training-update",
+        "data-updated"
+      ],
+      "eventListeners": 6
+    },
+    {
+      "file": "login-samurai.js",
+      "dataAttributes": [],
+      "eventListeners": 3
+    },
+    {
+      "file": "lpp-data.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "occupational-track.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "payroll-management.js",
+      "dataAttributes": [
+        "data-currency",
+        "data-payroll-conversion-header",
+        "data-payroll-legacy-commission-header",
+        "data-payroll-legacy-fixed-header",
+        "data-payroll-next-rank-header",
+        "data-payroll-select"
+      ],
+      "eventListeners": 6
+    },
+    {
+      "file": "people-modules-v2.js",
+      "dataAttributes": [
+        "data-modal",
+        "data-onboard-detail",
+        "data-onboard-status",
+        "data-open-onboard-step",
+        "data-people-summary",
+        "data-profile-tab"
+      ],
+      "eventListeners": 5
+    },
+    {
+      "file": "performance-assiduity.js",
+      "dataAttributes": [
+        "data-attendance-employee",
+        "data-attendance-pane",
+        "data-attendance-view",
+        "data-cc-lca-header",
+        "data-cc-lpp-header",
+        "data-objective-cancel",
+        "data-objective-create",
+        "data-objective-edit",
+        "data-open-performance-profile",
+        "data-performance-employee",
+        "data-performance-pane",
+        "data-performance-tab",
+        "data-select-all-employees"
+      ],
+      "eventListeners": 13
+    },
+    {
+      "file": "phase8-reporting.js",
+      "dataAttributes": [
+        "data-agenda-detail",
+        "data-p8-attendee",
+        "data-p8-cancel",
+        "data-p8-commitment",
+        "data-p8-create",
+        "data-p8-detail",
+        "data-p8-focus-plan",
+        "data-p8-focus-week",
+        "data-p8-minutes",
+        "data-p8-minutes-status",
+        "data-p8-open-quest",
+        "data-p8-open-task",
+        "data-p8-prep",
+        "data-p8-refresh",
+        "data-p8-reschedule",
+        "data-p8-save",
+        "data-p8-select",
+        "data-p8-snapshot",
+        "data-p8-status",
+        "data-page"
+      ],
+      "eventListeners": 8
+    },
+    {
+      "file": "phase9-dashboard.js",
+      "dataAttributes": [
+        "data-p9-go",
+        "data-p9-person",
+        "data-p9-tab",
+        "data-page",
+        "data-updated"
+      ],
+      "eventListeners": 8
+    },
+    {
+      "file": "quality-training.js",
+      "dataAttributes": [
+        "data-observation",
+        "data-page",
+        "data-qt-archive",
+        "data-qt-associate",
+        "data-qt-cancel",
+        "data-qt-case",
+        "data-qt-create-for",
+        "data-qt-document",
+        "data-qt-edit",
+        "data-qt-file",
+        "data-qt-library",
+        "data-qt-new",
+        "data-qt-plan",
+        "data-qt-validate",
+        "data-qt-verify",
+        "data-quality-tab"
+      ],
+      "eventListeners": 7
+    },
+    {
+      "file": "quest-journal-view-model.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "quest-journal.js",
+      "dataAttributes": [
+        "data-page",
+        "data-q-abandon",
+        "data-q-action",
+        "data-q-add-task",
+        "data-q-close",
+        "data-q-complete",
+        "data-q-confirm-delete",
+        "data-q-correct-xp",
+        "data-q-create",
+        "data-q-delete-main",
+        "data-q-detail-close",
+        "data-q-detail-open",
+        "data-q-dismiss",
+        "data-q-existing-task",
+        "data-q-extend",
+        "data-q-filter",
+        "data-q-group",
+        "data-q-label",
+        "data-q-link-task",
+        "data-q-link-training",
+        "data-q-main",
+        "data-q-main-complete",
+        "data-q-main-create",
+        "data-q-main-open",
+        "data-q-main-track-field",
+        "data-q-map",
+        "data-q-overdue",
+        "data-q-period",
+        "data-q-refresh",
+        "data-q-retry",
+        "data-q-save-track",
+        "data-q-side",
+        "data-q-side-scope",
+        "data-q-successor",
+        "data-q-track",
+        "data-q-training",
+        "data-q-xp-target"
+      ],
+      "eventListeners": 31
+    },
+    {
+      "file": "quest-operational-progress.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "recruitment-handoff.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "recruitment-model.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "recruitment-v2-view.js",
+      "dataAttributes": [
+        "data-id",
+        "data-rec-action",
+        "data-rec-announcement-filter",
+        "data-rec-calendar-date",
+        "data-rec-calendar-reload",
+        "data-rec-calendar-view",
+        "data-rec-filter",
+        "data-rec-tab",
+        "data-step"
+      ],
+      "eventListeners": 0
+    },
+    {
+      "file": "recruitment.js",
+      "dataAttributes": [
+        "data-candidate",
+        "data-candidate-time-preview",
+        "data-id",
+        "data-key",
+        "data-rec-action",
+        "data-rec-announcement",
+        "data-rec-announcement-filter",
+        "data-rec-calendar-date",
+        "data-rec-calendar-reload",
+        "data-rec-calendar-view",
+        "data-rec-close",
+        "data-rec-counter-form",
+        "data-rec-filter",
+        "data-rec-form-error",
+        "data-rec-interview-status",
+        "data-rec-reload",
+        "data-rec-rubric-label",
+        "data-rec-rubric-max",
+        "data-rec-score-row",
+        "data-rec-status",
+        "data-rec-tab",
+        "data-score",
+        "data-status",
+        "data-step",
+        "data-tone",
+        "data-version"
+      ],
+      "eventListeners": 8
+    },
+    {
+      "file": "request-tools.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "salary.js",
+      "dataAttributes": [],
+      "eventListeners": 4
+    },
+    {
+      "file": "supabase-config.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "synthesis.js",
+      "dataAttributes": [
+        "data-control-day",
+        "data-rule",
+        "data-schedule-count-for",
+        "data-schedule-path",
+        "data-synthesis-all",
+        "data-synthesis-color",
+        "data-synthesis-meeting",
+        "data-synthesis-person",
+        "data-synthesis-search"
+      ],
+      "eventListeners": 8
+    },
+    {
+      "file": "task-manager.js",
+      "dataAttributes": [
+        "data-flag-appointment",
+        "data-manager-task",
+        "data-mark-appointment",
+        "data-open-dot-thread",
+        "data-page",
+        "data-quality-existing",
+        "data-quality-finish",
+        "data-quality-link",
+        "data-quality-record",
+        "data-quality-start",
+        "data-task-close",
+        "data-task-detail",
+        "data-task-file",
+        "data-task-open-quest",
+        "data-task-quick-status",
+        "data-task-save",
+        "data-task-status",
+        "data-training-created",
+        "data-training-go",
+        "data-training-start",
+        "data-updated"
+      ],
+      "eventListeners": 23
+    },
+    {
+      "file": "task-recurrence.js",
+      "dataAttributes": [],
+      "eventListeners": 0
+    },
+    {
+      "file": "task-workspace-view.js",
+      "dataAttributes": [
+        "data-manager-task",
+        "data-task-detail",
+        "data-task-lane",
+        "data-task-open-quest",
+        "data-task-quick-id",
+        "data-task-quick-status"
+      ],
+      "eventListeners": 0
+    },
+    {
+      "file": "ui-interactions-v2.js",
+      "dataAttributes": [
+        "data-q-",
+        "data-q-close"
+      ],
+      "eventListeners": 3
+    },
+    {
+      "file": "work-schedules.js",
+      "dataAttributes": [
+        "data-admin-only",
+        "data-cancel-schedule-arrival",
+        "data-candidate-arrive",
+        "data-confirm-schedule-arrival",
+        "data-custom-cancel",
+        "data-custom-part",
+        "data-custom-save",
+        "data-schedule-editor",
+        "data-schedule-hint",
+        "data-schedule-type",
+        "data-settings-view",
+        "data-template"
+      ],
+      "eventListeners": 8
+    }
+  ]
+}
