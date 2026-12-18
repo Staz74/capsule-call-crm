@@ -10,6 +10,8 @@ Référence source `e054914c0e4c530b90f74114c71ccf1d9dda40c7` sur `main`. Le HTM
 
 `source-inventory.json` recense les contrôles HTML statiques et les attributs d’interaction présents dans les scripts. Régénérer avec `node scripts/audit-inventory.mjs`. Les contrôles générés à l’exécution, les états conditionnels et les droits nécessitent encore une inspection navigateur. Les nombres ne représentent donc pas une couverture exhaustive.
 
+`recipe-matrix.csv` fournit 414 entrées de reprise pour les contrôles statiques et les attributs dynamiques. Les rôles et preuves individuels restent à renseigner. Le fichier se régénère avec `node scripts/audit-recipe-matrix.mjs` et écrase la matrice générée. Les observations effectuées figurent dans `production-recipe.md`.
+
 La suite locale `node --test tests/*.test.mjs tests/*.test.cjs` utilise PGlite pour les tests SQL. Les scripts `check-security-boundaries.mjs` et `check-supabase-performance.mjs` passent. Une partie des tests vérifie le code statiquement ou simule le serveur. Les observations en production sont décrites séparément.
 
 ## Matrice de reprise
