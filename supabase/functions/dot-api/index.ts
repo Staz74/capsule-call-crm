@@ -4,6 +4,7 @@ import { analyzeAppointments } from "../_shared/brokerlink-analytics.mjs";
 import { canExposeReplyControl, hasDotScope, isSafeRelatedPath, safeStateMetricsShape, validIdempotencyKey, validMetricSummary, validPeriod, validShortText } from "../_shared/dot-policy.mjs";
 import { drainWakes, wakeConfig } from "../_shared/dot-wake.mjs";
 import { classifyDotQuestion, DOT_REFUSAL, topicAllowed, dotAuthorIdentity } from "../_shared/dot-operations.mjs";
+import { compareDashboard, dashboardProjection, previousPeriod } from "../_shared/dashboard-analytics.mjs";
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 const statusError = (message: string, status = 400) => Object.assign(new Error(message), { status, publicMessage: true });
@@ -210,6 +211,55 @@ async function appointmentMetrics(admin: any, from: string, to: string) {
   };
 }
 
+// Read-only, aggregate projection for an authenticated, authorized admin's CRM question.
+// Raw source fields never leave the Edge Function.
+async function dashboardPeriod(admin: any, from: string, to: string, state: any, includeQuality: boolean) {
+  const [general,internal] = await Promise.all([
+    admin.rpc("crm_brokerlink_appointment_kpis",{p_from:from,p_to:to}),
+    admin.rpc("crm_brokerlink_internal_counselor_kpis",{p_from:from,p_to:to})
+  ]);
+  if (general.error || internal.error) throw statusError("Projection analytique indisponible.",503);
+  const details:any[] = [];
+  let complete=true;
+  for (let offset=0;includeQuality && offset<10000;offset+=1000) {
+    const {data,error}=await admin.from("crm_brokerlink_appointments")
+      .select("id:brokerlink_appointment_id,date:appointment_date,time:appointment_time,status:status_value,received:feedback_received,contact:feedback_contact,argumentation:feedback_argumentation,result:feedback_result,reason:feedback_non_signature_reason,source:feedback_details->>source,motif:feedback_details->>motif,precision:feedback_details->>impossible_precision")
+      .eq("campaign","LPP").gte("appointment_date",from).lte("appointment_date",to)
+      .order("appointment_date").order("brokerlink_appointment_id").range(offset,offset+999);
+    if (error) throw statusError("Détail analytique indisponible.",503);
+    details.push(...(data||[]));
+    if ((data||[]).length<1000) break;
+    if (offset===9000) complete=false;
+  }
+  const result:any=dashboardProjection({from,to,rows:general.data||[],internalRows:internal.data||[],
+    appointments:complete?details:null,employees:state.employees||[],archived:state.archived||[],
+    reviews:state.reviews||[],daily:state.daily||[],
+    dailyUpdatedAt:state.dailyUpdatedAt||null,includeCounselors:true});
+  if (!includeQuality) {
+    delete result.offTargetBySource;
+    delete result.metrics.qualityReviewValidation;
+    delete result.metrics.debriefCoverage;
+    delete result.coverage.unmatchedQuality;
+  }
+  return result;
+}
+
+async function dashboardContext(admin:any, body:Record<string,unknown>, profileId:string) {
+  const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const shift=(n:number)=>new Date(Date.parse(today+"T00:00:00Z")+n*86400000).toISOString().slice(0,10);
+  const {from,to}=body.from==null && body.to==null ? {from:shift(-7),to:shift(-1)} : dateRange(body);
+  const previous=previousPeriod(from,to);
+  const [{data,error},{data:qualityAllowed,error:qualityError}]=await Promise.all([
+    admin.rpc("crm_dot_dashboard_inputs",{p_from:previous.from,p_to:to}),
+    admin.rpc("crm_dot_recipient_allowed",{p_profile:profileId,p_topic:"quality",p_mode:"read"})
+  ]);
+  if(error) throw statusError("Sources analytiques indisponibles.",503);
+  const includeQuality=!qualityError && qualityAllowed===true;
+  const [current,prior]=await Promise.all([dashboardPeriod(admin,from,to,data,includeQuality),dashboardPeriod(admin,previous.from,previous.to,data,includeQuality)]);
+  return {version:"dashboard-v1",current,previous:prior,changes:compareDashboard(current,prior),generatedAt:new Date().toISOString(),
+    comparison:"Comparer uniquement les mesures disponibles et de même définition. Le statut signé est daté au RDV, pas à la signature."};
+}
+
 async function publishAlert(admin: any, userId: string, body: Record<string, unknown>) {
   if (Deno.env.get("DOT_ALERT_PUBLISH_ENABLED") !== "true") throw statusError("Publication privée suspendue jusqu’à validation de Dot et des destinataires.", 503);
   const key = body.dedupeKey, source = body.sourceCode, title = body.title, summary = body.summary, action = body.suggestedAction;
@@ -397,6 +447,13 @@ Deno.serve(async (request: Request) => {
         throw statusError("Lecture hors périmètre refusée.",403);
       const {data,error:contextError} = await admin.rpc("crm_dot_question_context",{p_actor:userId,p_message:body.messageId,p_topic:body.topic});
       if (contextError) throw statusError("Contexte indisponible ou refusé.",403);
+      if (body.projection==="dashboard-v1") {
+        const access=await dotAccess(admin,source.sender_auth_user_id);
+        if (access?.role_at_grant!=="admin" || !topicAllowed("performance",access?.topics) ||
+            !["performance","transformation","validation","off_target"].includes(body.topic))
+          throw statusError("Projection hors périmètre refusée.",403);
+        return json(request,{topic:body.topic,context:await dashboardContext(admin,body,source.sender_auth_user_id)});
+      }
       return json(request,{topic:body.topic,context:data});
     }
     if (body.action === "dot-recipients") {

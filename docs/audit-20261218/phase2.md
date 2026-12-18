@@ -1,0 +1,38 @@
+# Phase 2 — preuves et limites, 18 décembre 2026
+
+Référence de production observée : `e054914c`, dot-api v23. Branche de travail `audit/recette-20261218`. Les corrections de cette branche restent hors production. La matrice initiale de 414 contrôles reste dans `recipe-matrix.csv` ; ce relevé précise les preuves obtenues sans transformer les contrôles non exécutés en réussites.
+
+## Observations réelles
+
+La session administrateur autorisée a ouvert Performance & KPI et ses filtres sur le CRM publié. La période initiale affichée était du 1er septembre au 18 décembre. La liste affichait 23 éléments sélectionnés ; les compteurs indiquaient 2 796 lignes, une personne sans lignes et trois sans adresse de rapprochement. Les totaux incomplets étaient masqués. Ces nombres décrivent cette session, pas un effectif actif vérifié.
+
+Sur la période du 17 décembre, une lecture SQL agrégée de la source LPP a donné 16 honorés, 3 lapins et 2 statuts signés, dont une partie sans rapprochement. L’agrégat des lignes appelants rapprochées donne 15 honorés, 1 lapin et 1 statut signé. Ces deux populations diffèrent. La couverture et les exclusions qualité empêchent de présenter ces chiffres comme un total définitif du tableau. Le contrôle historique du lecteur Dot rapportait 16/19 ; le rapprochement et la définition doivent accompagner toute comparaison. Les ouvertures LPP quotidiennes et les statuts signés par date de rendez-vous sont des mesures distinctes. La date effective de signature n’est pas fournie par cette table. Les compteurs internes validés/refusés ne sont pas disponibles dans les lignes inspectées. Ne pas les déduire des rendez-vous pris ou des contrôles qualité.
+
+Les métadonnées de l’identité Dot indiquent les droits de lecture LPP, signaux et suivis et les droits du fil privé existant. Aucun accès paie n’a été ajouté. Une requête SQL administrateur ne prouve pas un appel effectué par l’identité cloud de Dot. Aucun nouveau message réel ni notification de test n’a été envoyé.
+
+## Correction préparée en recette
+
+L’option `dashboard-v1` prépare une projection analytique en lecture seule pour un fil autorisé d’un administrateur disposant du périmètre performance. Les champs qualité sont retirés si le droit qualité manque. La fonction SQL proposée est réservée au rôle serveur, filtre la période et projette seulement les champs nécessaires, avec empreintes de rapprochement. Le lecteur n’expose ni dossier client brut ni paie. Aucun droit d’identité existant n’est modifié. Période précédente de même longueur, définitions distinctes et valeurs indisponibles explicites. Les réponses ne constituent pas une preuve de parité pour tous les filtres individuels ou toutes les sources. Le lecteur demande par défaut les sept derniers jours complets ; des bornes ISO peuvent être fournies à l’API, jusqu’à 31 jours.
+
+Cette migration et cette version de l’API ne sont pas déployées. Le test de bout en bout avec la vraie identité cloud Dot reste bloqué sur leur mise à disposition dans un environnement autorisé. Le chemin d’accès existant reste inchangé pour les anciens appels. Avant une éventuelle publication, vérifier les écarts sur plusieurs périodes et filtres avec les responsables, puis tester lecture et refus avec l’identité réelle. Retour arrière proposé après validation : revenir au front et à la fonction précédents, retirer la nouvelle fonction SQL lorsqu’aucun appel ne l’utilise. Aucune migration n’a été appliquée en production pendant cette passe.
+
+## Preuves de recette
+
+- `tests/dot-dashboard-analytics.test.mjs` vérifie les dénominateurs, les sources, les données absentes, la fraîcheur, les doublons et les périodes.
+- `tests/dot-dashboard-sql.test.mjs` exécute la migration dans PostgreSQL embarqué isolé, teste la projection, la pseudonymisation et le refus des rôles navigateur.
+- `tests/task-realtime-lifecycle.test.mjs` simule huit heures de navigation et de visibilité pour les abonnements des tâches, sans accumulation de canaux. Il ne mesure pas le réseau ni l’ensemble des onglets.
+- `tests/employee-status-sync.test.mjs` couvre l’attente de sauvegarde et l’échec de validation d’autonomie. La propagation réelle entre comptes demeure à observer.
+- Les suites de qualité, formation, quêtes, recrutement, paie, Brokerlink, tâches et permissions sont exécutées dans la suite Node. Plusieurs contrôles sont statiques ou simulés. La vérification Deno du code Edge et les garde-fous de sécurité et de performance passent.
+- Mesure locale synthétique des fonctions d’analyse des rendez-vous, sur trois années, sans trafic Supabase : 10 personnes / 3 600 lignes, médiane 7,6 ms ; 30 / 10 800, 12,5 ms ; 50 / 18 000, 18,9 ms ; 100 / 36 000, 40 ms. Mesure ponctuelle, sans garantie de latence en production.
+
+## Contrôles encore ouverts
+
+- Observer une vraie modification entre deux sessions autorisées puis un rôle sans droit, avec délai et reconnexion. Les comptes de ces rôles ne sont pas disponibles dans la session de contrôle.
+- Tester les écritures simultanées, pannes des intégrations, reprise et restauration complète dans un environnement isolé représentatif. Les tests existants ne prouvent pas le comportement réel des fournisseurs.
+- Mesurer dans le navigateur le trafic et les délais complets de Dot sur un échange authentique autorisé ; aucun échange artificiel n’a été envoyé. La lecture cloud de la nouvelle projection reste à vérifier.
+- Obtenir les métriques d’usage et d’egress facturé du compte Supabase. Les compteurs SQL cumulés ne sont pas une facture. Une journée complète multi-utilisateurs et les coûts mensuels ne sont pas mesurés.
+- Vérifier les PDF privés, exports, accès RH/paie et opérations métier de chaque rôle dans une recette dédiée. Aucun accès supplémentaire ni rôle n’a été activé pour ce contrôle.
+
+## Intégrité observée en production
+
+Trois contrôles agrégés en lecture seule ont donné zéro référence de tâche vers une quête absente, zéro clé source de tâche dupliquée et zéro identifiant de rendez-vous Brokerlink dupliqué. Requête reproductible dans `tests/sql/phase2_integrity_readonly.sql`. Ce contrôle ne couvre pas toutes les associations applicatives ni les conflits d’écriture.

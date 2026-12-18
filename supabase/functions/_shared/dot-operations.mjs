@@ -24,7 +24,7 @@ const topics = [
   ["training", /(?:^|[^\p{L}\p{N}])(formation\w*|coaching|efficacit[ée]|post.formation)(?![\p{L}\p{N}])/iu],
   ["recruitment", /\b(recrutement|candidature\w*|entretiens? de recrutement)\b/iu],
   ["quality", /(?:^|[^\p{L}\p{N}])(qualit[ée]|[ée]coute\w*|d[ée]brief\w*|hors.cible)(?![\p{L}\p{N}])/iu],
-  ["performance", /(?:^|[^\p{L}\p{N}])(kpi|performance\w*|pr[ée]sence|lapins?|lpp|transformation|validation des rdv|statistiques?|rendez.vous|rdv)(?![\p{L}\p{N}])/iu],
+  ["performance", /(?:^|[^\p{L}\p{N}])(kpi|performance\w*|pr[ée]sence|lapins?|lpp|transformation|validation des rdv|statistiques?|rendez.vous|rdv|signatures?|ouvertures?)(?![\p{L}\p{N}])/iu],
   ["quest", /(?:^|[^\p{L}\p{N}])(t[âa]che\w*|qu[êe]te\w*|[ée]ch[ée]ance\w*|alerte\w*)(?![\p{L}\p{N}])/iu],
 ];
 export function classifyDotQuestion(value) {

@@ -58,6 +58,22 @@ test('reopening a task view only reads existing tasks', async () => {
   assert.equal(state.writes, 0);
 });
 
+test('eight simulated hours of task navigation and visibility changes do not accumulate channels', () => {
+  const { state, hooks } = harness();
+  state.route = 'tasks';
+  for (let minute = 0; minute < 480; minute++) {
+    state.visible = minute % 60 < 45;
+    state.route = minute % 60 < 30 ? 'tasks' : 'dashboard';
+    hooks.syncTaskRealtime(false);
+    hooks.syncTaskRealtime(false);
+    assert.ok(state.opened - state.closed <= 1);
+  }
+  state.visible = false;
+  hooks.syncTaskRealtime(false);
+  assert.equal(state.opened, state.closed);
+  assert.equal(state.writes, 0);
+});
+
 test('accented legacy completion is preserved when reading historical tasks', async () => {
   const { state, hooks, dashboardTasks } = harness();
   state.legacy = { tasks: [{ id: 1, title: 'Essai', status: 'Complétée' },

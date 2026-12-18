@@ -105,7 +105,9 @@
           const context = document.createElement("button"); context.type = "button"; context.textContent = "Lire le contexte · " + topic;
           context.onclick = async () => {
             try {
-              const data = await dotAction("dot-context",{messageId:message.message_id,topic});
+              const projection = message.authorRole === "admin" && ["performance","transformation","validation","off_target"].includes(topic)
+                ? {projection:"dashboard-v1"} : {};
+              const data = await dotAction("dot-context",{messageId:message.message_id,topic,...projection});
               const result = document.createElement("pre"); result.textContent = JSON.stringify(data.context,null,2); card.append(result);
             } catch(error) { setStatus(error.message,"error"); }
           };

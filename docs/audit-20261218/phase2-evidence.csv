@@ -1,0 +1,11 @@
+module,action,role,attendu,obtenu,statut,preuve
+Performance,filtres,admin,affichage des filtres,ouverts en production,production,phase2.md
+Brokerlink,rapprochement 17 décembre,admin,comptages cohérents,écart population brute et rapprochée,production lecture SQL,phase2.md
+Dot,lecture historique,identité Dot,16 honorés sur 19,rapport cloud antérieur,rapport externe,coordination 7833082918
+Dot,projection analytique,admin autorisé,agrégats sans données brutes,tests et SQL isolés,recette,tests/dot-dashboard-analytics.test.mjs
+Dot,accès SQL direct,authenticated,refus,refus observé en SQL isolé,recette,tests/dot-dashboard-sql.test.mjs
+Tâches,abonnements 8 heures,session simulée,aucune accumulation,un canal maximum,simulation,tests/task-realtime-lifecycle.test.mjs
+Collaborateurs,validation autonomie,gestionnaire simulé,attendre sauvegarde,échec et succès simulés,simulation,tests/employee-status-sync.test.mjs
+Synchronisation,modification réelle,Anna et autre rôle,propagation et isolation,session supplémentaire absente,bloqué,phase2.md
+Dot,réveil et réponse,identité cloud,délai réel,aucun message de test envoyé,non vérifié,phase2.md
+Supabase,egress quotidien,compte facturation,mesure réelle,accès métriques requis,bloqué,phase2.md
