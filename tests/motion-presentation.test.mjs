@@ -11,7 +11,8 @@ test("presentation is wired once and respects reduced motion", () => {
   assert.match(read("src/motion-presentation.css"), /prefers-reduced-motion/);
 });
 test("presentation does not call business services or change form actions", () => {
-  assert.doesNotMatch(script, /\b(fetch|XMLHttpRequest|supabase|rpc|preventDefault|stopPropagation)\b/);
+  assert.doesNotMatch(script, /\b(fetch|XMLHttpRequest|supabase|rpc|stopPropagation)\b/);
+  assert.match(script, /if \(event\.key === "Escape"\) \{\s*event\.preventDefault\(\)/);
   assert.match(script, /pointer: fine/);
   assert.match(script, /aria-hidden/);
 });
