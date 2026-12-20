@@ -110,3 +110,11 @@ body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-panel{background:linea
 #ccRecruitmentRoot .rec-v2-source-table{border:1px solid #60364f;border-radius:10px;background:#2c192d;padding:12px;color:#f7c5df}
 #ccRecruitmentRoot .rec-v2-source-table[open]{grid-column:1/-1}
 @media(max-width:600px){body.cc-v2 #screen-recruitment #ccRecruitmentRoot .cc-rec-head{padding:15px;min-height:120px}}
+
+/* Make the Google invitation choice distinct from ordinary form fields. */
+#ccRecruitmentRoot .cc-rec-form .cc-rec-google-option{display:flex;align-items:flex-start;gap:12px;padding:15px;border:1px solid #e67fb5;border-radius:12px;background:#49243e;cursor:pointer}
+#ccRecruitmentRoot .cc-rec-form .cc-rec-google-option input[type=checkbox]{width:22px;height:22px;min-width:22px;margin:2px 0 0;accent-color:#f45cb5;cursor:pointer}
+#ccRecruitmentRoot .cc-rec-google-option span{display:grid;gap:5px}
+#ccRecruitmentRoot .cc-rec-google-option strong{color:#fff0f8;font-size:15px}
+#ccRecruitmentRoot .cc-rec-google-option small{color:#e8cddd;line-height:1.45}
+#ccRecruitmentRoot .cc-rec-google-option:focus-within{outline:2px solid #ffadd0;outline-offset:2px}
