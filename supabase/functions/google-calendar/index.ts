@@ -6,7 +6,17 @@ const publishable = Deno.env.get("SUPABASE_ANON_KEY") || Deno.env.get("SUPABASE_
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const clientId = Deno.env.get("GOOGLE_OAUTH_CLIENT_ID") || "";
 const clientSecret = Deno.env.get("GOOGLE_OAUTH_CLIENT_SECRET") || "";
-const redirectUri = Deno.env.get("GOOGLE_OAUTH_REDIRECT_URI") || "";
+// Le rappel OAuth public de cette fonction est stable. Une URI explicitement
+// configurée reste prioritaire pour les installations utilisant un domaine dédié.
+const redirectUri = Deno.env.get("GOOGLE_OAUTH_REDIRECT_URI")
+  || (url ? url.replace(/\/+$/, "") + "/functions/v1/google-calendar" : "");
+const missingGoogleConfig = [
+  ...(!clientId ? ["GOOGLE_OAUTH_CLIENT_ID"] : []),
+  ...(!clientSecret ? ["GOOGLE_OAUTH_CLIENT_SECRET"] : []),
+  ...(!redirectUri ? ["GOOGLE_OAUTH_REDIRECT_URI"] : []),
+];
+// Journalise uniquement les noms manquants, jamais leurs valeurs.
+if (missingGoogleConfig.length) console.warn("google-calendar missing configuration:", missingGoogleConfig.join(", "));
 const appUrl = Deno.env.get("GOOGLE_CALENDAR_APP_URL") || "https://capsule-call.com/";
 const allowedOrigins = new Set((Deno.env.get("GOOGLE_CALENDAR_ALLOWED_ORIGINS")
   || "https://capsule-call.com,https://www.capsule-call.com,http://localhost:8080")
@@ -341,7 +351,10 @@ Deno.serve(async req => {
     const body = await req.json().catch(() => ({}));
     action = String(body.action || "");
     recordId = String(body.interview_id || body.activity_id || "");
-    if (action === "start") return json({ authorizationUrl: await createAuthorizationUrl(auth.user.id) }, 200, origin);
+    if (action === "start") {
+      if (missingGoogleConfig.length) return json({ error: "google_not_configured", missing: missingGoogleConfig }, 503, origin);
+      return json({ authorizationUrl: await createAuthorizationUrl(auth.user.id) }, 200, origin);
+    }
     if (!clientId || !clientSecret) return json({ error: "google_not_configured" }, 503, origin);
     if (action === "sync-interview") return json(await syncInterview(auth.userClient, String(body.interview_id || "")), 200, origin);
     if (action === "cancel-interview") return json(await cancelInterview(auth.userClient, String(body.interview_id || "")), 200, origin);
