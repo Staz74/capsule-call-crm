@@ -3,6 +3,7 @@
   "use strict";
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const fine = matchMedia("(hover: hover) and (pointer: fine)");
+  document.documentElement.classList.add("cc-motion-ready");
   let mark = null, markAnimation = null;
   const clear = () => {
     markAnimation?.cancel();
@@ -13,27 +14,30 @@
   const play = (element, frames) => {
     if (reduced.matches || !element?.animate) return;
     const animation = element.animate(frames, {
-      duration: 230, easing: "cubic-bezier(.22,.8,.25,1)"
+      duration: 340, easing: "cubic-bezier(.22,.8,.25,1)"
     });
     animation.finished.catch(() => {});
   };
   reduced.addEventListener("change", clear);
   addEventListener("scroll", clear, true);
   addEventListener("resize", clear);
-  const tabSelector = "[data-performance-tab],[data-p9-tab]";
+  const tabSelector = "[data-performance-tab],[data-attendance-view],[data-p9-tab]";
+  const tabAttribute = tab => tab.hasAttribute("data-performance-tab") ? "data-performance-tab" :
+    tab.hasAttribute("data-attendance-view") ? "data-attendance-view" : "data-p9-tab";
   document.addEventListener("click", event => {
     const tab = event.target.closest(tabSelector);
-    if (!tab || reduced.matches || event.detail === 0) return;
-    const selector = tab.hasAttribute("data-performance-tab") ? "[data-performance-tab]" : "[data-p9-tab]";
+    if (!tab || reduced.matches) return;
+    const attribute = tabAttribute(tab);
+    const selector = "[" + attribute + "]";
     const group = tab.parentElement;
     const previous = group?.querySelector(selector + '[aria-selected="true"],' + selector + ".active") || tab;
     const from = previous.getBoundingClientRect();
-    const key = tab.getAttribute(selector === "[data-performance-tab]" ? "data-performance-tab" : "data-p9-tab");
+    const key = tab.getAttribute(attribute);
     clear();
     requestAnimationFrame(() => {
       if (reduced.matches) return;
       const current = [...document.querySelectorAll(selector)].find(el =>
-        el.getAttribute(selector === "[data-performance-tab]" ? "data-performance-tab" : "data-p9-tab") === key &&
+        el.getAttribute(attribute) === key &&
         el.getBoundingClientRect().width > 0 &&
         (el.getAttribute("aria-selected") === "true" || el.classList.contains("active")));
       if (!current) return;
@@ -50,7 +54,7 @@
         frame(from.left, from.width),
         {...frame(Math.min(from.left, to.left), Math.max(from.right, to.right) - Math.min(from.left, to.left)), offset: .38},
         frame(to.left, to.width)
-      ], {duration: 230, easing: "cubic-bezier(.22,.8,.25,1)"});
+      ], {duration: 340, easing: "cubic-bezier(.22,.8,.25,1)"});
       markAnimation.finished.then(clear, () => {});
     });
   }, true);
@@ -60,7 +64,7 @@
     const menu = details.querySelector(".synthesis-picker-menu");
     if (menu) {
       menu.style.transformOrigin = "top left";
-      play(menu, [{opacity: 0, transform: "scale(.97)"}, {opacity: 1, transform: "none"}]);
+      play(menu, [{opacity: 0, transform: "translateY(-7px) scale(.94)"}, {opacity: 1, transform: "none"}]);
     }
   }, true);
   const wired = new WeakSet();
@@ -101,7 +105,7 @@
       const velocity = previous ? (ev.clientX - previous.x) / dt : 0;
       previous = {x: ev.clientX, t: now};
       animation?.cancel();
-      card.style.transform = "perspective(900px) rotateY(" + Math.max(-1.4, Math.min(1.4, velocity * 2.8)) + "deg)";
+      card.style.transform = "perspective(900px) rotateY(" + Math.max(-3.5, Math.min(3.5, velocity * 5)) + "deg)";
       clearTimeout(rest);
       rest = setTimeout(settle, 100);
     });
