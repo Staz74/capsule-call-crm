@@ -1,0 +1,25 @@
+.cc-motion-tab-mark {
+  position: fixed;
+  height: 3px;
+  border-radius: 4px;
+  background: #e58ebd;
+  pointer-events: none;
+  z-index: 9998;
+}
+.cc-motion-magnet {
+  position: relative;
+  overflow: hidden;
+}
+.cc-motion-magnet::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at calc(50% + var(--cc-mx, 0px)) calc(50% + var(--cc-my, 0px)), #fff3, transparent 70%);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.cc-motion-magnet:hover::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce), (pointer: coarse) {
+  .cc-motion-magnet::after, .cc-motion-tab-mark { display: none; }
+}
