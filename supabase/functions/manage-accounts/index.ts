@@ -239,11 +239,16 @@ Deno.serve(async (req: Request) => {
         const { error } = await admin.auth.admin.updateUserById(id, attributes);
         if (error) throw error;
       }
-      const update: Record<string, unknown> = { role, is_active: isActive, employee_id: role === "caller" ? target.employee_id : null, updated_at: new Date().toISOString() };
+      const now = new Date().toISOString();
+      const update: Record<string, unknown> = { role, is_active: isActive, employee_id: role === "caller" ? target.employee_id : null, updated_at: now };
+      if (body.password !== undefined) update.credentials_updated_at = now;
       if (displayName !== undefined) update.display_name = displayName;
-      const { error } = await admin.from("crm_profiles").update(update).eq("id", id);
-      if (error) throw error;
-      return json({ updated: true });
+      const { data: updatedProfile, error } = await admin.from("crm_profiles").update(update).eq("id", id).select("id,role,is_active").single();
+      if (error || !updatedProfile) {
+        if (body.password !== undefined) return json({ error: "Mot de passe modifié dans Auth, mais la synchronisation du profil a échoué. Vérifie le compte avant de réessayer." }, 500);
+        throw error || new Error("Profil non mis à jour.");
+      }
+      return json({ updated: true, id: updatedProfile.id });
     }
     return json({ error: "Action inconnue." }, 400);
   } catch (error) {
