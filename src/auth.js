@@ -1364,7 +1364,7 @@
     const list = $("dashTasks");
     if (!list) return;
     const state = dashboardData(), today = dashboardZurichDate();
-    const tasks = (state.tasks || []).filter(task => task?.status !== "Terminée" && task?.due && String(task.due).slice(0,10) <= today)
+    const tasks = (state.tasks || []).filter(task => !/termin|done|complete|annul|cancel/i.test(String(task?.status||"")) && task?.due && String(task.due).slice(0,10) <= today)
       .sort((a,b) => String(a.due).localeCompare(String(b.due)) || String(a.title).localeCompare(String(b.title))).slice(0,8);
     list.innerHTML = tasks.length ? tasks.map(task => {
       const due = String(task.due).slice(0,10), overdue = due < today;
@@ -2042,6 +2042,7 @@
       board.onkeydown=event=>{if(event.key!=="Enter"&&event.key!==" ")return;const card=event.target.closest("[data-task-history-card]");if(!card)return;event.preventDefault();const entry=taskHistory.find(item=>String(item.id)===String(card.dataset.taskHistoryCard));if(entry)openTaskHistoryDetails(entry,window.crmGetLocalState?.()||state)};
     }
     window.ensureMandatoryTasks=generateDailyTasks;
+    window.ccAttachDailySchedules?.();
     window.renderTasks=renderPipeline;
     window.ccGenerateDailyRoleTasks=generateDailyTasks;
     window.ccVisibleTasksForRole=visibleTaskList;

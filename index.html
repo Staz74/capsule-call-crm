@@ -876,7 +876,7 @@ function renderDash(){
   const eligible=employees.filter(e=>["Actif","En onboarding","Débutant","Autonome"].includes(e.status)&&stageKeyForEmployee(e));
  const target=eligible.reduce((n,e)=>n+Number(controlRules.quality[stageKeyForEmployee(e)]?.listens||0),0);
  const done=qualityHistory.filter(x=>inWeek(x.date)&&eligible.some(e=>e.name===x.employee)).length;
- const open=tasks.filter(t=>t.status!=="Terminée");
+ const open=tasks.filter(t=>!/termin|done|complete|annul|cancel/i.test(String(t.status||"")));
  const todayKey=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}-${String(today.getDate()).padStart(2,"0")}`;
  const late=open.filter(t=>t.due&&t.due<todayKey).length;
  $("#activeMetric").textContent=active;$("#beginnerMetric").textContent=beginner;$("#onboardingMetric").textContent=onboarding;
@@ -1365,9 +1365,9 @@ function renderQualityMetrics(){
  const evaluations=qualityHistory.filter(x=>names.has(x.employee)&&x.listenType!=="appointment_validation"),average=evaluations.length?Math.round(evaluations.reduce((sum,x)=>sum+(Number(x.score)||0),0)/evaluations.length):null;
  const selectedEmployee=people.find(e=>e.name===selected);
  const relatedTask=t=>{if(!selected)return true;const text=(String(t.title||"")+" "+String(t.desc||"")).toLocaleLowerCase("fr");return text.includes(selected.toLocaleLowerCase("fr"))||String(t.id).includes(":"+(selectedEmployee?.id||"?")+":")};
- const openCoachings=tasks.filter(t=>t.status!=="Terminée"&&relatedTask(t)&&(t.action==="coaching"||/coach/i.test(String(t.title||"")+" "+String(t.desc||""))));
+ const openCoachings=tasks.filter(t=>!/termin|done|complete|annul|cancel/i.test(String(t.status||""))&&relatedTask(t)&&(t.action==="coaching"||/coach/i.test(String(t.title||"")+" "+String(t.desc||""))));
  const todayKey=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
- const overdue=tasks.filter(t=>t.status!=="Terminée"&&t.due&&t.due<todayKey&&relatedTask(t));
+ const overdue=tasks.filter(t=>!/termin|done|complete|annul|cancel/i.test(String(t.status||""))&&t.due&&t.due<todayKey&&relatedTask(t));
  $("#qualityListensValue").textContent=weeklyListens+" / "+weeklyTarget;
  $("#qualityListensMeta").textContent=selected?"Écoutes cette semaine pour "+selected:"Écoutes de la semaine / objectifs hebdomadaires de l’équipe";
  $("#qualityScoreValue").textContent=average===null?"—":average+" %";
