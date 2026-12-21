@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const source = readFileSync(new URL("../src/auth.js", import.meta.url), "utf8");
-const section = source.slice(source.indexOf("  let accountAccessFlight = null;"), source.indexOf("  async function pollRemoteCollaboratorChanges("));
+const section = source.slice(source.indexOf("  let accountAccessFlight = null,"), source.indexOf("  async function pollRemoteCollaboratorChanges("));
 function fixture({ role = "rh", credential = null, serverRole = role, serverCredential = credential, access = { moduleAccess: { rh: ["recruitment"] } } } = {}) {
   const events = [], storage = new Map([["capsule_appPermissions", "{}"]]);
   const context = {
