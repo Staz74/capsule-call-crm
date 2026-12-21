@@ -74,6 +74,7 @@ jobs:
           python - <<'PY'
           import os
           import re
+          import json
           path = "index.html"
           with open(path, encoding="utf-8") as page:
               html = page.read()
@@ -81,6 +82,8 @@ jobs:
           html = re.sub(r'((?:src|href)="\./src/[^"?]+)(?:\?v=[^"]*)?"', lambda match: match.group(1) + "?v=" + version + '"', html)
           with open(path, "w", encoding="utf-8") as page:
               page.write(html)
+          with open("release.json", "w", encoding="utf-8") as release:
+              json.dump({"build": version}, release)
           PY
       - name: Upload static application
         uses: actions/upload-pages-artifact@v3
