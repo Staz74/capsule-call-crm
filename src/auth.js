@@ -3131,7 +3131,10 @@ function setupTaskBoardEnhancements() {
       try {
         try {
           if (!window.crmEnsureCurrentRelease) throw new Error("Vérification de version indisponible. Recharge la page et réessaie.");
-          if (!await window.crmEnsureCurrentRelease()) return;
+          if (!await window.crmEnsureCurrentRelease()) {
+            showMessage("loginMessage", "Une nouvelle version est disponible. Appuie sur « Recharger le site » en haut à droite.", false);
+            setBusy(false); document.body.classList.remove("auth-pending"); return;
+          }
         } catch (releaseError) {
           showMessage("loginMessage", releaseError.message || "Impossible de vérifier la version. Réessaie.");
           setBusy(false); document.body.classList.remove("auth-pending"); return;
