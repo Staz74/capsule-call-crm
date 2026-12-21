@@ -627,6 +627,12 @@
     return next;
   };
 
+  window.crmFlushAllPending = async () => {
+    const keys = new Set([...cloudSaveQueued.keys(), ...cloudSaveRunning.keys(),
+      ...Object.entries(readPendingCloudWrites()).filter(([, entry]) => entry?.userId === String(currentUser?.id || "")).map(([key]) => key)]);
+    const results = await Promise.all([...keys].map(key => window.crmFlushState(key)));
+    return results.every(Boolean);
+  };
   window.crmFlushState = async (key) => {
     const flushed = cloudSaveQueued.has(key) ? await flushCloudSave(key, true) : true;
     if (flushed === false) return false;
@@ -763,7 +769,8 @@
       const { data: roleAccess, error: roleAccessError } = await client.rpc("crm_my_role_access");
       if (roleAccessError) throw roleAccessError;
       const safeAccess = roleAccess && typeof roleAccess === "object" ? roleAccess : {};
-      storedOriginal.call(localStorage, "capsule_appPermissions", JSON.stringify(safeAccess));
+      appliedRoleAccess = JSON.stringify(safeAccess);
+      storedOriginal.call(localStorage, "capsule_appPermissions", appliedRoleAccess);
     }
     const local = typeof window.crmGetLocalState === "function" ? window.crmGetLocalState() : {};
     const remote = new Map();
@@ -986,6 +993,19 @@
       else { document.querySelectorAll(".screen").forEach((screen) => { screen.classList.toggle("active", screen.id === "screen-" + target); }); }
     }
   }
+  window.crmApplyPermissions = applyPermissions;
+  window.crmSaveRolePermissions = async (permissions, role) => {
+    if (currentProfile?.role !== "admin" || !cloudReady) throw new Error("Connexion administrateur requise.");
+    localStorage.setItem("capsule_appPermissions", JSON.stringify(permissions));
+    if (!await window.crmFlushState("appPermissions")) throw new Error("Les droits restent en attente de synchronisation.");
+    const { data, error } = await client.from("crm_state_secure").select("payload").eq("state_key","appPermissions").single();
+    if (error) throw error;
+    const actual = data?.payload?.moduleAccess?.[role];
+    const expected = permissions?.moduleAccess?.[role];
+    if (!Array.isArray(actual) || JSON.stringify([...actual].sort()) !== JSON.stringify([...(expected || [])].sort()))
+      throw new Error("Les droits enregistrés sur le serveur diffèrent. Recharge les permissions avant de réessayer.");
+    return true;
+  };
   window.crmCurrentRole = () => currentProfile?.role || "";
   window.crmCurrentProfile = () => currentProfile;
   window.crmClearLocalCacheKeys = keys => { for (const key of Array.isArray(keys)?keys:[]) { try { storedOriginal.call(localStorage, "capsule_"+String(key), "[]"); } catch {} } };
@@ -1670,6 +1690,41 @@
     liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250);
   }
 
+  let accountAccessFlight = null, appliedRoleAccess = null;
+  async function refreshMyAccountAccess() {
+    const userId = currentUser?.id, profile = currentProfile;
+    if (!userId || !profile || !cloudReady) return false;
+    if (accountAccessFlight) return accountAccessFlight;
+    const operation = (async () => {
+      const { data, error } = await client.from("crm_profiles")
+        .select("id,role,is_active,credentials_updated_at").eq("id", userId).maybeSingle();
+      if (error) throw error;
+      if (currentUser?.id !== userId) return false;
+      if (!data || !data.is_active || data.role !== profile.role ||
+          (data.credentials_updated_at || null) !== (profile.credentials_updated_at || null)) {
+        pauseCloudForSessionIssue("Ton accès a été modifié. Reconnecte-toi pour appliquer les nouveaux paramètres.");
+        await client.auth.signOut({ scope:"local" });
+        return true;
+      }
+      if (profile.role === "admin" || profile.role === "caller") return false;
+      const result = await client.rpc("crm_my_role_access");
+      if (result.error) throw result.error;
+      if (currentUser?.id !== userId) return false;
+      const access = result.data && typeof result.data === "object" ? result.data : {};
+      const raw = JSON.stringify(access);
+      if (appliedRoleAccess === raw) return false;
+      appliedRoleAccess = raw;
+      storedOriginal.call(localStorage, "capsule_appPermissions", raw);
+      applyPermissions(profile.role);
+      scheduleRemoteStateRefresh("*");
+      return true;
+    })();
+    accountAccessFlight = operation;
+    try { return await operation; }
+    catch (error) { console.warn("CRM account access refresh:", error); return false; }
+    finally { if (accountAccessFlight === operation) accountAccessFlight = null; }
+  }
+
   async function pollRemoteCollaboratorChanges(force = false) {
     if (!currentUser || !cloudReady || liveCollaboratorPollRunning || document.visibilityState === "hidden") return;
     const now = Date.now();
@@ -1677,6 +1732,8 @@
     liveCollaboratorLastPollAt = now;
     liveCollaboratorPollRunning = true;
     try {
+      await refreshMyAccountAccess();
+      if (!currentUser || !cloudReady) return;
       const { data, error } = await client.from("crm_state_secure").select("state_key,updated_at").neq("state_key","kpiRows");
       if (error) {
         if (!liveCollaboratorLogWarned) { console.warn("CRM live state fallback sync:",error); liveCollaboratorLogWarned=true; }
@@ -2272,6 +2329,11 @@ function setupTaskBoardEnhancements() {
       const modal=$("modalbg");
       if(modal)new MutationObserver(()=>{if(liveCollaboratorRefreshPending&&!modal.classList.contains("open")){window.clearTimeout(liveCollaboratorRefreshTimer);liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250)}}).observe(modal,{attributes:true,attributeFilter:["class"]});
     }
+    if (!window.ccCrmAccessRealtimeChannel) {
+      window.ccCrmAccessRealtimeChannel = client.channel("crm-access-revision")
+        .on("postgres_changes",{event:"UPDATE",schema:"public",table:"crm_access_revision"},() => { void refreshMyAccountAccess(); })
+        .subscribe(status => { if (status === "SUBSCRIBED") void refreshMyAccountAccess(); });
+    }
     if (!window.ccCrmStateRealtimeChannel) {
       window.ccCrmStateRealtimeChannel=client.channel("crm-state-live")
         .on("postgres_changes",{event:"*",schema:"public",table:"crm_state",filter:"state_key=neq.kpiRows"},payload=>{
@@ -2449,7 +2511,7 @@ function setupTaskBoardEnhancements() {
     let profileResult = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        profileResult = await client.from("crm_profiles").select("id,username,display_name,role,is_active,employee_id").eq("id", user.id).maybeSingle();
+        profileResult = await client.from("crm_profiles").select("id,username,display_name,role,is_active,employee_id,credentials_updated_at").eq("id", user.id).maybeSingle();
       } catch (profileError) {
         profileResult = { data: null, error: profileError };
       }
