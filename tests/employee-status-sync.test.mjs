@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import lifecycle from '../src/employee-lifecycle.js';
 
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const auth=fs.readFileSync(new URL('../src/auth.js',import.meta.url),'utf8');
@@ -19,7 +20,7 @@ test('cloud baseline remains independent after a UI mutation',()=>{
 async function runValidation(success){
   const calls=[],employee={id:1,name:'Test',status:'Débutant'},storage=new Map();
   const context=vm.createContext({
-    employees:[employee],window:{crmFlushState:async key=>{calls.push(key);return success}},
+    employees:[employee],window:{ccEmployeeLifecycle:lifecycle,crmFlushState:async key=>{calls.push(key);return success}},
     confirm:()=>true, set:()=>{}, localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
     recordOnboardingHistory:()=>calls.push('history'),toast:message=>calls.push(message),
     renderEmployees:()=>{},ensureMandatoryTasks:()=>{},renderOnboarding:()=>{},renderDash:()=>{},renderOnboardingDetail:()=>{},

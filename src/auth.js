@@ -237,7 +237,7 @@
         if (!completed || completed < today) return false;
       }
       return true;
-    }).map(task => ["En cours","In progress"].includes(String(task.status || "")) ? { ...task, status:"À faire" } : task);
+    });
   }
   const dataKeys = ["employees","candidates","archivedEmployees","archivedCandidates","appPermissions","tasks","taskHistory","qualityHistory","coachingHistory","synthesisActions","onboardingHistory","attendanceHistory","reports","meetings","docs","kpiRows","controlRules","trainingThemes","trainingAgenda","trainingHistory","trainingObservationArchive","trainingObservationArchiveInitialized","appointmentReviewHistory"];
   const storedOriginal = Storage.prototype.setItem;
@@ -1574,6 +1574,12 @@
     if(set.has("archivedEmployees")){window.renderEmployeeArchive?.();window.renderSettingsArchives?.();}
     if(employees){window.crmReconcileOnboardingProduction?.();window.renderEmployees?.();window.renderOnboarding?.();window.ccRefreshOnboardingDetail?.();window.ccRefreshEmployeeProfile?.();window.renderDash?.();window.renderTasks?.();window.crmRenderPerformanceModule?.();window.crmRenderSynthesis?.();}
     if(tasks){window.renderTasks?.();window.renderTaskHistory?.();window.renderDash?.();}
+    if(set.has("candidates")||set.has("archivedCandidates")){
+      window.renderCandidates?.();window.renderCandidateArchive?.();
+    }
+    if([...set].some(key=>key.startsWith("local:cc_attendance_"))||set.has("attendanceHistory")){
+      window.crmRenderPerformanceModule?.();window.ccRefreshEmployeeProfile?.();window.renderDash?.();
+    }
     if(set.has("qualityHistory")||set.has("coachingHistory")){window.renderQualityModule?.();window.renderCoachingModule?.();window.renderQualityMetrics?.();window.crmRenderSynthesis?.();}
     if(set.has("reports")||set.has("meetings")){window.renderReports?.();window.crmRenderSynthesis?.();if(set.has("meetings"))window.crmRenderFormationAgenda?.();}
     if(set.has("docs"))window.renderDocs?.();
@@ -1593,8 +1599,8 @@
     const active = document.activeElement;
     const editingField = active?.matches?.("input,textarea,select,[contenteditable='true']") && active.id !== "globalSearch";
     if (modalOpen || editingField) {
+      // Preserve the draft. The modal-close and focus-out listeners resume the pending refresh.
       window.clearTimeout(liveCollaboratorRefreshTimer);
-      liveCollaboratorRefreshTimer = window.setTimeout(applyRemoteCollaboratorRefresh, 1500);
       return;
     }
     liveCollaboratorRefreshPending = false;
@@ -1681,8 +1687,7 @@
       for (const row of data||[]) {
         const version=row?.updated_at||null, key=row?.state_key;
         if (!key) continue;
-        if (!liveStateVersions.has(key)) { liveStateVersions.set(key,version); changedKeys.push(key); continue; }
-        if (liveStateVersions.get(key)!==version) { liveStateVersions.set(key,version); changedKeys.push(key); }
+        if (!liveStateVersions.has(key) || liveStateVersions.get(key)!==version) changedKeys.push(key);
       }
       changedKeys.forEach(key=>scheduleRemoteStateRefresh(key));
     } catch (error) {
@@ -2271,8 +2276,8 @@ function setupTaskBoardEnhancements() {
       window.ccCrmStateRealtimeChannel=client.channel("crm-state-live")
         .on("postgres_changes",{event:"*",schema:"public",table:"crm_state",filter:"state_key=neq.kpiRows"},payload=>{
           const row=payload?.new||payload?.old;
-          if(row?.state_key&&row?.updated_at)liveStateVersions.set(row.state_key,row.updated_at);
-           scheduleRemoteStateRefresh(row?.state_key);
+          // A version is acknowledged only after its payload has been applied.
+          scheduleRemoteStateRefresh(row?.state_key);
         })
         .subscribe((status,error)=>{
           if(status==="SUBSCRIBED"){liveRealtimeConnected=true;console.info("CRM Realtime is connected.");}
@@ -2985,7 +2990,7 @@ function setupTaskBoardEnhancements() {
     table.addEventListener("click", event => {
       if (event.target.closest(".cc-onboard-status-select")) event.stopPropagation();
     });
-    table.addEventListener("change", event => {
+    table.addEventListener("change", async event => {
       const select = event.target.closest(".cc-onboard-status-select");
       if (!select) return;
       event.stopPropagation();
@@ -3001,19 +3006,10 @@ function setupTaskBoardEnhancements() {
         : "Passer " + employee.name + " au statut Autonome ? Le rythme autonome sera appliqué.";
       if (!window.confirm(prompt)) { select.value = ""; return; }
 
-      employee.status = nextStatus;
-      employee.progress = nextStatus === "Autonome" ? 100 : 80;
-      employee.step = nextStatus === "Autonome"
-        ? "Autonomie validée par le responsable"
-        : "Entrée en production";
-      try {
-        const key = "cc_onboarding_steps_" + employeeId;
-        const stages = JSON.parse(localStorage.getItem(key) || "{}");
-        for (let index = 0; index < 4; index++) stages[index] = "completed";
-        if (nextStatus === "Autonome") stages[4] = "completed";
-        else delete stages[4];
-        localStorage.setItem(key, JSON.stringify(stages));
-      } catch (error) { console.error("Onboarding status update:", error); }
+      const key = "cc_onboarding_steps_" + employeeId;
+      let stages={};try{stages=JSON.parse(localStorage.getItem(key)||"{}")||{}}catch{}
+      const updated=window.ccEmployeeLifecycle.apply(employee,nextStatus,stages);
+      localStorage.setItem(key,JSON.stringify(updated));
 
       if (typeof recordOnboardingHistory === "function") {
         recordOnboardingHistory(employeeId, "Statut passé à " + nextStatus,
@@ -3025,7 +3021,14 @@ function setupTaskBoardEnhancements() {
       if (typeof renderOnboarding === "function") renderOnboarding();
       if (typeof renderDash === "function") renderDash();
       if (typeof renderOnboardingDetail === "function") renderOnboardingDetail(employeeId);
-      if (typeof window.toast === "function") window.toast(employee.name + " est maintenant " + nextStatus + ".");
+      try {
+        const saved=await Promise.all(["employees","local:"+key,"onboardingHistory"].map(k=>window.crmFlushState(k)));
+        if(saved.some(ok=>!ok))throw new Error("Synchronisation en attente");
+        window.toast?.(employee.name+" est maintenant "+nextStatus+". Statut synchronisé.");
+      } catch(error) {
+        console.error("Onboarding status sync:",error);
+        window.toast?.("Statut à synchroniser. Garde la page ouverte et vérifie la connexion.");
+      }
     });
 
     new MutationObserver(paint).observe(table, { childList: true, subtree: true });
