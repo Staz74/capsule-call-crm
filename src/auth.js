@@ -1600,6 +1600,11 @@
     const set=new Set(keys);
     const employees=set.has("employees")||set.has("archivedEmployees")||[...set].some(key=>key.startsWith("local:cc_onboarding_steps_")||key==="onboardingHistory");
     const tasks=set.has("tasks")||set.has("taskHistory")||set.has("qualityHistory")||set.has("coachingHistory")||set.has("controlRules");
+    // A changed employee or schedule can create today's obligations after login.
+    // Re-evaluate only for roles already permitted to generate them.
+    if((set.has("employees")||set.has("controlRules"))&&["admin","chef_plateau"].includes(String(window.crmCurrentRole?.()||""))){
+      window.ensureMandatoryTasks?.();
+    }
     if(set.has("archivedEmployees")){window.renderEmployeeArchive?.();window.renderSettingsArchives?.();}
     if(employees){window.crmReconcileOnboardingProduction?.();window.renderEmployees?.();window.renderOnboarding?.();window.ccRefreshOnboardingDetail?.();window.ccRefreshEmployeeProfile?.();window.renderDash?.();window.renderTasks?.();window.crmRenderPerformanceModule?.();window.crmRenderSynthesis?.();}
     if(tasks){window.renderTasks?.();window.renderTaskHistory?.();window.renderDash?.();}

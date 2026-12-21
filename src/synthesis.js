@@ -105,6 +105,9 @@
       if(!["admin","chef_plateau"].includes(String(window.crmCurrentRole?.()||"")))return;
       const data=state(),currentRules=data.controlRules;if(!currentRules)return;normalizeSchedules(currentRules);
       const tasks=data.tasks||[],todayKey=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()),weekday=new Date(todayKey+"T12:00:00Z").getUTCDay()||7;
+      const previousTasks=JSON.stringify(tasks);
+      const reconciliation=window.ccTaskRecurrence?.reconcileDailyCompletions(data,todayKey);
+      if(reconciliation?.changed)tasks.splice(0,tasks.length,...reconciliation.tasks);
       const oldWeekly=/^auto:(listen|coach):\d+:\d{4}-\d{2}-\d{2}$/;
       const upsert=task=>{const found=tasks.find(x=>String(x.id)===String(task.id));if(found){const status=found.status;Object.assign(found,task);if(["En cours","Terminée"].includes(status))found.status=status;}else tasks.push(task);};
       const reportKinds={dailyReport:"Rapport journalier",morning:"Réunion du matin",evening:"Réunion du soir",trainingMeeting:"Réunion formation",urgentMeeting:"Réunion urgence"};
@@ -114,7 +117,7 @@
           for(let slot=1;slot<=quota;slot++){const id="auto:"+type+":"+employee.id+":"+todayKey+":"+slot,title=(type==="listen"?"Finaliser les écoutes qualité":"Réaliser le coaching")+" · "+employee.name+(quota>1?" · "+slot+"/"+quota:"");upsert({id,title,desc:"À réaliser aujourd’hui · objectif hebdomadaire "+target+".",owner,due:todayKey,status:"À faire",priority:"Normale",source:"Contrôle",action,assignedRole:"chef_plateau",employee:employee.name,employeeId:employee.id});if(type==="coach"&&done>=slot)window.finishTask?.(id,{date:todayKey,employee:employee.name,summary:label+" enregistré pour la journée."},label+" réalisé");}
         }
       }
-      saveKey("tasks",tasks);
+      if(JSON.stringify(tasks)!==previousTasks)saveKey("tasks",tasks);
     };
     document.addEventListener("input",e=>{const count=e.target.closest('[data-rule^="quality."]');if(!count)return;const parts=count.dataset.rule.split(".");if(parts.length!==3||!["listens","coaching"].includes(parts[2]))return;const kind=parts[2]==="listens"?"listenDays":"coachingDays",path="quality."+parts[1]+"."+kind,host=document.querySelector('[data-schedule-path="'+path+'"]');if(!host)return;let checked=[...host.querySelectorAll("[data-control-day]:checked")].map(x=>Number(x.value)),wanted=Math.min(7,Math.max(0,Number(count.value)||0));for(const [day] of weekdays)if(checked.length<wanted&&!checked.includes(day))checked.push(day);if(checked.length>wanted)checked=checked.slice(0,wanted);host.querySelectorAll("[data-control-day]").forEach(x=>x.checked=checked.includes(Number(x.value)));const note=document.querySelector('[data-schedule-count-for="'+path+'"]');if(note)note.textContent=checked.length+" jour(s) sélectionné(s)";const title=host.closest(".control-weekday-group")?.querySelector("b");if(title)title.textContent=(kind==="listenDays"?"Jours des écoutes":"Jours des coachings")+" · "+(Number(count.value)||0)+" / semaine";});
     document.addEventListener("change",e=>{const day=e.target.closest("[data-control-day]");if(!day)return;const host=day.closest("[data-schedule-path]"),path=host?.dataset.schedulePath,note=path&&document.querySelector('[data-schedule-count-for="'+path+'"]');if(note)note.textContent=host.querySelectorAll("[data-control-day]:checked").length+" jour(s) sélectionné(s)";});
