@@ -759,9 +759,6 @@
 
   async function syncState() {
     setSync("Synchronisation…");
-    const stateVersionsStorageKey = "capsule__stateUpdatedAt";
-    let cachedVersions = {};
-    try { cachedVersions = JSON.parse(localStorage.getItem(stateVersionsStorageKey) || "{}") || {}; } catch {}
     const read = async query => { const result = await query(); if (result.error) throw Object.assign(new Error(result.error.message || "Lecture indisponible"), result.error, {status:result.status || result.error.status}); return result; };
     const { data } = await window.CrmRequestTools.retryRead(() => read(() => client.from("crm_state_secure").select("state_key,updated_at").neq("state_key", "kpiRows")));
     const rows = data || [];
@@ -772,6 +769,17 @@
       appliedRoleAccess = JSON.stringify(safeAccess);
       storedOriginal.call(localStorage, "capsule_appPermissions", appliedRoleAccess);
     }
+    // A cached projection belongs to one account and its current permissions.
+    // The shared browser storage may have been used by a different account.
+    const stateVersionsStorageKey = "capsule__stateUpdatedAt";
+    const cacheScopeKey = "capsule__stateCacheScope";
+    const cacheScope = JSON.stringify([currentUser?.id, currentProfile?.role, currentProfile?.employee_id, appliedRoleAccess]);
+    let cachedVersions = {};
+    try {
+      if (localStorage.getItem(cacheScopeKey) === cacheScope)
+        cachedVersions = JSON.parse(localStorage.getItem(stateVersionsStorageKey) || "{}") || {};
+      else removedOriginal.call(localStorage, cacheScopeKey);
+    } catch {}
     const local = typeof window.crmGetLocalState === "function" ? window.crmGetLocalState() : {};
     const remote = new Map();
     const changedKeys = [];
@@ -867,6 +875,7 @@
     const nextVersions = Object.fromEntries(rows.map(row => [row.state_key, row.updated_at || null]));
     for (const row of rows) liveStateVersions.set(row.state_key, row.updated_at || null);
     storedOriginal.call(localStorage, stateVersionsStorageKey, JSON.stringify(nextVersions));
+    storedOriginal.call(localStorage, cacheScopeKey, cacheScope);
     const bootKpiScope = currentKpiCacheScope();
     const bootKpiScopeChanged = ensureKpiCacheScope(bootKpiScope);
     if (!Array.isArray(window.crmKpiRowsCache)) {
@@ -3118,8 +3127,15 @@ function setupTaskBoardEnhancements() {
       form.dataset.submitting = "true";
       document.body.classList.add("auth-pending");
       setBusy(true);
-      showMessage("loginMessage", "Vérification de vos accès…", false);
+      showMessage("loginMessage", "Vérification de la version et de vos accès…", false);
       try {
+        try {
+          if (!window.crmEnsureCurrentRelease) throw new Error("Vérification de version indisponible. Recharge la page et réessaie.");
+          if (!await window.crmEnsureCurrentRelease()) return;
+        } catch (releaseError) {
+          showMessage("loginMessage", releaseError.message || "Impossible de vérifier la version. Réessaie.");
+          setBusy(false); document.body.classList.remove("auth-pending"); return;
+        }
         const result = pendingLoginSession?.username === username && pendingLoginSession?.passwordFieldUnchanged
           ? { data:{ session:pendingLoginSession.session }, error:null }
           : await client.auth.signInWithPassword({ email:usernameEmail(username), password });
@@ -3312,7 +3328,14 @@ function setupTaskBoardEnhancements() {
       } catch (error) { showMessage("accountMessage", error.message); }
     });
     const { data: { session } } = await client.auth.getSession();
-    if (session) await activate(session);
-    else void checkBootstrapStatus();
+    if (session) {
+      try {
+        if (!window.crmEnsureCurrentRelease) throw new Error("Vérification de version indisponible. Recharge la page et réessaie.");
+        if (await window.crmEnsureCurrentRelease()) await activate(session);
+      } catch (releaseError) {
+        showMessage("loginMessage", releaseError.message || "Impossible de vérifier la version. Réessaie.");
+        document.body.classList.remove("auth-pending", "workspace-entering");
+      }
+    } else void checkBootstrapStatus();
   });
 })();
