@@ -151,6 +151,21 @@ try{
  await other.query('commit');
  await q("update crm_state set payload=payload where state_key='taskHistory'");
  await q('commit');
+ // Le journal concurrent est conservé quand la réconciliation ajoute un coaching.
+ await q("update crm_state set payload=payload||$1::jsonb where state_key='employees'",[JSON.stringify([{id:'6',name:'Concurrence',status:'Autonome'}])]);
+ const c6='auto:coach:6:'+today.d+':1';
+ await q("begin;set local session_replication_role=replica");
+ await q("update crm_state set payload=payload||$1::jsonb where state_key='coachingHistory'",[JSON.stringify([{id:'coach-6',employeeId:'6',date:today.d,coachingTaskId:c6}])]);
+ await q('commit');
+ await other.query("begin;set local lock_timeout='3s';set local statement_timeout='5s';select 1 from crm_state where state_key='taskHistory' for update");
+ await q("begin;set local lock_timeout='3s';set local statement_timeout='5s';select pg_advisory_xact_lock(hashtextextended('capsule_daily_schedule',0))");
+ const reconciling=q('select crm_reconcile_daily_schedule()');
+ await new Promise(r=>setTimeout(r,150));
+ await other.query("update crm_state set payload=payload||$1::jsonb where state_key='taskHistory'",[JSON.stringify([{id:'parallel-entry',taskId:'manual-parallel',completedAt:new Date().toISOString()}])]);
+ await other.query('commit');await reconciling;await q('commit');
+ const concurrentJournal=(await q("select payload from crm_state where state_key='taskHistory'")).rows[0].payload;
+ assert.equal(concurrentJournal.filter(h=>h.id==='parallel-entry').length,1);
+ assert.equal(concurrentJournal.filter(h=>h.taskId===c6).length,1);
  // Reproduction du réglage autonome jeudi uniquement, sur quatorze profils fictifs.
  const cohort=Array.from({length:14},(_,i)=>({id:String(101+i),name:'Recette '+i,status:i<5?'Autonome':'Débutant',manager:'Fixture'}));
  const week=[today.w,...[1,2,3,4,5,6,7].filter(d=>d!==today.w).slice(0,4)].sort();

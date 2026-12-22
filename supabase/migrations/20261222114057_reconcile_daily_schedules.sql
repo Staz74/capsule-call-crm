@@ -616,7 +616,8 @@ begin
   declare coaching jsonb;
   begin
     select payload into coaching from public.crm_state where state_key='coachingHistory';
-    select payload into task_history from public.crm_state where state_key='taskHistory';
+    -- Relire le journal sous verrou avant de construire son remplacement.
+    select payload into task_history from public.crm_state where state_key='taskHistory' for update;
     select payload into reports from public.crm_state where state_key='reports';
     if jsonb_typeof(coaching) is distinct from 'array' or jsonb_typeof(task_history) is distinct from 'array'
       or jsonb_typeof(reports) is distinct from 'array' then return 0; end if;
