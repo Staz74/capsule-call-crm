@@ -8,8 +8,8 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const dir=path.dirname(fileURLToPath(import.meta.url));
 if(!process.env.CHROME_BIN)throw Error('CHROME_BIN requis');
-const index=await readFile(path.join(dir,'../../../index.html'),'utf8');
-const source=await readFile(path.join(dir,'../../../src/synthesis.js'),'utf8');
+const index=await readFile(path.join(dir,'frontend/index.html'),'utf8');
+const source=await readFile(path.join(dir,'frontend/synthesis.js'),'utf8');
 const extract=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i);if(i<0||j<0)throw Error('Bloc absent');return s.slice(i,j)};
 const ui=extract(index,'function renderControlModule(){','function pruneCompletedTasks(){');
 const schedules=extract(source,'  function defaultDays(count)','  let ccPhase8LoadPromise;');
@@ -36,7 +36,7 @@ const server=createServer(async(req,res)=>{
  <script>
  let controlRules=${json};let currentProfileId=null,currentProfileTab=null;
  const $=s=>document.querySelector(s),toast=msg=>window.lastToast=msg;
- window.crmToast=toast;window.ccOccupationalTrack={labels:{}};
+ window.crmToast=toast;window.ccOccupationalTrack={labels:{}};window.crmRefreshScheduleTasks=async()=>!window.failRefresh;
  const persistControlRules=()=>localStorage.setItem('capsule_controlRules',JSON.stringify(controlRules));
  window.crmGetLocalState=()=>({controlRules,tasks:[]});
  window.crmFlushState=async()=>{try{return (await fetch('/rules',{method:'POST',body:JSON.stringify(controlRules)})).ok}catch{return false}};
@@ -100,6 +100,9 @@ try{
  await evaluate(b,`document.querySelector('[data-schedule-path="quality.autonomy.listenDays"] input[value="1"]').click();controlRules.quality.autonomy.coachingDays=[5]`);
  assert.equal(await evaluate(b,"(async()=>{document.querySelector('#save').click();return await window.lastSave})()"),false);
  assert.equal(await evaluate(b,`document.querySelector('[data-schedule-path="quality.autonomy.listenDays"] input[value="1"]').checked`),true);
+ await evaluate(a,'window.failRefresh=true');
+ assert.equal(await evaluate(a,"(async()=>{document.querySelector('#save').click();return await window.lastSave})()"),false);
+ assert.match(await evaluate(a,'window.lastToast'),/Actualisation des tâches en attente/);
  await fetch(url+'failure');
  assert.equal(await evaluate(a,"(async()=>{document.querySelector('#save').click();return await window.lastSave})()"),false);
  assert.match(await evaluate(a,'window.lastToast'),/non confirmées/);
