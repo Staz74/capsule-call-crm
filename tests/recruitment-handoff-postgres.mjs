@@ -56,7 +56,45 @@ try{
  await assert.rejects(()=>transfer(a,unknown),/candidate_occupation_review/);
  await query(b,"select set_config('test.role','employee',false)");
  await assert.rejects(()=>transfer(b,ids[0]),/not_allowed/);
- console.log("PostgreSQL local : transfert concurrent, identifiants uniques, rollback et refus vérifiés.");
+ // Parcours d'arrivée et archivage avec les fonctions SQL réelles, droits fictifs.
+ await query(admin,`
+ create or replace function public.crm_role_can_write_state(r text,k text) returns boolean language sql stable as $fn$
+   select r='admin' or (r='rh' and k in ('candidates','employees','onboardingHistory')) $fn$;
+ create or replace function public.crm_role_can_read_state(r text,k text) returns boolean language sql stable as $fn$
+   select r='admin' or (r='rh' and k in ('archivedCandidates','archivedEmployees')) $fn$;
+ create view public.crm_state_secure as select * from public.crm_state;
+ insert into crm_state(state_key,payload) values ('employees','[]'),('archivedEmployees','[]'),('onboardingHistory','{}');
+ update crm_state set payload=payload||'[{"id":9001,"name":"Recette A","occupation":"teleprospection","status":"En attente"},{"id":9002,"name":"Recette B","occupation":"conseiller","status":"En attente"}]'::jsonb where state_key='candidates';
+ `);
+ const arrival=await readFile(path.join(dir,"../supabase/migrations/20261222113000_recruitment_arrival_atomic.sql"),"utf8");
+ await query(admin,arrival);
+ const archive=await readFile(path.join(dir,"../supabase/migrations/20261222100100_archive_access_daily_guard.sql"),"utf8");
+ const begin=archive.indexOf("create or replace function public.crm_employee_archive_transition");
+ const archiveEnd=archive.indexOf("create or replace function public.crm_generate_daily_tasks",begin);
+ await query(admin,archive.slice(begin,archiveEnd));
+ for(const c of [a,b])await query(c,"select set_config('test.role','admin',false)");
+ const arrive=(c,id)=>query(c,"select crm_candidate_confirm_arrival($1) data",[String(id)]).then(r=>r.rows[0].data);
+ const arrivals=await Promise.all([arrive(a,9001),arrive(b,9001)]);
+ const first=arrivals[0].candidates.find(x=>x.id===9001).convertedEmployeeId;
+ assert.equal(arrivals[1].candidates.find(x=>x.id===9001).convertedEmployeeId,first);
+ const second=await arrive(a,9002);
+ const secondId=second.candidates.find(x=>x.id===9002).convertedEmployeeId;
+ assert.notEqual(first,secondId);
+ assert.equal(second.employees.filter(x=>x.sourceCandidateId==='9001').length,1);
+ assert.equal(second.onboardingHistory[String(first)].length,1);
+ const transition=(c,id,action)=>query(c,"select crm_employee_archive_transition($1,$2,'{}') data",[String(id),action]).then(r=>r.rows[0].data);
+ const archived=await transition(a,first,'archive');
+ assert.equal(archived.employees.some(x=>x.id===first),false);
+ assert.equal(archived.archivedEmployees.filter(x=>x.id===first).length,1);
+ await assert.rejects(()=>arrive(b,9001),e=>e.code==="PT409");
+ const restored=await transition(b,first,'restore');
+ assert.equal(restored.employees.filter(x=>x.id===first).length,1);
+ assert.equal(restored.archivedEmployees.some(x=>x.id===first),false);
+ await query(b,"select set_config('test.role','employee',false)");
+ await assert.rejects(()=>arrive(b,9002),/non autorisée/);
+ await assert.rejects(()=>transition(b,first,'archive'),/non autorisée/);
+ console.log("PostgreSQL local : transmission, arrivée idempotente concurrente, archive/restauration, historique et refus vérifiés.");
+
 }finally{
  for(const c of [a,b,admin])if(c)await c.end().catch(()=>{});
  if(existsSync(path.join(data,"postmaster.pid")))run("pg_ctl",["-D",data,"-m","fast","-w","stop"]);
