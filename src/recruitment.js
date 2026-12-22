@@ -298,27 +298,12 @@
   async function saveCampaign(form){if(!canEditCalendar())throw new Error("Tu n’as pas l’autorisation de modifier les annonces.");const fd=new FormData(form),id=form.dataset.id;const data={title:String(fd.get("title")||"").trim(),job_title:String(fd.get("job_title")||"").trim(),occupation:occupation().valid(fd.get("occupation")),platform:String(fd.get("platform")||"").trim(),published_on:fd.get("published_on")||null,published_timezone:timeApi()?.validTimeZone?.(fd.get("published_timezone"))||browserZone(),ad_url:String(fd.get("ad_url")||"").trim(),ad_text:String(fd.get("ad_text")||"").trim(),cost:fd.get("cost")===""?null:Number(fd.get("cost")),currency:String(fd.get("currency")||"CHF").toUpperCase()};if(form.dataset.publicationJob){const request=fd.get("creation_request_id");const result=await db().rpc("crm_publication_record",{p_job:form.dataset.publicationJob,p_request:request,p_data:{type:"new",date:data.published_on,title:data.title,occupation:data.occupation,url:data.ad_url,ad_text:data.ad_text,cost:data.cost,currency:data.currency,zero_known:fd.get("zero_known")==="on"}});if(result.error)throw result.error;closeDialog();await loadAll();toast("Annonce enregistrée.");return;}if(!data.title)throw new Error("Indique un intitulé d’annonce.");if(!data.occupation&&!id)throw new Error("Choisis le métier de l’annonce.");const requestId=String(fd.get("creation_request_id")||crypto.randomUUID());let result=id?await db().rpc("crm_recruitment_edit_campaign",{p_id:id,p_data:data}):await db().from("crm_recruitment_campaigns").insert({...data,status:"active",created_by:profile().id,creation_request_id:requestId});if(result.error?.code==="23505"&&!id){const retry=await db().from("crm_recruitment_campaigns").select("id").eq("creation_request_id",requestId).maybeSingle();if(retry.error)throw retry.error;if(retry.data){closeDialog();await loadAll();toast("Cette annonce était déjà enregistrée. Aucun doublon n’a été créé.");return}}if(result.error)throw result.error;closeDialog();await loadAll();toast("Annonce enregistrée.")}
   async function toggleCampaign(id,status){if(!canEditCalendar())throw new Error("Tu n’as pas l’autorisation de modifier les annonces.");const result=await db().from("crm_recruitment_campaigns").update({status:status==="active"?"ended":"active"}).eq("id",id);if(result.error)throw result.error;await loadAll();toast(status==="active"?"Annonce désactivée. Les candidatures restent accessibles.":"Annonce réactivée.")}
   async function viewCv(id){const c=getById(candidates,id);if(!c?.cv_storage_path)return;const result=await db().storage.from("crm-recruitment-private").createSignedUrl(c.cv_storage_path,120);if(result.error)throw result.error;window.open(result.data.signedUrl,"_blank","noopener,noreferrer");}
-  async function handoff(id, savedCandidate=null){
+  async function handoff(id,savedCandidate=null){
     const candidate=savedCandidate||getById(candidates,id);
     if(!candidate||candidate.status!=="retained")return;
-    const state=window.crmGetLocalState?.();
-    if(!state||typeof window.crmSetSharedState!=="function"||typeof window.crmFlushState!=="function")throw new Error("La synchronisation du parcours collaborateur n’est pas disponible.");
-    const handoffHelper=window.ccRecruitmentHandoff;
-    if(!handoffHelper?.transfer)throw new Error("Le raccordement recrutement/onboarding n’est pas chargé.");
-    await handoffHelper.transfer({
-      candidate,
-      legacyCandidates:state.candidates||[],
-      archivedCandidates:state.archivedCandidates||[],
-      now:Date.now(),
-      persistCandidates:async nextCandidates=>{
-        window.crmSetSharedState("candidates",nextCandidates);
-        if(!await window.crmFlushState("candidates"))throw new Error("Le transfert vers les candidats validés n’est pas encore synchronisé.");
-      },
-      saveLink:async legacyId=>{
-        const write=await db().from("crm_recruitment_candidates").update({legacy_candidate_id:legacyId}).eq("id",id).select("*").single();
-        if(write.error)throw write.error;
-      }
-    });
+    const result=await db().rpc("crm_recruitment_handoff",{p_id:id});
+    if(result.error)throw result.error;
+    return result.data;
   }
   async function removeRefusedCv(candidate){
     const path=candidate?.cv_storage_path;if(!path)return;
