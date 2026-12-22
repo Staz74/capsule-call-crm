@@ -31,3 +31,12 @@ Relevé en lecture seule du 22 décembre, 05:25–05:40 UTC. 682 erreurs Postgre
 5. Vérifier une modification réelle entre deux sessions et les droits des rôles. Contrôler les tâches annulées et l’historique avant de clôturer l’incident.
 
 En cas de régression, suspendre les écritures concernées et revenir au front précédent. Restaurer les définitions SQL sauvegardées en conservant les codes d’erreur non réessayables. Ne pas restaurer des données ou réactiver des tâches sans revue.
+
+## Revue complémentaire et ordre de mitigation
+
+1. Après validation et sauvegarde des définitions, traiter séparément les changements de codes métier vers PT409 de la migration 1000. Confirmer leur compatibilité avec les anciens clients avant application. Faire identifier les transactions PostgREST déjà bloquées par Supabase et ne les interrompre que de façon ciblée, après autorisation. Ne pas arrêter toutes les sessions.
+2. Mesurer les erreurs, le CPU et les latences avant de poursuivre. Installer ensuite les protections 1001 et 1003, puis la fonction de revue 1002 et le front, après validation en recette PostgreSQL et navigateur. Aucune réconciliation automatique des onze fiches ambiguës ni des tâches historiques.
+3. La revue des tâches exige les trois historiques disponibles et des identifiants explicitement approuvés. Les anciens onglets ne peuvent pas rouvrir une tâche automatique terminale d’une fiche archivée par une simple modification de texte. Une restauration métier explicite reste possible.
+4. Les intentions locales sont conservées séparément. Les conflits et suppressions imbriquées exigent une décision explicite. La récupération remet un brouillon en revue sans l’envoyer. Une perte de stockage navigateur reste possible, conserver les profils concernés jusqu’à récupération.
+
+Les tests PGlite exécutent la fusion SQL réelle dans une seule session. Ils ne prouvent pas les verrous entre connexions PostgreSQL indépendantes. Les tests navigateur utilisent Edge avec un serveur local simulé et des données fictives. Avant mise en production, vérifier sur PostgreSQL isolé les écritures simultanées, les changements de droits à la confirmation et les anciens clients, puis contrôler les permissions réelles. Aucun déploiement effectué par cette recette.

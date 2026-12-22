@@ -25,7 +25,7 @@ test('multiple intentions remain separate and never resurrect archived or hidden
   let plan=planCloudReview(server,drafts);
   const choices=Object.fromEntries(plan.changes.filter(c=>c.conflict&&!c.locked).map(c=>[c.id,'local']));
   plan=planCloudReview(server,drafts,choices);
-  assert.equal(plan.ready,true);
+  assert.equal(plan.ready,false);
   assert.deepEqual(plan.result,[{id:1,name:'E'}]);
   assert.ok(plan.changes.some(c=>c.locked));
   assert.ok(plan.changes.filter(c=>c.locked).every(c=>c.local===undefined));
@@ -37,4 +37,13 @@ test('deletions, new records and conflicting unstructured values require the ori
   assert.ok(plan.changes.every(c=>c.locked));
   assert.deepEqual(planCloudReview(['server'],[{base:['old'],payload:['local']}]).result,['server']);
   assert.equal(equalCloudValues({a:1,b:2},{b:2,a:1}),true);
+});
+test('nested and unstructured removals stay pending until explicitly resolved or abandoned',()=>{
+  for(const [base,payload] of [[['x','y'],['x']],[{x:{a:1,b:2}},{x:{a:1}}]]){
+    const plan=planCloudReview(base,[{base,payload}]);
+    assert.equal(plan.ready,false);assert.deepEqual(plan.result,base);
+    const choices=Object.fromEntries(plan.changes.map(c=>[c.id,'abandon']));
+    const decided=planCloudReview(base,[{base,payload}],choices);
+    assert.equal(decided.ready,true);assert.deepEqual(decided.result,base);
+  }
 });

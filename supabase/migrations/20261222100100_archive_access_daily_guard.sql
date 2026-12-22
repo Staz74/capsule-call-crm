@@ -19,6 +19,9 @@ begin
   then raise exception 'Listes collaborateurs indisponibles'; end if;
   select value into active_item from jsonb_array_elements(active_rows) where value->>'id'=p_employee_id limit 1;
   select value into archive_item from jsonb_array_elements(archive_rows) where value->>'id'=p_employee_id limit 1;
+  if active_item is not null and archive_item is not null then
+    raise exception 'Fiche présente dans les deux listes. Vérification requise.' using errcode='PT409';
+  end if;
   if p_action='archive' then
     if active_item is null and archive_item is null then raise exception 'Fiche introuvable'; end if;
     snapshot := coalesce(archive_item, active_item ||
@@ -69,9 +72,9 @@ begin
   select payload into tasks from public.crm_state where state_key='tasks' for update;
   if tasks is null or jsonb_typeof(tasks)<>'array' then return 0; end if;
   original:=tasks;
-  select payload into rules from public.crm_state where state_key='controlRules';
-  select payload into employees from public.crm_state where state_key='employees';
-  select payload into archived from public.crm_state where state_key='archivedEmployees';
+  select payload into archived from public.crm_state where state_key='archivedEmployees' for share;
+  select payload into employees from public.crm_state where state_key='employees' for share;
+  select payload into rules from public.crm_state where state_key='controlRules' for share;
   if rules is null or jsonb_typeof(employees) is distinct from 'array' then return 0; end if;
 
   for report_key,report_title in select * from (values

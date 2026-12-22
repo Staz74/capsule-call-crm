@@ -27,11 +27,12 @@ await db.exec(await sql('20261222100000_business_conflict_http409.sql'));
 await db.exec(await sql('20261222100100_archive_access_daily_guard.sql'));
 await db.exec(await sql('20261222100200_review_archived_daily_tasks.sql'));
 await db.exec(await sql('20261222100300_guard_legacy_daily_writes.sql'));
+await db.exec(await sql('20261212004621_fix_compact_crm_merge_response_envelope.sql'));
 const scalar=async q=>(await db.query(q)).rows[0];
 assert.equal((await scalar("select crm_role_can_read_state('chef_plateau','archivedEmployees') as ok")).ok,false);
 await db.exec(`insert into crm_state(state_key,payload) values
 ('employees','[{"id":1,"name":"A","status":"Autonome"},{"id":2,"name":"B","status":"Autonome"}]'),
-('archivedEmployees','[{"id":2,"name":"B"}]'),
+('archivedEmployees','[{"id":2,"name":"B","status":"Autonome"}]'),
 ('tasks','[]'),('controlRules','{"quality":{"autonomy":{"listens":5,"listenDays":[1,2,3,4,5,6,7]}}}');`);
 await assert.rejects(db.query(`select crm_merge_employees('[{"id":1,"name":"old"},{"id":2,"name":"B","status":"Autonome"}]','[{"id":1,"name":"new"},{"id":2,"name":"B","status":"Autonome"}]')`),e=>e.code==='PT409' && e.message.includes('Champ modifié simultanément'));
 assert.equal((await scalar("select payload->0->>'name' as name from crm_state where state_key='employees'")).name,'A');
@@ -69,9 +70,14 @@ await db.query("insert into crm_state(state_key,payload) values ('qualityHistory
 const preview=(await scalar("select crm_review_archived_daily_tasks() as r")).r;
 assert.deepEqual(preview.candidates.map(x=>x.id),[sample[0].id,...sample.slice(4,8).map(x=>x.id)]);
 assert.equal(preview.changed,0);
+await assert.rejects(db.query("select crm_review_archived_daily_tasks(array[]::text[],true)"),e=>e.code==='PT409');
+await db.exec("insert into crm_state(state_key,payload) values ('coachingHistory','[]'),('taskHistory','[]')");
 const applied=(await scalar(`select crm_review_archived_daily_tasks(array['${sample[0].id}','manual-1','${sample[2].id}','${sample[3].id}'],true) as r`)).r;
 assert.equal(applied.changed,1);
 assert.equal((await scalar(`select crm_review_archived_daily_tasks(array['${sample[0].id}'],true) as r`)).r.changed,0);
+await assert.rejects(db.query("select crm_employee_archive_transition('2','restore')"),e=>e.code==='PT409');
+// Simulate an explicitly reconciled duplicate in this isolated fixture only.
+await db.exec(`update crm_state set payload=(select coalesce(jsonb_agg(x),'[]'::jsonb) from jsonb_array_elements(payload) x where x->>'id'<>'2') where state_key='employees'`);
 await db.query("select crm_employee_archive_transition('2','restore')");
 await db.query("select crm_generate_daily_tasks()");
 const restored=(await scalar("select payload from crm_state where state_key='tasks'")).payload;
@@ -79,6 +85,26 @@ assert.equal(restored.find(t=>t.id===sample[0].id).status,'À faire');
 assert.equal(restored.find(t=>t.id==='manual-1').status,'À faire');
 assert.equal(restored.find(t=>t.id===sample[2].id).status,'Terminée');
 assert.equal(restored.find(t=>t.id===sample[3].id).status,'À faire');
+// An old tab submits the whole stale task through the real generic merge.
+await db.query("update crm_state set payload=payload || '[{\"id\":77,\"name\":\"Test\",\"status\":\"Autonome\",\"archivedAt\":\"2026-01-01\"}]'::jsonb where state_key='archivedEmployees'");
+const stale={id:'auto:listen:77:'+today+':1',employeeId:77,status:'\u00c0 faire',desc:'old'};
+const cancelled={...stale,status:'Annulée',cancelled_reason:'archive_review_confirmed'};
+const manual={id:'manual-history',employeeId:77,status:'Annulée',desc:'old'};
+await db.exec("alter table crm_state disable trigger crm_guard_archived_daily_task_insert");
+await db.query("update crm_state set payload=payload || $1::jsonb where state_key='tasks'",[JSON.stringify([cancelled,manual])]);
+await db.exec("alter table crm_state enable trigger crm_guard_archived_daily_task_insert");
+const merge=async(base,next)=>db.query("select crm_merge_state('tasks',$1::jsonb,$2::jsonb)",[JSON.stringify(base),JSON.stringify(next)]);
+await assert.rejects(merge([stale],[{...stale,desc:'edit from old tab'}]),e=>e.code==='PT409');
+const readTask=async id=>(await db.query("select t.value as task from crm_state s cross join lateral jsonb_array_elements(s.payload) t(value) where s.state_key='tasks' and t.value->>'id'=$1",[id])).rows[0]?.task;
+assert.deepEqual(await readTask(stale.id),cancelled);
+await assert.rejects(merge([cancelled],[]),e=>e.code==='PT409');
+await merge([cancelled],[{...cancelled,desc:'reviewed edit'}]);
+assert.deepEqual(await readTask(stale.id),{...cancelled,desc:'reviewed edit'});
+await merge([manual],[{...manual,desc:'manual edit'}]);
+assert.equal((await readTask(manual.id)).desc,'manual edit');
+await db.query("select crm_employee_archive_transition('77','restore')");
+await db.query("select crm_generate_daily_tasks()");
+assert.equal((await readTask(stale.id)).status,'\u00c0 faire');
 await db.close();
 console.log('SQL isolé : conflit PT409, lecture archive et génération sans doublon vérifiés.');
 

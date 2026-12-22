@@ -9,7 +9,13 @@ declare
   eligible boolean; today date := (now() at time zone 'Europe/Zurich')::date;
 begin
   select payload into tasks from public.crm_state where state_key='tasks' for update;
-  select payload into archived from public.crm_state where state_key='archivedEmployees';
+  select payload into archived from public.crm_state where state_key='archivedEmployees' for share;
+  perform 1 from public.crm_state where state_key in ('qualityHistory','coachingHistory','taskHistory')
+    order by state_key for share;
+  if p_apply and (select count(*) from public.crm_state
+    where state_key in ('qualityHistory','coachingHistory','taskHistory'))<>3 then
+    raise exception 'Historiques incomplets : application suspendue' using errcode='PT409';
+  end if;
   select coalesce(jsonb_agg(x.value),'[]'::jsonb) into history
   from public.crm_state s cross join lateral jsonb_array_elements(
     case when jsonb_typeof(s.payload)='array' then s.payload else '[]'::jsonb end) x

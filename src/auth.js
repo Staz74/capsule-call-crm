@@ -321,6 +321,12 @@
     if (!failed && label === "Synchronisé" && Object.values(readPendingCloudWrites()).some(entry => entry?.conflict)) {
       label = "Conflit de modification · sauvegarde en attente"; failed = true;
     }
+    if(!failed&&label==="Synchronisé"){
+      const prefix=intentPrefix(pendingOwner());
+      for(let i=0;i<localStorage.length;i++)if(localStorage.key(i)?.startsWith(prefix)){
+        label="Modifications locales à vérifier";failed=true;break;
+      }
+    }
     el.textContent = label; el.classList.toggle("sync-error", failed); el.classList.toggle("sync-ok", !failed);
     if (typeof document !== "undefined") updateCloudConflictButton(el);
   };
@@ -328,6 +334,35 @@
   const pendingOwner = () => String(currentUser?.id || pendingSessionUserId || "");
   const pendingAccountKey = owner => pendingWritesStorageKey + ":" + encodeURIComponent(owner);
   const conflictPrefix = owner => "capsule__cloudConflict:" + encodeURIComponent(owner) + ":";
+  const intentPrefix = owner => "capsule__cloudIntent:" + encodeURIComponent(owner) + ":";
+  function preserveCloudIntent(key,base,payload,owner,deleted=false) {
+    try {
+      const id=globalThis.crypto?.randomUUID?.() || Date.now()+"-"+Math.random().toString(36).slice(2);
+      const storageKey=intentPrefix(owner)+id;
+      storedOriginal.call(localStorage,storageKey,JSON.stringify({entry:{key,userId:owner,base:base??null,
+        payload:deleted?null:payload,deleted},reviewedAt:new Date().toISOString()}));
+      return storageKey;
+    } catch {return null}
+  }
+  function clearCloudIntents(ids,owner) {
+    if(pendingOwner()!==String(owner))return;
+    for(const id of ids||[])if(id.startsWith(intentPrefix(owner)))removedOriginal.call(localStorage,id);
+  }
+  function blockCompetingCloudIntents(key,owner,ownIds,base,payload,deleted=false) {
+    const others=[];
+    for(let i=0;i<localStorage.length;i++){
+      const id=localStorage.key(i);
+      if(!id?.startsWith(intentPrefix(owner))||(ownIds||[]).includes(id))continue;
+      const entry=JSON.parse(localStorage.getItem(id))?.entry;
+      if(entry?.key===key)others.push(entry);
+    }
+    if(!others.length)return;
+    for(const entry of [...others,{base,payload,deleted}]){
+      if(!recordCloudConflict(key,entry.base,entry.payload,owner,Boolean(entry.deleted),true))
+        throw {code:"PT409",message:"Conservation des brouillons impossible. Envoi suspendu."};
+    }
+    throw {code:"PT409",message:"Des modifications locales concurrentes doivent être examinées."};
+  }
   function isBusinessCloudConflict(error) {
     return error?.code === "PT409" || (error?.code === "40001" &&
       ["Champ modifié simultanément","Fiche déjà modifiée","Fiche archivée ou supprimée depuis la modification",
@@ -406,24 +441,31 @@
     persistPendingCloudWrites(writes);
   }
   function captureCloudConflict(key) {
-    const owner = pendingOwner(), entry = readPendingCloudWrites()[key], journal = [];
+    const owner = pendingOwner(), entry = readPendingCloudWrites()[key], journal = [], intents=[];
     if (!owner || !entry?.conflict) throw new Error("Conflit introuvable pour ce compte.");
     const prefix = conflictPrefix(owner);
     for (let i=0; i<localStorage.length; i++) {
       const storageKey=localStorage.key(i);
+      if(storageKey?.startsWith(intentPrefix(owner))){
+        const raw=localStorage.getItem(storageKey);
+        if(JSON.parse(raw)?.entry?.key===key)intents.push([storageKey,raw]);
+      }
       if (!storageKey?.startsWith(prefix)) continue;
       const raw=localStorage.getItem(storageKey);
       if (JSON.parse(raw)?.key===key) journal.push([storageKey,raw]);
     }
     entry.key=key;
-    return {owner,entry,journal,token:JSON.stringify([entry,journal.slice().sort(([a],[b])=>a.localeCompare(b))])};
+    const pendingRaw=localStorage.getItem(pendingAccountKey(owner)) ?? localStorage.getItem(pendingWritesStorageKey);
+    const ordered=xs=>xs.slice().sort(([a],[b])=>a.localeCompare(b));
+    return {owner,entry,journal,intents,pendingRaw,token:JSON.stringify([entry,ordered(journal),ordered(intents),pendingRaw])};
   }
-  function archiveCloudConflict(snapshot) {
+  function archiveCloudConflict(snapshot, choices={}) {
     if (pendingOwner() !== snapshot.owner) throw new Error("Le compte connecté a changé.");
     if (snapshot.archived) return;
     const archiveId=globalThis.crypto?.randomUUID?.() || Date.now()+"-"+Math.random().toString(36).slice(2);
     storedOriginal.call(localStorage,"capsule__reviewedCloudConflict:"+encodeURIComponent(snapshot.owner)+":"+archiveId,
-      JSON.stringify({entry:snapshot.entry,journal:snapshot.journal,reviewedAt:new Date().toISOString()}));
+      JSON.stringify({entry:{...snapshot.entry,drafts:snapshot.reviewDrafts||snapshot.entry.drafts},
+        journal:snapshot.journal,intents:snapshot.intents,choices,reviewedAt:new Date().toISOString()}));
     snapshot.archived=true;
   }
   function acknowledgeCloudConflict(snapshot) {
@@ -433,10 +475,12 @@
     const raw=localStorage.getItem(storageKey) ?? localStorage.getItem(pendingWritesStorageKey) ?? "{}";
     const writes=Object.fromEntries(Object.entries(JSON.parse(raw)).filter(([,e])=>e?.userId===snapshot.owner));
     const old=writes[key];
-    if (old && (sameCloudPayload(old.payload,snapshot.entry.payload) ||
-        snapshot.journal.some(([,v])=>sameCloudPayload(JSON.parse(v).payload,old.payload)))) delete writes[key];
+    const captured=[snapshot.entry,...(snapshot.entry.drafts||[]),...snapshot.intents.map(([,v])=>JSON.parse(v).entry)];
+    if(old && captured.some(e=>sameCloudPayload(e.base,old.base)&&sameCloudPayload(e.payload,old.payload)
+      && Boolean(e.deleted)===Boolean(old.deleted)))delete writes[key];
     if (!persistPendingCloudWrites(writes)) throw new Error("Impossible de conserver la file restante.");
     for (const [k,v] of snapshot.journal) if (localStorage.getItem(k)===v) removedOriginal.call(localStorage,k);
+    for (const [k,v] of snapshot.intents) if (localStorage.getItem(k)===v) removedOriginal.call(localStorage,k);
   }
   function updateCloudConflictButton(el) {
     if (!el?.parentNode || typeof document.createElement !== "function") return;
@@ -449,6 +493,57 @@
       el.insertAdjacentElement("afterend",button);
     }
     if (button) button.hidden=!any;
+    let recover=document.getElementById("crmRecoverCloudDrafts");
+    const prefix="capsule__reviewedCloudConflict:"+encodeURIComponent(pendingOwner())+":";
+    let archived=false;
+    if(currentUser) for(let i=0;i<localStorage.length;i++) {
+      const k=localStorage.key(i);
+      if(k?.startsWith(prefix)||k?.startsWith(intentPrefix(pendingOwner()))){archived=true;break}
+    }
+    if (!recover && archived) {
+      recover=document.createElement("button");recover.id="crmRecoverCloudDrafts";recover.type="button";
+      recover.className="btn small";recover.textContent="Brouillons archivés";
+      recover.addEventListener("click",()=>void recoverCloudDrafts().catch(e=>window.toast?.(e.message||"Récupération indisponible.")));
+      el.insertAdjacentElement("afterend",recover);
+    }
+    if(recover)recover.hidden=!archived;
+  }
+  async function recoverCloudDrafts() {
+    const owner=pendingOwner();if(!currentUser||!owner)return;
+    const prefix="capsule__reviewedCloudConflict:"+encodeURIComponent(owner)+":",items=[];
+    for(let i=0;i<localStorage.length;i++){
+      const key=localStorage.key(i);if(!key?.startsWith(prefix)&&!key?.startsWith(intentPrefix(owner)))continue;
+      const raw=localStorage.getItem(key),entry=JSON.parse(raw);
+      if(entry?.entry?.userId===owner)items.push({key,raw,entry});
+    }
+    const dialog=document.createElement("dialog");dialog.style.cssText="max-width:90vw;max-height:80vh;overflow:auto;padding:20px";
+    const title=document.createElement("h2");title.textContent="Brouillons archivés";dialog.append(title);
+    const info=document.createElement("p");info.textContent="Récupérer un brouillon le remet en revue sans l’envoyer au serveur.";dialog.append(info);
+    for(const item of items){
+      const button=document.createElement("button");button.type="button";
+      button.textContent=item.entry.entry.key+" · "+item.entry.reviewedAt;dialog.append(button,document.createElement("br"));
+      button.onclick=async()=>{
+        button.disabled=true;
+        try {
+          const entry=item.entry.entry,key=entry.key;
+          const {data:allowed,error}=await client.rpc("crm_role_can_write_state",{p_role:currentProfile?.role,p_state_key:key});
+          const {data:identity,error:identityError}=await client.auth.getUser();
+          if(error||allowed!==true||identityError||identity?.user?.id!==owner||pendingOwner()!==owner)throw new Error("Accès non autorisé.");
+          if(localStorage.getItem(item.key)!==item.raw)throw new Error("Brouillon modifié.");
+          const existing=readPendingCloudWrites()[key]?.conflict;
+          const drafts=[entry,...(entry.drafts||[])];
+          for(let i=0;i<drafts.length;i++){
+            const d=drafts[i];
+            if(!recordCloudConflict(key,d.base,d.payload,owner,Boolean(d.deleted),Boolean(existing)||i>0))
+              throw new Error("Conservation impossible. L’archive reste disponible.");
+          }
+          dialog.close();setSync("Conflit de modification · sauvegarde en attente",true);
+          await openCloudConflictReview();
+        }catch(e){button.disabled=false;window.toast?.(e.message||"Récupération refusée.");}
+      };
+    }
+    const close=document.createElement("button");close.textContent="Fermer";close.onclick=()=>dialog.close();dialog.append(close);
+    document.body.append(dialog);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();
   }
   async function openCloudConflictReview() {
     const owner=pendingOwner(), entries=Object.entries(readPendingCloudWrites()).filter(([,e])=>e?.conflict);
@@ -474,6 +569,12 @@
         const {data:row,error}=await client.from("crm_state_secure").select("payload,updated_at").eq("state_key",key).maybeSingle();
         if (error || !row || pendingOwner()!==owner) throw new Error("Données autorisées indisponibles.");
         const snapshot=captureCloudConflict(key), drafts=[snapshot.entry,...(snapshot.entry.drafts||[])], choices={};
+        for(const [,raw] of snapshot.intents){
+          const d=JSON.parse(raw).entry;
+          if(!drafts.some(x=>sameCloudPayload(x.base,d.base)&&sameCloudPayload(x.payload,d.payload)
+            && Boolean(x.deleted)===Boolean(d.deleted)))drafts.push(d);
+        }
+        snapshot.reviewDrafts=drafts.slice(1);
         const remote=row.payload;
         function render() {
           if (n!==generation) return;
@@ -482,7 +583,14 @@
           const list=element("div");list.style.cssText="max-height:48vh;overflow:auto";
           for (const c of plan.changes) {
             const line=element("p");line.append(element("strong",c.path.join(" · ")));
-            if (c.locked) line.append(element("span"," — conservé côté serveur, à traiter dans le module d’origine."));
+            if (c.locked) {
+              line.append(element("span"," — intervention dans le module d’origine nécessaire."));
+              const pick=element("select");
+              for (const [v,label] of [["","À traiter"],["resolved","Traité dans le module"],["abandon","Abandonner cette intention"]]) {
+                const o=element("option",label);o.value=v;pick.append(o);
+              }
+              pick.value=choices[c.id]||"";pick.onchange=()=>{choices[c.id]=pick.value;render()};line.append(element("br"),pick);
+            }
             else {
               line.append(element("br"),element("span","Modification : "+preview(c.local)),element("br"),element("span","Serveur : "+preview(c.server)));
               if (c.conflict) {
@@ -504,7 +612,9 @@
               if (readError || !latest || !equalCloudValues(latest.payload,remote)) throw new Error("La version serveur a changé. Rouvre la revue.");
               const {data:identity,error:identityError}=await client.auth.getUser();
               if (identityError || identity?.user?.id!==owner || pendingOwner()!==owner) throw new Error("Le compte connecté a changé.");
-              archiveCloudConflict(snapshot);
+              const {data:allowed,error:permissionError}=await client.rpc("crm_role_can_write_state",{p_role:currentProfile?.role,p_state_key:key});
+              if(permissionError||allowed!==true||pendingOwner()!==owner)throw new Error("Droits modifiés. Les brouillons sont conservés.");
+              archiveCloudConflict(snapshot,choices);
               if (!equalCloudValues(plan.result,remote)) {
                 const {error:writeError}=await mergeStateRequest(key,remote,plan.result);
                 if (writeError) throw writeError;
@@ -616,7 +726,7 @@
     });
   }
 
-  function performCloudSave(key, payload, pendingUserId, queuedBase) {
+  function performCloudSave(key, payload, pendingUserId, queuedBase, intentIds=[]) {
     let pendingSaved = false;
     const prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(async () => {
@@ -628,6 +738,7 @@
         return;
       }
       const previousPayload = queuedBase === undefined ? cloudBase.get(key) : queuedBase;
+      blockCompetingCloudIntents(key,pendingUserId,intentIds,previousPayload,payload);
       const blocked = readPendingCloudWrites()[key];
       if (blocked?.conflict) {
         recordCloudConflict(key, previousPayload, payload, pendingUserId, false, true);
@@ -643,6 +754,7 @@
       const compactAck = mergeResult?.__capsule_crm_merge_ack === "v1";
       const savedPayload = compactAck ? payload : (mergeResult ?? payload);
       cloudBase.set(key, savedPayload);
+      clearCloudIntents(intentIds,pendingUserId);
       clearPendingCloudWrite(key, pendingUserId, payload);
       if (key === "employees" && !sameCloudPayload(savedPayload, payload)) scheduleRemoteStateRefresh(key);
       let identitySyncWarning = "";
@@ -722,7 +834,7 @@
     }
     cloudSaveQueued.delete(key);
     cloudSaveLastAt.set(key, Date.now());
-    const operation = performCloudSave(key, queued.payload, queued.userId, queued.base);
+    const operation = performCloudSave(key, queued.payload, queued.userId, queued.base, queued.intentIds);
     cloudSaveRunning.set(key, operation);
     return operation.finally(() => {
       if (cloudSaveRunning.get(key) === operation) cloudSaveRunning.delete(key);
@@ -773,11 +885,13 @@
       return Promise.resolve(true);
     }
     const base = hasPendingForUser ? pending.base : (cloudBase.get(key) ?? null);
+    const intent=preserveCloudIntent(key,base,payload,userId);
+    if(!intent){setSync("Erreur de conservation",true);return Promise.resolve(false)}
     if (!rememberPendingCloudWrite(key, base, payload, userId)) {
       setSync("Erreur de synchronisation", true);
       return Promise.resolve(false);
     }
-    cloudSaveQueued.set(key, { payload, userId, base });
+    cloudSaveQueued.set(key, { payload, userId, base, intentIds:[...(queued?.intentIds||[]),intent] });
     scheduleCloudSaveFlush(key);
     return Promise.resolve(true);
   };
@@ -792,6 +906,8 @@
       setSync(saved ? "Conflit de modification · sauvegarde en attente" : "Erreur de conservation", true);
       return Promise.resolve(false);
     }
+    const intent=pendingUserId&&preserveCloudIntent(key,cloudBase.get(key)??null,null,String(pendingUserId),true);
+    if(!intent){setSync("Erreur de conservation",true);return Promise.resolve(false)}
     let pendingSaved = false;
     const prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(async () => {
@@ -806,12 +922,14 @@
         }
         return;
       }
+      blockCompetingCloudIntents(key,String(pendingUserId),[intent],cloudBase.get(key),null,true);
       const { error } = await client.from("crm_state").delete().eq("state_key", key);
       if (error) {
         pendingSaved = rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, null, pendingUserId, true);
         throw error;
       }
       cloudBase.delete(key);
+      clearCloudIntents([intent],pendingUserId);
       clearPendingCloudWrite(key, pendingUserId);
       setSync("Synchronisé");
     });
