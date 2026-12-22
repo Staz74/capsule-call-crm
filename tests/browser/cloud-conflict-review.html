@@ -8,6 +8,7 @@ try {
   const source=(await (await fetch('/src/auth.js')).text()).replaceAll('\r\n','\n');
   const code=source.slice(source.indexOf('  const setSync ='),source.indexOf('  function isCloudAuthorizationError'))
     .replace('import("./cloud-conflict-review.mjs")','import("/src/cloud-conflict-review.mjs")');
+  const replay=source.slice(source.indexOf('  async function replayPendingCloudWrites'),source.indexOf('  async function mergeStateRequest'));
   let server=[{id:1,name:'Serveur',status:'Autonome'}],writes=0,allowed=true;
   const client={auth:{getUser:async()=>({data:{user:{id:'test-account'}}})},
     rpc:async()=>({data:allowed}),from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{payload:server}})})})})};
@@ -17,7 +18,8 @@ try {
     const $=id=>document.getElementById(id),isCloudStateKey=()=>true;
     const sameCloudPayload=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
     const scheduleRemoteStateRefresh=()=>{};
-    `+code+`\nreturn {preserveCloudConflict,readPendingCloudWrites,openCloudConflictReview,setSync,preserveCloudIntent,blockCompetingCloudIntents,recoverCloudDrafts};`);
+    const cloudBase=new Map();
+    `+code+replay+`\nreturn {preserveCloudConflict,readPendingCloudWrites,openCloudConflictReview,setSync,preserveCloudIntent,blockCompetingCloudIntents,recoverCloudDrafts,rememberPendingCloudWrite,replayPendingCloudWrites};`);
   const app=factory(client,async(key,base,next)=>{writes++;server=next;return {}});
   app.preserveCloudConflict('employees',[{id:1,name:'Ancien',status:'Débutant'}],
     [{id:1,name:'Local',status:'Débutant'}],'test-account');
@@ -62,6 +64,33 @@ try {
   allowed=false;save.click();await wait(()=>dialog.textContent.includes('Droits modifiés'));
   check(writes===1 && !!app.readPendingCloudWrites().employees,'Brouillon perdu après révocation');
   dialog.close();await wait(()=>!document.querySelector('dialog'));
+  localStorage.clear();allowed=true;
+  app.preserveCloudConflict('employees',server,null,'test-account',true);
+  await app.openCloudConflictReview();
+  dialog=document.querySelector('dialog');
+  save=[...dialog.querySelectorAll('button')].find(x=>x.textContent==='Valider les choix');
+  check(save?.disabled,'Suppression complète non verrouillée');
+  pick=dialog.querySelector('section select');pick.value='abandon';pick.dispatchEvent(new Event('change'));
+  save=[...dialog.querySelectorAll('button')].find(x=>x.textContent==='Valider les choix');
+  check(!save.disabled,'Décision explicite manquante');
+  save.click();await wait(()=>!document.querySelector('dialog'));
+  const archived=Object.keys(localStorage).filter(k=>k.startsWith('capsule__reviewedCloudConflict:'))
+    .map(k=>JSON.parse(localStorage.getItem(k)));
+  check(writes===1 && archived.some(x=>x.entry.deleted===true),'Intention supprimée ou écriture inattendue');
+  localStorage.clear();
+  const base=[{id:1,name:'Serveur'}],a=[{id:1,name:'A'}],b=[{id:1,name:'B'}];
+  app.preserveCloudIntent('employees',base,a,'test-account');
+  app.preserveCloudIntent('employees',base,b,'test-account');
+  app.rememberPendingCloudWrite('employees',base,b,'test-account');
+  check(await app.replayPendingCloudWrites(new Map())===false,'Rejeu concurrent accepté');
+  check(writes===1 && app.readPendingCloudWrites().employees.conflict,'RPC au rejeu ou conflit masqué');
+  const pending=app.readPendingCloudWrites().employees;
+  check([pending,...(pending.drafts||[])].some(d=>d.payload?.[0]?.name==='A') &&
+    [pending,...(pending.drafts||[])].some(d=>d.payload?.[0]?.name==='B'),'Versions concurrentes perdues');
+  localStorage.clear();
+  app.rememberPendingCloudWrite('employees',base,null,'test-account',true);
+  check(await app.replayPendingCloudWrites(new Map())===false && writes===1 &&
+    app.readPendingCloudWrites().employees.conflict,'Suppression rejouée sans décision');
   result.dataset.status='pass';result.textContent='PASS : dialogue, choix, fusion, droits et conservation';
 } catch(e) {result.dataset.status='fail';result.textContent=e.stack||String(e)}
 </script>

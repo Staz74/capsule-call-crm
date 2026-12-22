@@ -40,3 +40,9 @@ En cas de régression, suspendre les écritures concernées et revenir au front 
 4. Les intentions locales sont conservées séparément. Les conflits et suppressions imbriquées exigent une décision explicite. La récupération remet un brouillon en revue sans l’envoyer. Une perte de stockage navigateur reste possible, conserver les profils concernés jusqu’à récupération.
 
 Les tests PGlite exécutent la fusion SQL réelle dans une seule session. Ils ne prouvent pas les verrous entre connexions PostgreSQL indépendantes. Les tests navigateur utilisent Edge avec un serveur local simulé et des données fictives. Avant mise en production, vérifier sur PostgreSQL isolé les écritures simultanées, les changements de droits à la confirmation et les anciens clients, puis contrôler les permissions réelles. Aucun déploiement effectué par cette recette.
+
+## Recette PostgreSQL 17 locale
+
+Le lanceur `scripts/test-sync-postgres-local.mjs` initialise un serveur temporaire sur 127.0.0.1, crée une base vide dédiée, exécute `tests/sync-concurrency.test.mjs` et arrête le serveur. Fournir `PG_BIN` (répertoire des exécutables PostgreSQL) et `PG_MODULE` (URL du module Node pg). Aucune connexion au CRM n’est utilisée.
+
+La recette vérifie une fusion concurrente avec rejet PT409 après attente du verrou, l’archivage concurrent avec la génération quotidienne et les verrous réciproques de revue et d’historique. Elle ne reproduit pas PostgREST ni les permissions réelles des comptes Supabase. Le navigateur isolé vérifie aussi le rejeu de deux intentions concurrentes et la confirmation explicite d’une suppression complète.

@@ -72,6 +72,9 @@ assert.deepEqual(preview.candidates.map(x=>x.id),[sample[0].id,...sample.slice(4
 assert.equal(preview.changed,0);
 await assert.rejects(db.query("select crm_review_archived_daily_tasks(array[]::text[],true)"),e=>e.code==='PT409');
 await db.exec("insert into crm_state(state_key,payload) values ('coachingHistory','[]'),('taskHistory','[]')");
+await db.exec("update crm_state set payload='{}' where state_key='coachingHistory'");
+await assert.rejects(db.query("select crm_review_archived_daily_tasks(array[]::text[],true)"),e=>e.code==='PT409');
+await db.exec("update crm_state set payload='[]' where state_key='coachingHistory'");
 const applied=(await scalar(`select crm_review_archived_daily_tasks(array['${sample[0].id}','manual-1','${sample[2].id}','${sample[3].id}'],true) as r`)).r;
 assert.equal(applied.changed,1);
 assert.equal((await scalar(`select crm_review_archived_daily_tasks(array['${sample[0].id}'],true) as r`)).r.changed,0);

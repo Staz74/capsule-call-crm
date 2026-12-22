@@ -47,3 +47,15 @@ test('nested and unstructured removals stay pending until explicitly resolved or
     assert.equal(decided.ready,true);assert.deepEqual(decided.result,base);
   }
 });
+test('whole-state deletion requires explicit resolution or abandonment',()=>{
+  const server=[{id:1,name:'A'}],draft={base:server,payload:null,deleted:true};
+  const plan=planCloudReview(server,[draft]);
+  assert.equal(plan.ready,false);
+  assert.equal(plan.changes[0].locked,true);
+  assert.deepEqual(plan.result,server);
+  for(const choice of ['resolved','abandon']){
+    const decided=planCloudReview(server,[draft],{[plan.changes[0].id]:choice});
+    assert.equal(decided.ready,true);assert.deepEqual(decided.result,server);
+  }
+  assert.equal(planCloudReview(server,[draft],{[plan.changes[0].id]:'server'}).ready,false);
+});

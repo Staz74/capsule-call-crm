@@ -678,26 +678,41 @@
     for (const [key, entry] of Object.entries(writes)) {
       if (!entry || entry.userId !== String(currentUser?.id || "")) continue;
       if (!isCloudStateKey(key) || (["appPermissions","salaryAdjustments"].includes(key) && currentProfile?.role !== "admin")) {
-        delete writes[key];
-        if (!persistPendingCloudWrites(writes)) throw new Error("Les anciennes préférences locales ne peuvent pas être nettoyées.");
+        allRestored = false;
         continue;
       }
       if (entry.conflict) { allRestored = false; continue; }
       try {
         if (pendingOwner() !== owner) throw new Error("Le compte connecté a changé.");
-        if (entry.deleted) {
-          const { error } = await client.from("crm_state").delete().eq("state_key", key);
-          if (error) throw error;
-          remote.delete(key);
-          cloudBase.delete(key);
-        } else {
-          const { data, error } = await mergeStateRequest(key, entry.base ?? null, entry.payload);
-          if (error) throw error;
-          if (pendingOwner() !== owner) throw new Error("Le compte connecté a changé.");
-          const merged = data ?? entry.payload;
-          remote.set(key, merged);
-          cloudBase.set(key, merged);
+        const intents=[];
+        for(let i=0;i<localStorage.length;i++){
+          const storageKey=localStorage.key(i);
+          if(!storageKey?.startsWith(intentPrefix(owner)))continue;
+          const intent=JSON.parse(localStorage.getItem(storageKey))?.entry;
+          if(intent?.key===key)intents.push(intent);
         }
+        // A reload cannot establish which tab owns an intent. Require review
+        // before any RPC, including deletion, and retain every version.
+        if(intents.length || entry.deleted){
+          const versions=[entry,...intents],seen=new Set();
+          for(const version of versions){
+            const signature=JSON.stringify([version.base,version.payload,Boolean(version.deleted)]);
+            if(seen.has(signature))continue;
+            if(!recordCloudConflict(key,version.base,version.payload,owner,Boolean(version.deleted),true))
+              throw new Error("Conservation des brouillons impossible.");
+            seen.add(signature);
+          }
+          writes[key]={...entry,conflict:true};
+          if(!persistPendingCloudWrites(writes))throw new Error("Conservation de la file impossible.");
+          allRestored=false;
+          continue;
+        }
+        const { data, error } = await mergeStateRequest(key, entry.base ?? null, entry.payload);
+        if (error) throw error;
+        if (pendingOwner() !== owner) throw new Error("Le compte connecté a changé.");
+        const merged = data ?? entry.payload;
+        remote.set(key, merged);
+        cloudBase.set(key, merged);
         delete writes[key];
         if (!persistPendingCloudWrites(writes)) throw new Error("Modifications restaurées mais leur file d’attente n’a pas pu être nettoyée.");
       } catch (error) {

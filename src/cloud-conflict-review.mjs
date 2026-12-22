@@ -55,7 +55,9 @@ export function planCloudReview(remote,drafts,choices={}) {
   drafts.forEach((draft,i)=>{
     const base=draft.base, local=draft.payload;
     if (draft.deleted) {
-      changes.push({id:JSON.stringify([i,'suppression']),path:[i,'suppression'],locked:true,conflict:true,choice:'server'});
+      const path=[i,'suppression'], id=JSON.stringify(path);
+      const choice=['resolved','abandon'].includes(choices[id])?choices[id]:'';
+      changes.push({id,path,locked:true,conflict:true,choice});
       return;
     }
     if (indexed(base)&&indexed(local)&&indexed(result)) {
