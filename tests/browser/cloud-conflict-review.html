@@ -20,7 +20,8 @@ try {
     const scheduleRemoteStateRefresh=()=>{};
     const cloudBase=new Map();
     `+code+replay+`\nreturn {preserveCloudConflict,readPendingCloudWrites,openCloudConflictReview,setSync,preserveCloudIntent,blockCompetingCloudIntents,recoverCloudDrafts,rememberPendingCloudWrite,replayPendingCloudWrites};`);
-  const app=factory(client,async(key,base,next)=>{writes++;server=next;return {}});
+  let gate=null,entered=false;
+  const app=factory(client,async(key,base,next)=>{writes++;entered=true;if(gate)await gate;server=next;return {}});
   app.preserveCloudConflict('employees',[{id:1,name:'Ancien',status:'Débutant'}],
     [{id:1,name:'Local',status:'Débutant'}],'test-account');
   app.setSync('Synchronisé');
@@ -91,6 +92,17 @@ try {
   app.rememberPendingCloudWrite('employees',base,null,'test-account',true);
   check(await app.replayPendingCloudWrites(new Map())===false && writes===1 &&
     app.readPendingCloudWrites().employees.conflict,'Suppression rejouée sans décision');
+  localStorage.clear();entered=false;
+  let release;gate=new Promise(r=>release=r);
+  app.rememberPendingCloudWrite('employees',base,a,'test-account');
+  const replaying=app.replayPendingCloudWrites(new Map());
+  await wait(()=>entered);
+  app.rememberPendingCloudWrite('tasks',[],[{id:2}],'test-account');
+  app.rememberPendingCloudWrite('employees',base,b,'test-account');
+  release();check(await replaying===false,'Version concurrente considérée synchronisée');
+  const remaining=app.readPendingCloudWrites();
+  check(remaining.tasks?.payload?.[0]?.id===2 && remaining.employees?.payload?.[0]?.name==='B',
+    'File concurrente perdue après attente RPC');
   result.dataset.status='pass';result.textContent='PASS : dialogue, choix, fusion, droits et conservation';
 } catch(e) {result.dataset.status='fail';result.textContent=e.stack||String(e)}
 </script>

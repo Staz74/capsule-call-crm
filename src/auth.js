@@ -440,6 +440,15 @@
     delete writes[key];
     persistPendingCloudWrites(writes);
   }
+  function removeReplayedCloudWrite(key,owner,expected) {
+    if(pendingOwner()!==owner)return false;
+    const raw=localStorage.getItem(pendingAccountKey(owner)) ?? localStorage.getItem(pendingWritesStorageKey) ?? "{}";
+    const writes=Object.fromEntries(Object.entries(JSON.parse(raw)).filter(([,e])=>e?.userId===owner));
+    if(!sameCloudPayload(writes[key],expected))return false;
+    delete writes[key];
+    if(!persistPendingCloudWrites(writes))throw new Error("Conservation de la file impossible.");
+    return true;
+  }
   function captureCloudConflict(key) {
     const owner = pendingOwner(), entry = readPendingCloudWrites()[key], journal = [], intents=[];
     if (!owner || !entry?.conflict) throw new Error("Conflit introuvable pour ce compte.");
@@ -684,6 +693,9 @@
       if (entry.conflict) { allRestored = false; continue; }
       try {
         if (pendingOwner() !== owner) throw new Error("Le compte connecté a changé.");
+        if(!sameCloudPayload(readPendingCloudWrites()[key],entry)){
+          allRestored=false;continue;
+        }
         const intents=[];
         for(let i=0;i<localStorage.length;i++){
           const storageKey=localStorage.key(i);
@@ -702,8 +714,6 @@
               throw new Error("Conservation des brouillons impossible.");
             seen.add(signature);
           }
-          writes[key]={...entry,conflict:true};
-          if(!persistPendingCloudWrites(writes))throw new Error("Conservation de la file impossible.");
           allRestored=false;
           continue;
         }
@@ -713,15 +723,14 @@
         const merged = data ?? entry.payload;
         remote.set(key, merged);
         cloudBase.set(key, merged);
-        delete writes[key];
-        if (!persistPendingCloudWrites(writes)) throw new Error("Modifications restaurées mais leur file d’attente n’a pas pu être nettoyée.");
+        if(!removeReplayedCloudWrite(key,owner,entry))allRestored=false;
       } catch (error) {
         if (Number(error?.status) === 401) throw error;
         allRestored = false;
         if (isBusinessCloudConflict(error)) {
           if (!preserveCloudConflict(key, entry.base, entry.payload, entry.userId, entry.deleted)) {
-            writes[key] = { ...entry, conflict: true };
-            persistPendingCloudWrites(writes);
+            // Leave the original pending entry intact if the journal cannot be written.
+            allRestored=false;
           }
           window.toast?.("Une modification en attente est en conflit. Elle est conservée sur cet appareil et nécessite une vérification.");
         }
