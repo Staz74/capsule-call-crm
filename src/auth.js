@@ -1940,6 +1940,18 @@
     storedOriginal.call(localStorage,"capsule_"+key,JSON.stringify(state[key]));
   }
 
+  window.crmRefreshScheduleTasks=async()=>{
+    if(!currentUser||!cloudReady)return false;
+    try{
+      if(!await window.crmFlushState("tasks"))return false;
+      const {data,error}=await client.from("crm_state_secure").select("payload,updated_at").eq("state_key","tasks").maybeSingle();
+      if(error||!Array.isArray(data?.payload))return false;
+      applyRemotePayloadToMemory("tasks",data.payload);
+      cloudBase.set("tasks",data.payload);liveStateVersions.set("tasks",data.updated_at||null);
+      renderRemoteStateChanges(["tasks"]);return true;
+    }catch(error){console.warn("Actualisation des tâches :",error);return false}
+  };
+
   function renderRemoteStateChanges(keys){
     const set=new Set(keys);
     const employees=set.has("employees")||set.has("archivedEmployees")||[...set].some(key=>key.startsWith("local:cc_onboarding_steps_")||key==="onboardingHistory");
@@ -2217,6 +2229,7 @@
     const dayDefaults = [1,2,3,4,5];
 
     function generateDailyTasks() {
+      if(window.ccDailySchedulesServer)return;
       if (!["admin","chef_plateau"].includes(taskRole())) return;
       if (window.crmCanPage && !["tasks","quality","reports","control","employees","onboarding"].some(page => window.crmCanPage(page))) return;
       window.pruneCompletedTasks?.();
@@ -2536,6 +2549,7 @@ function setupTaskBoardEnhancements() {
     if(typeof window.syncControlTaskAfterRecord==="function"&&!window.ccDailyTaskCompletionWrapped){
       const recordTask=window.syncControlTaskAfterRecord;
       window.syncControlTaskAfterRecord=function(taskId,kind,record){
+        if(window.ccDailySchedulesServer)return recordTask.apply(this,arguments);
         const state=window.crmGetLocalState?.(),tasks=state?.tasks||[];
         const task=tasks.find(item=>String(item.id)===String(taskId));
         const taskIdParts=String(taskId).split(":");
