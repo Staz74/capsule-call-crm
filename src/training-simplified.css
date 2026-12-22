@@ -42,4 +42,5 @@
 .st-quality-history{margin:12px 0;max-height:650px;overflow:auto}
 .st-quality #qualityListensPanel,.st-quality [data-quality-tab="problems"],.st-quality [data-quality-tab="library"]{display:none!important}
 .st-dialog :focus-visible,.cc-simple-training :focus-visible,.st-quality-history :focus-visible{outline:2px solid var(--purple,#e9c4ca);outline-offset:2px}
+#modalForm .field[hidden]{display:none!important}
 @media(max-width:700px){.st-form-grid{grid-template-columns:1fr}.st-calendar:not(.st-day){display:none}.st-calendar.st-day{grid-template-columns:48px minmax(0,1fr)}.st-dialog{padding:13px}}

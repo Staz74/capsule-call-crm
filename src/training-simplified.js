@@ -196,12 +196,56 @@
   function review(id,employee) {
     const r=entry(id);if(!r||!pending(r.session)||r.session.followup?.[employee])return;
     const keys=r.session.taxonomyKeys||[], tax=keys.length?options.taxonomy.filter(x=>keys.includes(x.key)):options.taxonomy;
+    if(typeof window.openModal==="function") {
+      window.openModal("quality");
+      const form=$("#modalForm");
+      if(!form)throw Error("Formulaire qualité indisponible.");
+      const employeeSelect=form.elements.employee;
+      const option=[...employeeSelect.options].find(o=>o.textContent.trim()===person(employee));
+      if(!option)throw Error("Collaborateur indisponible dans le formulaire qualité.");
+      employeeSelect.value=option.value;employeeSelect.disabled=true;
+      $("#modalTitle").textContent="Écoute de suivi · "+person(employee);
+      for(const name of ["score","coaching","evaluator","transmitToMyriam","recording"]) {
+        const field=form.elements[name]?.closest(".field");if(field)field.hidden=true;
+      }
+      const category=form.elements.category;
+      category.innerHTML=tax.map(x=>`<option value="${esc(x.key)}">${esc(x.label)}</option>`).join("");
+      category.required=true;form.elements.notes.required=true;
+      const extra=document.createElement("div");extra.className="field full";
+      extra.innerHTML='<label>Résultat du suivi</label><select name="stOutcome"><option value="acquired">Acquis</option><option value="rework">À retravailler</option></select>';
+      category.closest(".field").after(extra);
+      form.dataset.stReview=id;form.dataset.stPerson=employee;form.dataset.stEtag=r.etag;
+      return;
+    }
     modal("Écoute de suivi · "+person(employee),`<form data-st-review-form data-id="${esc(id)}" data-person="${esc(employee)}" data-etag="${esc(r.etag)}">
       ${field("Problématique vérifiée",select("taxonomy",tax.map(x=>({id:x.key,name:x.label})),"","required"))}
       ${field("Résultat",select("outcome",[{id:"acquired",name:"Acquis"},{id:"rework",name:"À retravailler"}],"acquired"))}
       ${field("Observation de l’écoute réalisée",'<textarea name="note" required maxlength="4000" rows="5"></textarea>')}
       <button class="btn primary" type="submit">Enregistrer et valider ce participant</button></form>`);
   }
+  // The standard quality form is also used for individual training reviews.
+  const nativeOpenModal=window.openModal;
+  if(typeof nativeOpenModal==="function")window.openModal=function(...args){
+    const form=$("#modalForm");
+    if(form){delete form.dataset.stReview;delete form.dataset.stPerson;delete form.dataset.stEtag;
+      if(form.elements.employee)form.elements.employee.disabled=false}
+    return nativeOpenModal.apply(this,args);
+  };
+  document.addEventListener("submit",event=>{
+    const form=event.target;
+    if(!form.matches("#modalForm")||!form.dataset.stReview)return;
+    event.preventDefault();event.stopImmediatePropagation();
+    if(busy)return;
+    const fd=new FormData(form),id=form.dataset.stReview,personId=form.dataset.stPerson,etag=form.dataset.stEtag;
+    busy=true;
+    void safe(async()=>{
+      try {
+        await call("crm_training_review",{p_session:id,p_employee:personId,p_expected:etag,
+          p_outcome:fd.get("stOutcome"),p_taxonomy:fd.get("category"),p_note:fd.get("notes")});
+        window.closeModal?.();await refresh();toast("Écoute de suivi enregistrée.");
+      } finally {busy=false}
+    });
+  },true);
   function libraryEditor(id="",documentPath="") {
     const l=library.find(x=>x.id===id)||{},c=l.content||{};
     const doc=(state().docs||[]).find(d=>d.path===documentPath);

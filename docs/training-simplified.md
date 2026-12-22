@@ -14,6 +14,20 @@ séances réalisées sur l’objectif indicatif de trois.
 préremplir une programmation. Les nouvelles séances ne créent plus de quête.
 Les anciennes quêtes et séances restent dans leur historique.
 
+## Parcours anciens et Synthèse
+
+La Synthèse opérationnelle reste disponible pendant la contre-revue. Elle
+contient encore le classement des observations et la planification de réunions.
+Avant de retirer cette entrée, reporter ces actions vers leurs écrans métier
+et vérifier les liens historiques et les permissions.
+
+Pour les anciens parcours ouverts, inventorier les identifiants de séance,
+de tâche, de quête et les présences. Rapprocher uniquement les liens explicites.
+Réutiliser une tâche existante si son participant et sa séance sont établis.
+Soumettre les cas ambigus à Anna et Myriam. Ne pas clôturer ni supprimer les
+anciennes quêtes automatiquement. Une conversion éventuelle exige une recette
+et une validation distinctes, avec sauvegarde et retour conditionnel par ID.
+
 ## Sécurité et concurrence
 
 La programmation et les validations passent par les RPC dédiées. Elles
