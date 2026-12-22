@@ -13,7 +13,6 @@ begin
     not coalesce(public.crm_role_can_write_state(role_name,'employees'),false) or
     not coalesce(public.crm_role_can_write_state(role_name,'onboardingHistory'),false) or
     not coalesce(public.crm_role_can_read_state(role_name,'archivedCandidates'),false) or
-    not coalesce(public.crm_role_can_read_state(role_name,'archivedEmployees'),false) or
     not exists(select 1 from public.crm_state_secure where state_key='candidates')
   then raise exception 'Transition non autorisée' using errcode='42501'; end if;
   -- Même ordre que les transitions d'archives et de transmission.
