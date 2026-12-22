@@ -1,5 +1,6 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
+globalThis.ccOccupationalTrack=require("../src/occupational-track.js");
 const {prepare,transfer}=require("../src/recruitment-handoff.js");
 const candidate={id:"source-1",status:"retained",first_name:"Test",last_name:"Recette"};
 
@@ -18,4 +19,8 @@ test("lien existant conservé, conflits et archives protégés",()=>{
   assert.throws(()=>prepare(candidate,[],100,[{id:12,sourceCandidateId:candidate.id}]));
   assert.throws(()=>prepare({...candidate,legacy_candidate_id:12},[],100));
   assert.equal(prepare(candidate,[],100,[{id:500}]).legacyId,501);
+});
+
+test("métier divergent conservé pour arbitrage",()=>{
+ assert.throws(()=>prepare({...candidate,occupation:"teleprospection",legacy_candidate_id:12},[{id:12,occupation:"conseiller"}]),/métier/);
 });
