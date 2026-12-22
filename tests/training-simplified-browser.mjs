@@ -76,6 +76,11 @@ try {
   await first.locator('[data-page="formationAgenda"]').click();
   const screenshot=async(page,name)=>{if(process.env.TRAINING_SCREENSHOT_DIR){await mkdir(process.env.TRAINING_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.TRAINING_SCREENSHOT_DIR,name+".png"),fullPage:true})}};
   await first.locator('[data-st-tab="agenda"]').click();await screenshot(first,"agenda-local");
+  await first.setViewportSize({width:390,height:844});
+  await first.locator('[data-st-day]').first().waitFor();
+  assert.equal(await first.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  await screenshot(first,"agenda-mobile-local");
+  await first.setViewportSize({width:1280,height:800});
   await first.locator('[data-st-tab="upcoming"]').click();
   await first.locator("[data-st-new]").click();
   await screenshot(first,"programmation-locale");
