@@ -36,11 +36,13 @@ test('ne clôture pas une tâche manuelle ni un autre créneau de coaching',()=>
   assert.deepEqual(recurrence.reconcileDailyCompletions(data,today).tasks.map(x=>x.status),['À faire','En cours','Terminée']);
 });
 
-test('le générateur quotidien reste raccordé après l’installation des règles de rôle',()=>{
+test('les règles quotidiennes sont déléguées au serveur et les tâches sont relues',()=>{
   const auth=readFileSync(new URL('../src/auth.js',import.meta.url),'utf8');
   const schedules=readFileSync(new URL('../src/synthesis.js',import.meta.url),'utf8');
-  assert.match(auth,/window\.ensureMandatoryTasks=generateDailyTasks;\s*window\.ccAttachDailySchedules\?\.\(\)/);
-  assert.match(schedules,/window\.ensureMandatoryTasks=dailyEnsure/);
+  assert.match(auth,/function generateDailyTasks\(\)\s*\{\s*if\(window\.ccDailySchedulesServer\)return/);
+  assert.match(auth,/window\.crmRefreshScheduleTasks=async/);
+  assert.match(schedules,/window\.ccDailySchedulesServer=true/);
+  assert.doesNotMatch(schedules,/window\.ensureMandatoryTasks=dailyEnsure/);
 });
 
 test('les scripts intégrés restent syntaxiquement valides',()=>{
