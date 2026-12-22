@@ -130,7 +130,7 @@ try{
  await q("update crm_state set payload=(select coalesce(jsonb_agg(x),'[]') from jsonb_array_elements(payload) x where x->>'id'<>$1) where state_key='tasks'",[sourceTask]);
  await q('select crm_generate_daily_tasks()');
  const sourceResult=(await read('tasks',other)).find(t=>t.id===sourceTask);
- assert.equal(sourceResult.status,'Terminée');assert.equal(sourceResult.completionSourceId,'q999');
+ assert.equal(sourceResult.status,'En cours');assert.ok(sourceResult.qualityObservationIds.includes('q999'));
  const completed=await read('tasks'), staleCompleted=completed.map(t=>t.id===sourceTask?{...t,status:'À faire',completionSourceKind:null}:t);
  await assert.rejects(q("select crm_merge_state('tasks',$1,$2)",[JSON.stringify(completed),JSON.stringify(staleCompleted)]),e=>e.code==='PT409');
  // Vérifier la compatibilité des deux gardes avec la récupération réservée.
