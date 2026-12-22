@@ -76,6 +76,7 @@
   }
   async function openDocumentTraining(path){
     if(!canManage())return;
+    if(window.ccOpenSimpleTrainingDocument){await window.ccOpenSimpleTrainingDocument(path);return}
     const doc=(state().docs||[]).find(d=>d.path===path&&d.category==="formation");
     if(!doc)throw new Error("Document introuvable.");
     const {data,error}=await db().from("crm_training_library").select("*").eq("content->>document_path",path).maybeSingle();

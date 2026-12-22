@@ -2781,13 +2781,13 @@ function setupTaskBoardEnhancements() {
 
   let formationAgendaModulePromise = null;
   function ensureFormationAgendaModule() {
-    if (window.ccFormationAgendaInitialized) return Promise.resolve(true);
+    if (window.ccSimpleTraining) return Promise.resolve(true);
     if (formationAgendaModulePromise) return formationAgendaModulePromise;
     formationAgendaModulePromise = new Promise((resolve) => {
       const script = document.createElement("script");
       const authAsset = [...document.scripts].find(item => item.src.includes("/src/auth.js"));
       const assetVersion = authAsset ? new URL(authAsset.src, location.href).searchParams.get("v") : "";
-      script.src = "./src/formation-agenda.js?v=" + encodeURIComponent(assetVersion || "20261117c");
+      script.src = "./src/training-simplified.js?v=" + encodeURIComponent(assetVersion || "20261222");
       script.async = true;
       script.onload = () => resolve(true);
       script.onerror = () => resolve(false);

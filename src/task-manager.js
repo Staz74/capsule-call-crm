@@ -295,6 +295,11 @@
   }
   async function openTaskDetail(id){
     const task=tasks.find(item=>String(item.id)===String(id));if(!task)return;
+    if(String(task.source_key||"").startsWith("training-session-review:")){
+      const session=task.related_entity_id,person=task.metadata?.participant_id;
+      if(window.ccOpenTrainingReview){await window.ccOpenTrainingReview(session,person);return}
+      throw new Error("Ouvre cette écoute depuis Formations · À valider.");
+    }
     if(task.legacyHistoryEntry){openLegacyHistoryDetail(task);return}
     if(task.legacyTaskSource&&task.legacyTask?.action==="quality"&&String(task.legacyOriginalId).startsWith("auto:listen:")){
       openDailyQualityTask(task);return;

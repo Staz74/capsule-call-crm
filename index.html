@@ -1609,7 +1609,7 @@ function saveModalForm(){
    if(taskContextTaskId!==null&&String(taskContextTaskId).startsWith("auto:listen:"))record.qualityTaskId=String(taskContextTaskId);
    qualityHistory.unshift(record);
    set("qualityHistory",qualityHistory);
-   void window.ccQuestJournalObservationSaved?.(record);
+   // Quality observations remain in their history; the simplified training flow creates no quests.
    renderQualityModule();renderCoachingModule();if(currentProfileId)renderProfile(currentProfileId,currentProfileTab);
    ensureMandatoryTasks();renderTasks();renderDash();
    if(taskContextTaskId!==null)syncControlTaskAfterRecord(taskContextTaskId,"quality",record);

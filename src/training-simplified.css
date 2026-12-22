@@ -1,0 +1,45 @@
+.cc-simple-training,.st-quality-history,.st-dialog{
+  --st-bg:color-mix(in srgb,var(--bg,#171414) 94%,var(--ink,#ede4e2) 6%);
+  --st-field:color-mix(in srgb,var(--bg,#171414) 89%,var(--ink,#ede4e2) 11%);
+  --st-line:var(--line,#493939);--st-text:var(--ink,#ede4e2);--st-muted:var(--muted,#b8aaa7);
+  color:var(--st-text);
+}
+.st-tabs,.st-toolbar,.st-stats,.st-dialog footer{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.st-tabs{border-bottom:1px solid var(--st-line);padding:10px 0}
+.st-tabs button,.st-toolbar button,.st-card button,.st-dialog button:not(.primary),.st-quality-history button{
+  border:1px solid var(--st-line);border-radius:9px;background:var(--st-field);color:var(--st-text);padding:8px 12px;cursor:pointer
+}
+.st-tabs button[aria-pressed=true],.st-toolbar button[aria-pressed=true]{border-color:var(--purple,#e9c4ca);font-weight:700}
+.st-tabs small{margin-left:5px;color:var(--st-muted)}
+.st-stats{margin:16px 0}.st-stats>div{flex:1;min-width:130px;border:1px solid var(--st-line);background:var(--st-bg);border-radius:13px;padding:14px}
+.st-stats strong{display:block;font-size:26px;margin-top:4px;color:var(--purple,#e9c4ca)}
+.st-content,.st-quality-history{display:grid;gap:12px}
+.st-card,.st-dialog,.st-quality-history{border:1px solid var(--st-line);background:var(--st-bg);border-radius:14px;padding:15px;min-width:0}
+.st-card{display:grid;gap:8px;text-align:left}.st-card strong{font-size:16px}.st-card small,.st-dialog small{color:var(--st-muted)}
+.st-card i{font-style:normal;color:var(--purple,#e9c4ca)}
+.st-person{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--st-line);padding:10px 0}
+.st-person button{margin-left:auto}
+.st-dialog{width:min(830px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:20px;box-shadow:0 12px 50px #0006}
+.st-dialog::backdrop{background:#100a10a6}.st-dialog header,.st-dialog footer{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.st-dialog header h2{margin:0}.st-dialog form{display:grid;gap:12px;margin-top:15px}
+.st-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.st-field{display:grid;gap:5px;margin:9px 0;min-width:0}.st-field span{font-size:.88rem;color:var(--st-muted)}
+.st-field input,.st-field select,.st-field textarea,.st-toolbar input,.st-toolbar select{
+  width:100%;min-width:0;border:1px solid var(--st-line);border-radius:8px;padding:9px;background:var(--st-field);color:var(--st-text);font:inherit
+}
+.st-field select[multiple]{min-height:100px}.st-check{display:flex;gap:8px;align-items:center}
+.st-dialog [data-st-busy]{border-top:1px solid var(--st-line);font-size:.85rem}.st-error{color:var(--red,#e59aa3)}
+.st-calendar{display:grid;grid-template-columns:60px repeat(7,minmax(0,1fr));overflow:auto;border:1px solid var(--st-line);border-radius:12px}
+.st-calendar.st-day{grid-template-columns:60px minmax(0,1fr)}
+.st-calendar header{height:42px;padding:8px;font-size:11px;border-bottom:1px solid var(--st-line);overflow:hidden}
+.st-column,.st-hours{border-right:1px solid var(--st-line);min-width:0}
+.st-hours>div{height:66px;padding:6px;color:var(--st-muted);font-size:11px}
+.st-grid{position:relative;background-image:linear-gradient(to bottom,transparent calc(100% - 1px),var(--st-line) 1px)}
+.st-slot{position:absolute;left:0;width:100%;border:0;background:transparent}.st-slot:hover{background:#a67b9622}
+.st-event{position:absolute;left:2px;right:2px;z-index:1;overflow:hidden;text-align:left;border:1px solid var(--purple,#e9c4ca);border-radius:6px;background:var(--st-field);color:var(--st-text);padding:4px;font-size:11px}
+.st-event small{display:block;color:var(--st-muted)}
+.st-toolbar{margin:10px 0}.st-toolbar input,.st-toolbar select{width:auto;max-width:100%}
+.st-quality-history{margin:12px 0;max-height:650px;overflow:auto}
+.st-quality #qualityListensPanel,.st-quality [data-quality-tab="problems"],.st-quality [data-quality-tab="library"]{display:none!important}
+.st-dialog :focus-visible,.cc-simple-training :focus-visible,.st-quality-history :focus-visible{outline:2px solid var(--purple,#e9c4ca);outline-offset:2px}
+@media(max-width:700px){.st-form-grid{grid-template-columns:1fr}.st-calendar:not(.st-day){display:none}.st-calendar.st-day{grid-template-columns:48px minmax(0,1fr)}.st-dialog{padding:13px}}

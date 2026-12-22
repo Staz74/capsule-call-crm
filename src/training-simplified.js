@@ -1,0 +1,410 @@
+(() => {
+  "use strict";
+  if (window.ccSimpleTraining) return;
+  window.ccSimpleTraining = true;
+  const $ = (s, r=document) => r.querySelector(s);
+  const esc = v => String(v ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const db = () => window.crmSupabase;
+  const role = () => window.crmCurrentRole?.();
+  const allowed = () => ["admin","chef_plateau","responsable_formation"].includes(role()) && window.crmCanPage?.("formationAgenda") && window.crmCanPage?.("quality");
+  const state = () => window.crmGetLocalState?.() || {};
+  const zone = "Europe/Zurich";
+  const today = () => {
+    const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(x=>[x.type,x.value]));
+    return p.year+"-"+p.month+"-"+p.day;
+  };
+  const shift = (date,n) => {const d=new Date(date+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
+  const labelDate = date => date ? new Intl.DateTimeFormat("fr-FR",{timeZone:"UTC",weekday:"short",day:"numeric",month:"short",year:"numeric"}).format(new Date(date+"T12:00:00Z")) : "Date inconnue";
+  const minutes = t => {const [h,m]=String(t||"").split(":").map(Number);return Number.isFinite(h)&&Number.isFinite(m)?h*60+m:NaN};
+  const time = n => String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");
+  const interval = s => ({start:minutes(s.time),end:minutes(s.time)+Number(s.duration||60)});
+  function overlaps(a,b) {
+    if(["cancelled","not_done"].includes(b.status))return false;
+    const start=s=>Date.parse(s.date+"T00:00:00Z")/60000+minutes(s.time);
+    const x=start(a),y=start(b);
+    if(!Number.isFinite(y))return a.date===b.date;
+    return x<y+Number(b.duration||60)&&y<x+Number(a.duration||60);
+  }
+  const conflicts = (candidate,other) => overlaps(candidate,other) &&
+    (!other.trainerId||candidate.trainerId===other.trainerId||
+     (candidate.employeeIds||[]).some(id=>(other.employeeIds||[]).map(String).includes(String(id))));
+  let rows=[], options={employees:[],trainers:[],taxonomy:[]}, library=[], tab="upcoming", mode="week", anchor=today(), dialog, revision=0, channel, busy=false;
+  const call = async (name,args={}) => {const {data,error}=await db().rpc(name,args);if(error)throw Error(error.message);return data};
+  const person = id => options.employees.find(x=>String(x.id)===String(id))?.name||"Collaborateur archivé";
+  const trainer = id => options.trainers.find(x=>String(x.id)===String(id))?.name||"Formatrice";
+  const toast = msg => window.crmToast?.(msg);
+  const status = s => ({planned:"À venir",scheduled:"À venir",completed:"Réalisée",cancelled:"Annulée",not_done:"Non réalisée"}[s.status]||s.status||"Historique");
+  const pending = s => s.managedSchedule&&s.status==="completed"&&(s.presentEmployeeIds||[]).some(id=>!s.followup?.[id]);
+  const entry = id => rows.find(r=>String(r.session.id)===String(id));
+  const safe = fn => Promise.resolve().then(fn).catch(e=>{console.error("Formation",e);toast(e.message||"Action impossible")});
+  async function refresh() {
+    if(!allowed()||!db())return;
+    const seq=++revision;
+    const [agenda,opts,lib]=await Promise.all([call("crm_training_schedule_read"),call("crm_training_schedule_options"),
+      db().from("crm_training_library").select("*").order("title").limit(500)]);
+    if(lib.error)throw Error(lib.error.message);
+    if(seq!==revision)return;
+    rows=agenda||[];options=opts;library=lib.data||[];render();renderQuality();
+  }
+  function card(s) {
+    return `<button class="st-card" data-st-open="${esc(s.id)}"><span>${esc(s.time||"—")} · ${esc(s.duration||60)} min</span><strong>${esc(s.title)}</strong><small>${esc((s.employeeIds||[]).map(person).join(" · "))}</small><i>${esc(status(s))}</i></button>`;
+  }
+  function agenda() {
+    const d=new Date(anchor+"T12:00:00Z"), monday=shift(anchor,-((d.getUTCDay()+6)%7));
+    const days=mode==="day"?[anchor]:Array.from({length:7},(_,i)=>shift(monday,i));
+    if(mode==="week"&&matchMedia("(max-width:700px)").matches) {
+      return `<div class="st-toolbar"><button data-st-move="-1">‹</button><button data-st-today>Aujourd’hui</button><button data-st-move="1">›</button>
+      <button data-st-mode="day">Jour</button><button data-st-mode="week">Semaine</button></div>
+      ${days.map(day=>`<section class="st-card"><b>${esc(labelDate(day))}</b><button data-st-day="${day}">Voir le jour</button>
+      ${rows.map(r=>r.session).filter(s=>s.date===day&&s.status!=="cancelled").map(card).join("")}</section>`).join("")}`;
+    }
+    const sessions=rows.map(r=>r.session).filter(s=>s.status!=="cancelled");
+    const dayIntervals=day=>sessions.flatMap(s=>{
+      if(!s.date||!s.time)return [];
+      const offset=(Date.parse(s.date+"T00:00:00Z")-Date.parse(day+"T00:00:00Z"))/60000;
+      const {start,end}=interval(s),a=start+offset,b=end+offset;
+      return Number.isFinite(a)&&a<1440&&b>0?[{s,start:Math.max(0,a),end:Math.min(1440,b)}]:[];
+    });
+    const visible=days.flatMap(dayIntervals);
+    const hourStart=Math.min(8,...visible.map(x=>Math.floor(x.start/60)));
+    const hourEnd=Math.max(20,...visible.map(x=>Math.ceil(x.end/60))), scale=1.1;
+    const hours=hourEnd-hourStart;
+    const blocks=day=>dayIntervals(day).map(({s,start,end})=>{
+      const top=Math.max(0,start-hourStart*60),height=Math.max(22,Math.min(end,hourEnd*60)-Math.max(start,hourStart*60));
+      if(end<=hourStart*60||start>=hourEnd*60)return "";
+      return `<button class="st-event" style="top:${top*scale}px;height:${height*scale}px" data-st-open="${esc(s.id)}"><b>${esc(s.time)} · ${esc(s.title)}</b><small>${esc((s.employeeIds||[]).map(person).join(", "))}</small></button>`;
+    }).join("");
+    return `<div class="st-toolbar"><button data-st-move="-1">‹</button><button data-st-today>Aujourd’hui</button><button data-st-move="1">›</button><b>${esc(labelDate(anchor))}</b><button data-st-mode="day" aria-pressed="${mode==="day"}">Jour</button><button data-st-mode="week" aria-pressed="${mode==="week"}">Semaine</button></div>
+      <div class="st-calendar ${mode==="day"?"st-day":""}"><div class="st-hours"><header>Heure</header>${Array.from({length:hours},(_,i)=>`<div>${time((i+hourStart)*60)}</div>`).join("")}</div>
+      ${days.map(day=>`<div class="st-column"><header>${esc(labelDate(day))}</header><div class="st-grid" style="height:${hours*60*scale}px;background-size:100% ${60*scale}px">
+      ${Array.from({length:hours},(_,i)=>`<button class="st-slot" style="top:${i*60*scale}px;height:${60*scale}px" data-st-slot="${day}" data-st-time="${time((i+hourStart)*60)}" aria-label="Programmer le ${day} à ${time((i+hourStart)*60)}"></button>`).join("")}${blocks(day)}</div></div>`).join("")}</div>`;
+  }
+  function render() {
+    const root=$("#screen-formationAgenda");if(!root||!allowed())return;
+    const sessions=rows.map(r=>r.session), done=sessions.filter(s=>s.status==="completed"&&s.actualDate===today()).length;
+    const upcoming=sessions.filter(s=>["planned","scheduled"].includes(s.status)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+    const todo=sessions.filter(pending), history=sessions.filter(s=>["completed","cancelled","not_done"].includes(s.status));
+    root.className="screen cc-simple-training"+(root.classList.contains("active")?" active":"");
+    const nav=$('[data-page="formationAgenda"]');if(nav)nav.innerHTML='<span class="ico">▦</span>Formations';
+    const crumb=$("#crumb");if(root.classList.contains("active")&&crumb)crumb.textContent="Formations";
+    root.innerHTML=`<div class="head"><div><div class="eyebrow">FORMATION</div><h1>Formations</h1><div class="sub">Planifier les séances et suivre les acquis individuellement.</div></div><button class="btn primary" data-st-new>＋ Programmer une formation</button></div>
+      <div class="st-tabs">${[["upcoming","À venir",upcoming.length],["review","À valider",todo.reduce((n,s)=>n+(s.presentEmployeeIds||[]).filter(id=>!s.followup?.[id]).length,0)],["history","Historique"],["supports","Supports"],["agenda","Agenda"]].map(([key,title,n])=>`<button data-st-tab="${key}" aria-pressed="${tab===key}">${title}${n!=null?` <small>${n}</small>`:""}</button>`).join("")}</div>
+      <div class="st-stats"><div><small>Réalisées aujourd’hui</small><strong>${done} / 3</strong></div><div><small>À venir</small><strong>${upcoming.length}</strong></div><div><small>Participants à valider</small><strong>${todo.reduce((n,s)=>n+(s.presentEmployeeIds||[]).filter(id=>!s.followup?.[id]).length,0)}</strong></div></div>
+      <div class="st-content">${tab==="agenda"?agenda():tab==="supports"?library.map(l=>`<article class="st-card"><strong>${esc(l.title)}</strong><small>${l.archived_at?"Archivé":l.validated_at?"Disponible":"En préparation"}</small><button data-st-library="${esc(l.id)}">Consulter / modifier</button></article>`).join("")+`<button class="btn" data-st-lib-new>Créer un support</button>`:
+      (tab==="review"?todo:tab==="history"?history:upcoming).map(s=>tab==="review"?reviewCard(s):card(s)).join("")||"<p>Aucune séance dans cette liste.</p>"}</div>`;
+  }
+  function reviewCard(s) {
+    return `<article class="st-card"><strong>${esc(s.title)}</strong><small>${esc(labelDate(s.actualDate||s.date))}</small>
+      ${(s.presentEmployeeIds||[]).map(id=>{const f=s.followup?.[id];return `<div class="st-person"><b>${esc(person(id))}</b>${f?`<span>${f.outcome==="acquired"?"Validé":"À retravailler"} · ${esc(f.reviewedAt?.slice(0,10))}</span>${f.outcome==="rework"?`<button data-st-retrain="${esc(s.id)}" data-st-person="${esc(id)}">Programmer une nouvelle séance</button>`:""}`:`<button data-st-review="${esc(s.id)}" data-st-person="${esc(id)}">Documenter l’écoute</button>`}</div>`}).join("")}
+      ${(s.employeeIds||[]).filter(id=>!(s.presentEmployeeIds||[]).map(String).includes(String(id))).map(id=>`<small>Absent · ${esc(person(id))} · reste à former</small>`).join("")}</article>`;
+  }
+  function modal(title,body) {
+    if(!dialog){dialog=document.createElement("dialog");dialog.className="st-dialog";document.body.append(dialog)}
+    if(dialog.open)dialog.close();
+    dialog.innerHTML=`<header><h2>${esc(title)}</h2><button type="button" data-st-close aria-label="Fermer">×</button></header>${body}`;
+    dialog.showModal();
+  }
+  const field=(title,html)=>`<label class="st-field"><span>${esc(title)}</span>${html}</label>`;
+  const select=(name,items,value="",extra="")=>`<select name="${name}" ${extra}>${items.map(x=>`<option value="${esc(x.id)}" ${String(x.id)===String(value)?"selected":""}>${esc(x.name||x.title||x.label)}</option>`).join("")}</select>`;
+  function schedule({id="",date=today(),at="09:00",employee="",libraryId=""}={}) {
+    const current=entry(id),s=current?.session||{}, selected=(s.employeeIds|| (employee?[employee]:[])).map(String);
+    const libs=library.filter(l=>l.validated_at&&!l.archived_at);
+    modal(id?"Modifier la séance":"Programmer une formation",`<form data-st-schedule data-id="${esc(id)}" data-request="${crypto.randomUUID()}" data-etag="${esc(current?.etag||"")}">
+      <div class="st-form-grid"><div>${field("Thématique",select("libraryId",[{id:"",name:"Intitulé personnalisé"},...libs],s.libraryId||libraryId))}
+      ${field("Intitulé personnalisé",`<input name="title" value="${esc(s.title||"")}" maxlength="160">`)}
+      ${field("Problématiques",`<select name="taxonomyKeys" multiple>${options.taxonomy.map(x=>`<option value="${esc(x.key)}" ${(s.taxonomyKeys||[]).includes(x.key)?"selected":""}>${esc(x.label)}</option>`).join("")}</select>`)}
+      <div data-st-materials></div>${field("Vocaux issus des écoutes",`<select name="recordingIds" multiple>${(state().qualityHistory||[]).slice(0,150).map(x=>`<option value="${esc(x.id)}" ${(s.recordingIds||[]).map(String).includes(String(x.id))?"selected":""}>${esc(x.employee||person(x.employeeId))} · ${esc(x.date)} · ${esc(x.category)}</option>`).join("")}</select>`)}</div>
+      <div>${field("Formatrice",select("trainerId",options.trainers,s.trainerId||options.trainers[0]?.id,"required"))}
+      ${field("Participants actifs",`<select name="employeeIds" multiple required>${options.employees.map(x=>`<option value="${esc(x.id)}" ${selected.includes(String(x.id))?"selected":""}>${esc(x.name)}</option>`).join("")}</select>`)}
+      <label class="st-check"><input name="exceptional" type="checkbox" ${s.exceptional?"checked":""}> 3e participant exceptionnel</label>
+      ${field("Date",`<input name="date" type="date" value="${esc(s.date||date)}" required>`)}
+      ${field("Heure de début",`<select name="time" required>${[...new Set([...Array.from({length:96},(_,i)=>time(i*15)),s.time||at])].sort().map(t=>`<option value="${esc(t)}" ${t===(s.time||at)?"selected":""}>${esc(t)}</option>`).join("")}</select>`)}
+      ${field("Durée en minutes",`<input name="duration" type="number" min="15" max="480" step="1" value="${esc(s.duration||60)}" required>`)}
+      <p data-st-end></p><div data-st-busy></div></div></div>
+      <footer><button type="button" data-st-close>Annuler</button><button class="btn primary" type="submit">Enregistrer la séance</button></footer></form>`);
+    updateSchedule();
+  }
+  function scheduleValues(form) {
+    const fd=new FormData(form);
+    return {action:"schedule",requestId:form.dataset.request,...(form.dataset.id?{id:form.dataset.id}:{}),libraryId:fd.get("libraryId"),title:fd.get("title"),
+      trainerId:fd.get("trainerId"),date:fd.get("date"),time:$('[name="time"]',form).value,duration:Number(fd.get("duration")),
+      employeeIds:fd.getAll("employeeIds"),taxonomyKeys:fd.getAll("taxonomyKeys"),
+      recordingIds:[...fd.getAll("recordingIds"),...fd.getAll("materialRecording")],exceptional:fd.has("exceptional")};
+  }
+  async function loadMaterials(host,id,selected=[]) {
+    host.dataset.library=id||"";
+    if(!id){host.innerHTML="<small>Pour importer un vocal, sélectionnez un support validé.</small>";return}
+    host.innerHTML="<small>Chargement des supports…</small>";
+    const {data,error}=await db().from("crm_training_materials").select("id,name,mime_type").eq("training_id",id);
+    if(error)throw Error(error.message);
+    if(host.dataset.library!==id||!host.isConnected)return;
+    host.innerHTML=`<p>Support <button type="button" data-st-preview="${esc(id)}">Consulter</button></p>
+      ${(data||[]).filter(f=>f.mime_type?.startsWith("audio/")).map(f=>`<label class="st-check"><input type="checkbox" name="materialRecording" value="${esc(f.id)}" ${selected.map(String).includes(String(f.id))?"checked":""}> ${esc(f.name)}</label>`).join("")}
+      <label class="st-field"><span>Ajouter un vocal au support réutilisable</span><input type="file" data-st-audio accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm"></label>
+      <button type="button" data-st-upload>Importer et sélectionner</button>`;
+  }
+  async function uploadAudio(button) {
+    const host=button.closest("[data-st-materials]"),id=host.dataset.library,file=$("[data-st-audio]",host)?.files[0];
+    if(!id||!file)throw Error("Sélectionnez un vocal.");
+    if(file.size>52428800||!file.type.startsWith("audio/"))throw Error("Vocal audio de 50 Mo maximum requis.");
+    button.disabled=true;
+    try {
+      const path=id+"/"+crypto.randomUUID()+"-"+file.name.replace(/[\\/]/g,"_");
+      const upload=await db().storage.from("crm-training-files").upload(path,file,{contentType:file.type,upsert:false});
+      if(upload.error)throw Error(upload.error.message);
+      const meta=await db().from("crm_training_materials").insert({training_id:id,name:file.name,storage_path:path,mime_type:file.type,size_bytes:file.size,created_by:window.crmCurrentProfile().id}).select("id").single();
+      if(meta.error)throw Error("Vocal chargé mais non rattaché : "+meta.error.message);
+      await call("crm_training_approve_content",{p_training:id});
+      const selected=[...host.querySelectorAll('[name="materialRecording"]:checked')].map(x=>x.value);
+      await loadMaterials(host,id,[...selected,meta.data.id]);
+      toast("Vocal ajouté au support.");
+    } finally {button.disabled=false}
+  }
+  function updateSchedule() {
+    const form=$("[data-st-schedule]",dialog);if(!form)return;
+    const s=scheduleValues(form),lib=library.find(l=>l.id===s.libraryId);
+    const materials=$("[data-st-materials]",form),libId=lib?.id||"";
+    if(materials.dataset.library!==libId)void safe(()=>loadMaterials(materials,libId,s.recordingIds));
+    const end=minutes(s.time)+s.duration;
+    $("[data-st-end]",form).textContent=Number.isFinite(end)?`Fin ${time(end%1440)} · Europe/Zurich`:"";
+    const others=rows.map(r=>r.session).filter(x=>String(x.id)!==String(form.dataset.id)&&
+      /^\d{4}-\d{2}-\d{2}$/.test(s.date)&&
+      x.date>=shift(s.date,-1)&&x.date<=shift(s.date,1)&&!["cancelled","not_done"].includes(x.status));
+    const occupied=others.filter(x=>conflicts(s,x));
+    for(const option of $('[name="time"]',form).options){
+      option.disabled=others.some(x=>conflicts({...s,time:option.value},x));
+      option.textContent=option.value+(option.disabled?" · occupé":"");
+    }
+    const suggestions=Array.from({length:48},(_,i)=>time(8*60+i*15)).filter(t=>minutes(t)+s.duration<=20*60&&!others.some(x=>conflicts({...s,time:t},x))).slice(0,5);
+    $("[data-st-busy]",form).innerHTML=`<small>Créneaux réservés ce jour</small>${others.map(x=>`<p>${esc(x.time)}–${esc(time((minutes(x.time)+Number(x.duration||60))%1440))} · ${esc(x.title)}</p>`).join("")||"<p>Aucun.</p>"}
+      ${occupied.length?`<p class="st-error">Créneau occupé. Suggestions</p>${suggestions.map(t=>`<button type="button" data-st-suggest="${t}">${t}</button>`).join("")}`:""}`;
+    $('button[type="submit"]',form).disabled=occupied.length>0;
+  }
+  function detail(id) {
+    const r=entry(id);if(!r)return;const s=r.session;
+    if(s.status==="completed"&&pending(s)){modal("Suivi individuel",reviewCard(s));return}
+    const editable=["planned","scheduled"].includes(s.status);
+    modal(s.title,`<p>${esc(labelDate(s.date))} · ${esc(s.time)} · ${esc(s.duration)} min</p><p>${esc(status(s))} · ${esc(trainer(s.trainerId))}</p>
+      <p>${esc((s.employeeIds||[]).map(person).join(" · "))}</p>
+      ${editable?`<form data-st-complete data-id="${esc(id)}" data-etag="${esc(r.etag)}"><p>Présences réelles</p>
+      ${field("Date réelle",`<input type="date" name="actualDate" value="${today()}" max="${today()}" required>`)}
+      ${(s.employeeIds||[]).map(x=>`<label class="st-check"><input type="checkbox" name="present" value="${esc(x)}" checked> ${esc(person(x))}</label>`).join("")}
+      <button class="btn primary" type="submit">Confirmer la réalisation</button></form>
+      <footer><button data-st-edit="${esc(id)}">Modifier / reprogrammer</button><button data-st-cancel="${esc(id)}">Annuler la séance</button></footer>`:""}
+      ${s.libraryId?`<button data-st-preview="${esc(s.libraryId)}">Consulter le support</button>`:""}`);
+  }
+  function review(id,employee) {
+    const r=entry(id);if(!r||!pending(r.session)||r.session.followup?.[employee])return;
+    const keys=r.session.taxonomyKeys||[], tax=keys.length?options.taxonomy.filter(x=>keys.includes(x.key)):options.taxonomy;
+    modal("Écoute de suivi · "+person(employee),`<form data-st-review-form data-id="${esc(id)}" data-person="${esc(employee)}" data-etag="${esc(r.etag)}">
+      ${field("Problématique vérifiée",select("taxonomy",tax.map(x=>({id:x.key,name:x.label})),"","required"))}
+      ${field("Résultat",select("outcome",[{id:"acquired",name:"Acquis"},{id:"rework",name:"À retravailler"}],"acquired"))}
+      ${field("Observation de l’écoute réalisée",'<textarea name="note" required maxlength="4000" rows="5"></textarea>')}
+      <button class="btn primary" type="submit">Enregistrer et valider ce participant</button></form>`);
+  }
+  function libraryEditor(id="",documentPath="") {
+    const l=library.find(x=>x.id===id)||{},c=l.content||{};
+    const doc=(state().docs||[]).find(d=>d.path===documentPath);
+    modal(id?"Support de formation":"Créer un support",`<form data-st-library-form data-id="${esc(id)}">
+      ${field("Titre",`<input name="title" value="${esc(l.title||doc?.name?.replace(/\.pdf$/i,"")||"")}" required maxlength="160" minlength="2">`)}
+      ${field("Problématiques associées",`<select name="keys" multiple required>${options.taxonomy.map(x=>`<option value="${esc(x.key)}" ${(l.taxonomy_keys||[]).includes(x.key)?"selected":""}>${esc(x.label)}</option>`).join("")}</select>`)}
+      ${field("Explications",`<textarea name="explanations" rows="4">${esc(c.explanations||"")}</textarea>`)}
+      ${field("Exemples",`<textarea name="examples">${esc(c.examples||"")}</textarea>`)}
+      ${field("PDF privé existant dans Documents",select("documentPath",[{id:"",name:"Aucun nouveau PDF"},...(state().docs||[])
+        .filter(d=>d.category==="formation"&&/\.pdf$/i.test(d.name||"")&&d.path)
+        .map(d=>({id:d.path,name:d.name}))],c.document_path||documentPath||""))}
+      ${field("Ajouter un PDF ou un vocal privé",'<input type="file" name="files" multiple accept="application/pdf,audio/*">')}
+      <div data-st-files></div><footer><button type="submit" class="btn primary">Enregistrer le support</button></footer></form>`);
+    if(id)void safe(async()=>{
+      const {data,error}=await db().from("crm_training_materials").select("id,name,mime_type").eq("training_id",id);
+      if(error)throw error;
+      const host=$("[data-st-files]",dialog);if(host)host.innerHTML=(data||[]).map(x=>`<button type="button" data-st-file="${esc(x.id)}">${esc(x.name)}</button>`).join("");
+    });
+  }
+  async function saveLibrary(form) {
+    const fd=new FormData(form),id=form.dataset.id,old=library.find(x=>x.id===id);
+    const content={...(old?.content||{}),explanations:fd.get("explanations"),examples:fd.get("examples")};
+    const selectedPath=String(fd.get("documentPath")||"");
+    if(selectedPath&&selectedPath!==content.document_path) {
+      const doc=(state().docs||[]).find(d=>d.path===selectedPath&&d.category==="formation");
+      if(!doc)throw Error("Document introuvable.");
+      const existing=await db().from("crm_training_library").select("id").eq("content->>document_path",selectedPath).maybeSingle();
+      if(existing.error)throw Error(existing.error.message);
+      if(existing.data&&existing.data.id!==id)throw Error("Ce PDF est déjà lié à un support. Ouvrez ce support existant.");
+      const signed=await db().storage.from("crm-documents").createSignedUrl(selectedPath,300);
+      if(signed.error)throw Error("PDF privé inaccessible : "+signed.error.message);
+      content.document_path=selectedPath;content.document_name=doc.name;
+    }
+    const values={title:String(fd.get("title")).trim(),taxonomy_keys:fd.getAll("keys"),content,updated_at:new Date().toISOString()};
+    const result=id?await db().from("crm_training_library").update(values).eq("id",id).select("id").single():
+      await db().from("crm_training_library").insert({...values,created_by:window.crmCurrentProfile().id}).select("id").single();
+    if(result.error)throw Error(result.error.message);
+    const trainingId=result.data.id;
+    for(const file of form.elements.files.files) {
+      if(file.size>52428800)throw Error("Fichier supérieur à 50 Mo");
+      const path=trainingId+"/"+crypto.randomUUID()+"-"+file.name.replace(/[\\/]/g,"_");
+      const upload=await db().storage.from("crm-training-files").upload(path,file,{contentType:file.type,upsert:false});
+      if(upload.error)throw Error(upload.error.message);
+      const meta=await db().from("crm_training_materials").insert({training_id:trainingId,name:file.name,storage_path:path,mime_type:file.type||"application/octet-stream",size_bytes:file.size,created_by:window.crmCurrentProfile().id});
+      if(meta.error)throw Error("Support chargé mais non rattaché : "+meta.error.message);
+    }
+    await call("crm_training_approve_content",{p_training:trainingId});
+  }
+  async function openFile(id) {
+    const {data,error}=await db().from("crm_training_materials").select("storage_path,mime_type,name").eq("id",id).single();
+    if(error)throw Error(error.message);
+    const {data:s,error:e}=await db().storage.from("crm-training-files").createSignedUrl(data.storage_path,300);
+    if(e)throw Error(e.message);
+    const host=$("[data-st-files]",dialog);
+    if(host){const a=document.createElement("a");a.href=s.signedUrl;a.target="_blank";a.rel="noopener noreferrer";a.textContent="Ouvrir "+data.name;host.append(a);if(data.mime_type.startsWith("audio/")){const audio=document.createElement("audio");audio.controls=true;audio.src=s.signedUrl;host.append(audio)}}
+  }
+  async function preview(id,recording=false) {
+    const p=document.createElement("dialog");p.className="st-dialog";document.body.append(p);
+    p.innerHTML='<header><h2>Contenu pédagogique</h2><button type="button" aria-label="Fermer">×</button></header><div></div>';
+    $("button",p).onclick=()=>p.close();p.addEventListener("close",()=>p.remove(),{once:true});p.showModal();
+    const host=$("div",p);
+    const addLink=async(bucket,path,name,audio=false)=>{
+      const {data,error}=await db().storage.from(bucket).createSignedUrl(path,300);if(error)throw Error(error.message);
+      const a=document.createElement("a");a.href=data.signedUrl;a.target="_blank";a.rel="noopener noreferrer";a.textContent=name;host.append(a);
+      if(audio){const el=document.createElement("audio");el.controls=true;el.src=data.signedUrl;host.append(el)}
+    };
+    if(recording){
+      const {data,error}=await db().from("crm_manager_tasks").select("metadata").eq("source_key","quality-listen:"+id).maybeSingle();
+      if(error)throw Error(error.message);
+      const files=data?.metadata?.attachments||[];
+      if(!files.length)host.textContent="Aucun vocal accessible pour cette écoute.";
+      for(const f of files)await addLink("crm-task-files",f.path,f.name, String(f.type||"").startsWith("audio/"));
+      return;
+    }
+    const l=library.find(x=>x.id===id);if(!l)throw Error("Support introuvable");
+    const c=l.content||{};host.textContent=[l.title,c.explanations,c.examples,c.exercises].filter(Boolean).join(" · ");
+    if(c.document_path)await addLink("crm-documents",c.document_path,c.document_name||"PDF privé");
+    const {data,error}=await db().from("crm_training_materials").select("storage_path,name,mime_type").eq("training_id",id);
+    if(error)throw Error(error.message);
+    for(const f of data||[])await addLink("crm-training-files",f.storage_path,f.name,f.mime_type.startsWith("audio/"));
+  }
+  async function mutate(name,args) {
+    if(busy)return;busy=true;
+    try {await call(name,args);dialog?.close();await refresh();toast("Enregistré.");}
+    catch(e){await refresh().catch(()=>{});throw e}
+    finally{busy=false}
+  }
+  function mount() {
+    if(!$("#ccSimpleTrainingCss")){
+      const link=document.createElement("link");link.id="ccSimpleTrainingCss";link.rel="stylesheet";
+      link.href="./src/training-simplified.css?v=20261222";document.head.append(link);
+    }
+    if(allowed()){
+      const nav=$("#nav"),page=$(".page");
+      if(nav&&!$('[data-page="formationAgenda"]',nav)){
+        const b=document.createElement("button");b.type="button";b.dataset.page="formationAgenda";
+        b.innerHTML='<span class="ico">▦</span>Formations';
+        const prior=$('[data-page="synthesis"]',nav);if(prior)prior.after(b);else nav.append(b);
+      }
+      if(page&&!$("#screen-formationAgenda")){const s=document.createElement("section");s.className="screen";s.id="screen-formationAgenda";page.append(s)}
+    }
+    const quality=$("#screen-quality");
+    if(quality&&allowed()) {
+      const h=$("h1",quality);if(h)h.textContent="Écoutes qualité";
+      const sub=$(".head .sub",quality);if(sub)sub.textContent="Historique des écoutes et programmation des formations.";
+      quality.classList.add("st-quality");
+      if(!$("[data-st-quality-history]",quality)) {
+        const host=document.createElement("section");host.className="st-quality-history";host.dataset.stQualityHistory="";
+        $(".head",quality)?.after(host);
+      }
+    }
+    const nav=$('[data-page="quality"]');if(nav&&allowed())nav.innerHTML='<span class="ico">◉</span>Écoutes qualité';
+    if(typeof pageNames!=="undefined"&&allowed()){pageNames.formationAgenda="Formations";pageNames.quality="Écoutes qualité"}
+    const root=$("#screen-formationAgenda");
+    if(root&&allowed()){render();void safe(refresh)}
+    renderQuality();
+  }
+  function renderQuality() {
+    const host=$("[data-st-quality-history]");if(!host||!allowed())return;
+    const filters={date:$("[name=stDate]",host)?.value||"",employee:$("[name=stEmployee]",host)?.value||"",author:$("[name=stAuthor]",host)?.value||""};
+    const items=state().qualityHistory||[];
+    const authors=[...new Set(items.map(x=>x.evaluator||x.evaluatorId).filter(Boolean))];
+    host.innerHTML=`<h2>Historique des écoutes</h2><div class="st-toolbar">
+      <input type="date" name="stDate" value="${esc(filters.date)}" aria-label="Date">
+      ${select("stEmployee",[{id:"",name:"Tous les collaborateurs"},...options.employees],filters.employee)}
+      ${select("stAuthor",[{id:"",name:"Tous les auteurs"},...authors.map(a=>({id:a,name:a}))],filters.author)}</div>
+      ${items.filter(x=>(!filters.date||x.date===filters.date)&&(!filters.employee||String(x.employeeId)===filters.employee)&&
+      (!filters.author||String(x.evaluator||x.evaluatorId)===filters.author)).slice(0,200).map(x=>`<article class="st-card"><b>${esc(x.category)}</b>
+      <small>${esc(x.date)} · ${esc(x.employee||person(x.employeeId))} · ${esc(x.evaluator||"Écoute qualité")}</small>
+      <p>${esc(x.notes||x.corrections||"")}</p>${x.listenType==="appointment_validation"?"<small>Validation de rendez-vous</small>":`<button data-st-recording="${esc(x.id)}">Consulter les vocaux</button><button data-st-from-listen="${esc(x.id)}">Programmer une formation</button>`}</article>`).join("")||"<p>Aucune écoute.</p>"}`;
+  }
+  document.addEventListener("click",event=>{
+    const b=event.target.closest("[data-st-new],[data-st-tab],[data-st-open],[data-st-close],[data-st-move],[data-st-today],[data-st-mode],[data-st-day],[data-st-slot],[data-st-edit],[data-st-cancel],[data-st-review],[data-st-retrain],[data-st-library],[data-st-lib-new],[data-st-file],[data-st-suggest],[data-st-from-listen],[data-st-preview],[data-st-recording],[data-st-upload]");
+    if(!b)return;
+    event.preventDefault();
+    const d=b.dataset;
+    void safe(async()=>{
+      if("stClose" in d){dialog.close();return}
+      if("stNew" in d){await refresh();schedule();return}
+      if("stTab" in d){tab=d.stTab;render();return}
+      if("stMode" in d){mode=d.stMode;render();return}
+      if("stDay" in d){anchor=d.stDay;mode="day";render();return}
+      if("stMove" in d){anchor=shift(anchor,Number(d.stMove)*(mode==="week"?7:1));render();return}
+      if("stToday" in d){anchor=today();render();return}
+      if("stSlot" in d){schedule({date:d.stSlot,at:d.stTime});return}
+      if("stOpen" in d){detail(d.stOpen);return}
+      if("stEdit" in d){schedule({id:d.stEdit});return}
+      if("stCancel" in d){if(confirm("Annuler cette séance ? Son historique sera conservé.")){const r=entry(d.stCancel);await mutate("crm_training_schedule",{p_input:{action:"cancel",id:d.stCancel},p_expected:r.etag})}return}
+      if("stReview" in d){review(d.stReview,d.stPerson);return}
+      if("stRetrain" in d){const r=entry(d.stRetrain);schedule({employee:d.stPerson,libraryId:r?.session.libraryId||""});return}
+      if("stLibrary" in d){libraryEditor(d.stLibrary);return}
+      if("stPreview" in d){await preview(d.stPreview);return}
+      if("stUpload" in d){await uploadAudio(b);return}
+      if("stRecording" in d){await preview(d.stRecording,true);return}
+      if("stLibNew" in d){libraryEditor();return}
+      if("stFile" in d){await openFile(d.stFile);return}
+      if("stSuggest" in d){$('[name="time"]',dialog).value=d.stSuggest;updateSchedule();return}
+      if("stFromListen" in d){const x=(state().qualityHistory||[]).find(q=>String(q.id)===d.stFromListen);await refresh();
+        schedule({employee:String(x?.employeeId||""),date:today()});
+        if(x){const sel=$('[name="recordingIds"]',dialog);[...sel.options].forEach(o=>o.selected=o.value===String(x.id));
+          const tax=$('[name="taxonomyKeys"]',dialog);[...tax.options].forEach(o=>o.selected=options.taxonomy.find(t=>t.key===o.value)?.label===x.category)}
+      }
+    });
+  });
+  document.addEventListener("change",e=>{
+    if(e.target.closest("[data-st-schedule]"))updateSchedule();
+    if(e.target.closest("[data-st-quality-history]"))renderQuality();
+  });
+  document.addEventListener("input",e=>{if(e.target.closest("[data-st-schedule]")&&e.target.name==="duration")updateSchedule()});
+  document.addEventListener("submit",e=>{
+    const form=e.target;if(!form.matches("[data-st-schedule],[data-st-complete],[data-st-review-form],[data-st-library-form]"))return;
+    e.preventDefault();if(busy)return;
+    const fd=new FormData(form);
+    void safe(async()=>{
+      if(form.matches("[data-st-schedule]"))await mutate("crm_training_schedule",{p_input:scheduleValues(form),p_expected:form.dataset.etag||null});
+      if(form.matches("[data-st-complete]"))await mutate("crm_training_schedule",{p_input:{action:"complete",id:form.dataset.id,actualDate:fd.get("actualDate"),presentEmployeeIds:fd.getAll("present")},p_expected:form.dataset.etag});
+      if(form.matches("[data-st-review-form]"))await mutate("crm_training_review",{p_session:form.dataset.id,p_employee:form.dataset.person,p_expected:form.dataset.etag,p_outcome:fd.get("outcome"),p_taxonomy:fd.get("taxonomy"),p_note:fd.get("note")});
+      if(form.matches("[data-st-library-form]")){busy=true;try{await saveLibrary(form);dialog.close();await refresh();toast("Support enregistré et validé.")}finally{busy=false}}
+    });
+  });
+  window.ccOpenTrainingReview=async (id,employee)=>{await refresh();tab="review";render();review(id,employee)};
+  window.ccOpenSimpleTrainingDocument=async path=>{
+    await refresh();
+    const doc=(state().docs||[]).find(d=>d.path===path&&d.category==="formation");
+    if(!doc)throw Error("Document introuvable.");
+    const linked=await db().from("crm_training_library").select("*").eq("content->>document_path",path).maybeSingle();
+    if(linked.error)throw Error(linked.error.message);
+    if(linked.data&&!library.some(l=>l.id===linked.data.id))library.push(linked.data);
+    window.crmGo?.("formationAgenda");tab="supports";render();
+    libraryEditor(linked.data?.id||"",path);
+  };
+  window.crmRenderFormationAgenda=()=>void safe(refresh);
+  $("#nav")?.addEventListener("click",e=>{if(e.target.closest('[data-page="formationAgenda"]'))queueMicrotask(render)});
+  window.addEventListener("cc:crm-cloud-ready",mount);
+  window.addEventListener("focus",()=>{if(allowed())void safe(refresh)});
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&allowed())void safe(refresh)});
+  function start(){
+    mount();
+    if(allowed()&&db()){
+      channel=db().channel("simplified-training-"+crypto.randomUUID()).on("postgres_changes",
+        {event:"*",schema:"public",table:"crm_state",filter:"state_key=eq.trainingAgenda"},()=>void safe(refresh)).subscribe();
+    }
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start,{once:true});else start();
+  window.addEventListener("pagehide",()=>{if(channel)void db()?.removeChannel(channel)});
+})();
