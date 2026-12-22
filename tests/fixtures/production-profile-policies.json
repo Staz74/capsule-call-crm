@@ -1,0 +1,26 @@
+{
+  "profile_select": true,
+  "rls": true,
+  "policies": [
+    {
+      "cmd": "SELECT",
+      "name": "crm_profiles_read_self",
+      "qual": "(id = ( SELECT auth.uid() AS uid))",
+      "check": null,
+      "roles": [
+        "authenticated"
+      ],
+      "permissive": "PERMISSIVE"
+    },
+    {
+      "cmd": "ALL",
+      "name": "dot_no_direct_access",
+      "qual": "(NOT crm_dot_block_direct())",
+      "check": "(NOT crm_dot_block_direct())",
+      "roles": [
+        "authenticated"
+      ],
+      "permissive": "RESTRICTIVE"
+    }
+  ]
+}

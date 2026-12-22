@@ -78,6 +78,16 @@ try {
   const archived=Object.keys(localStorage).filter(k=>k.startsWith('capsule__reviewedCloudConflict:'))
     .map(k=>JSON.parse(localStorage.getItem(k)));
   check(writes===1 && archived.some(x=>x.entry.deleted===true),'Intention supprimée ou écriture inattendue');
+  await app.recoverCloudDrafts();
+  dialog=document.querySelector('dialog');
+  const recover=[...dialog.querySelectorAll('button')].find(x=>x.textContent.startsWith('employees'));
+  check(recover,'Brouillon récupérable absent');recover.click();
+  await wait(()=>[...document.querySelectorAll('dialog button')].some(x=>x.textContent==='Valider les choix'));
+  dialog=document.querySelector('dialog');
+  check(writes===1 && app.readPendingCloudWrites().employees.conflict &&
+    [...dialog.querySelectorAll('button')].find(x=>x.textContent==='Valider les choix').disabled,
+    'Récupération envoyée sans revue');
+  dialog.close();await wait(()=>!document.querySelector('dialog'));
   localStorage.clear();
   const base=[{id:1,name:'Serveur'}],a=[{id:1,name:'A'}],b=[{id:1,name:'B'}];
   app.preserveCloudIntent('employees',base,a,'test-account');

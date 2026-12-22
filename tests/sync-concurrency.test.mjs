@@ -36,7 +36,7 @@ test('PostgreSQL : conflits et verrous entre sessions réelles',{skip:!process.e
       create table crm_recruitment_campaigns(id uuid,applications_counter_version bigint,applications_received_total integer,applications_last_observed_at timestamptz,applications_last_observed_by uuid);
       create table crm_recruitment_application_snapshots(campaign_id uuid,previous_total integer,new_total integer,delta integer,observed_from timestamptz,observed_at timestamptz default now(),recorded_by uuid,request_id uuid);
     `);
-    for(const n of ['20261222100000_business_conflict_http409.sql','20261222100100_archive_access_daily_guard.sql',
+    for(const n of ['20261222070332_business_conflict_http409.sql','20261222100100_archive_access_daily_guard.sql',
       '20261222100200_review_archived_daily_tasks.sql','20261222100300_guard_legacy_daily_writes.sql'])
       await observer.query(await sql(n));
     await observer.query(`insert into crm_state(state_key,payload) values

@@ -2,7 +2,7 @@
 
 ## Périmètre et état
 
-Brouillon en recette. Aucune migration appliquée en production. La file de conflits est conservée sur l’appareil, par compte. Le bouton « Examiner les modifications » compare les intentions avec la version serveur après vérification des droits. Les conflits de champs exigent un choix. Les suppressions, nouvelles fiches et champs absents de la projection doivent être traités dans leur module d’origine. Les intentions originales restent archivées localement avant validation. Une résolution humaine reste nécessaire. La revue graphique sur un navigateur réel reste à effectuer.
+Correctif global en recette. La mitigation PT409 seule a déjà été appliquée en production sous la version 20261222070332. Les autres migrations et le front restent hors production. La file de conflits est conservée sur l’appareil, par compte. Le bouton « Examiner les modifications » compare les intentions avec la version serveur après vérification des droits. Les conflits de champs exigent un choix. Les suppressions, nouvelles fiches et champs absents de la projection doivent être traités dans leur module d’origine. Les intentions originales restent archivées localement avant validation. Une résolution humaine reste nécessaire. La revue graphique a été exécutée dans Edge isolé avec un serveur simulé.
 
 ## Anciens navigateurs
 
@@ -39,10 +39,22 @@ En cas de régression, suspendre les écritures concernées et revenir au front 
 3. La revue des tâches exige les trois historiques disponibles et des identifiants explicitement approuvés. Les anciens onglets ne peuvent pas rouvrir une tâche automatique terminale d’une fiche archivée par une simple modification de texte. Une restauration métier explicite reste possible.
 4. Les intentions locales sont conservées séparément. Les conflits et suppressions imbriquées exigent une décision explicite. La récupération remet un brouillon en revue sans l’envoyer. Une perte de stockage navigateur reste possible, conserver les profils concernés jusqu’à récupération.
 
-Les tests PGlite exécutent la fusion SQL réelle dans une seule session. Ils ne prouvent pas les verrous entre connexions PostgreSQL indépendantes. Les tests navigateur utilisent Edge avec un serveur local simulé et des données fictives. Avant mise en production, vérifier sur PostgreSQL isolé les écritures simultanées, les changements de droits à la confirmation et les anciens clients, puis contrôler les permissions réelles. Aucun déploiement effectué par cette recette.
+Les tests PGlite exécutent la fusion SQL réelle dans une seule session. Les tests PostgreSQL 17 locaux vérifient également les verrous entre connexions indépendantes. Les tests navigateur utilisent Edge avec un serveur local simulé et des données fictives.
 
 ## Recette PostgreSQL 17 locale
 
 Le lanceur `scripts/test-sync-postgres-local.mjs` initialise un serveur temporaire sur 127.0.0.1, crée une base vide dédiée, exécute `tests/sync-concurrency.test.mjs` et arrête le serveur. Fournir `PG_BIN` (répertoire des exécutables PostgreSQL) et `PG_MODULE` (URL du module Node pg). Aucune connexion au CRM n’est utilisée.
 
 La recette vérifie une fusion concurrente avec rejet PT409 après attente du verrou, l’archivage concurrent avec la génération quotidienne et les verrous réciproques de revue et d’historique. Elle ne reproduit pas PostgREST ni les permissions réelles des comptes Supabase. Le navigateur isolé vérifie aussi le rejeu de deux intentions concurrentes et la confirmation explicite d’une suppression complète.
+
+## Droits et déploiement global — état de recette
+
+Les instantanés SQL et de politiques de tests proviennent des définitions et configurations de production lues sans écriture. Les identités et JWT sont fictifs. La vue sécurisée et les gardes sont exécutés dans PostgreSQL 17 avec RLS. Le chef de plateau peut archiver sans recevoir les archives, et la lecture brute reste filtrée. Les rôles non autorisés, les profils inactifs, les rôles révoqués et les permissions retirées sont contrôlés. Les onze identifiants ambigus sont représentés par des cas fictifs bloqués à l’archivage et à la restauration.
+
+Exécuter scripts/test-sync-postgres-local.mjs avec les arguments sync-access puis sync-concurrency, et scripts/test-cloud-conflict-browser.mjs dans un navigateur local. Les variables PG_BIN, PG_MODULE et CHROME_BIN permettent de sélectionner les exécutables et le module. Aucun compte réel n’est connecté par ces tests.
+
+La migration 20261222070332 est déjà appliquée. Son SQL est identique à la mitigation validée. Ne pas la rejouer. Plusieurs versions historiques du dépôt diffèrent du registre distant. Ne pas lancer un db push global ni réparer le registre automatiquement.
+
+Après nouvel accord de Wael, reprendre un relevé frais des migrations, fonctions, propriétaires, ACL, déclencheurs et politiques. Sauvegarder leurs définitions et conserver les brouillons locaux. Appliquer uniquement les migrations globales revues, individuellement, avec contrôle du contenu et du numéro effectivement enregistré après chacune. Arrêter en cas de divergence. Déployer ensuite le front validé et vérifier les droits et la synchronisation sur une opération métier légitime. Laisser les onze fiches et les tâches historiques sans réconciliation automatique. Le registre de livraison doit refléter les versions réellement appliquées.
+
+En cas de régression, revenir au front précédent et restaurer uniquement les définitions sauvegardées nécessaires, en conservant PT409. Ne pas restaurer des données ou réactiver des tâches sans décision explicite. Comparer les erreurs, le CPU et les latences avant et après. Les comptes réels et les mesures de production restent à vérifier après autorisation.

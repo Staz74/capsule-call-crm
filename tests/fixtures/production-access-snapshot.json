@@ -1,0 +1,185 @@
+{
+  "source": "Supabase capsule-call-crm, lecture du 22 décembre 2026, définitions et configuration des droits sans données personnelles",
+  "functions": [
+    {
+      "proname": "crm_employee_archive_transition",
+      "args": "p_employee_id text, p_action text, p_related jsonb",
+      "definition": "CREATE OR REPLACE FUNCTION public.crm_employee_archive_transition(p_employee_id text, p_action text, p_related jsonb DEFAULT '{}'::jsonb)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  role_name text := (select auth.jwt())->'app_metadata'->>'role';\n  active_rows jsonb; archive_rows jsonb; active_item jsonb; archive_item jsonb;\n  restored jsonb; snapshot jsonb; affected integer;\nbegin\n  if p_action not in ('archive','restore') or p_employee_id is null or p_employee_id = ''\n    or not coalesce(public.crm_role_can_write_state(role_name,'employees'),false)\n    or not coalesce(public.crm_role_can_write_state(role_name,'archivedEmployees'),false)\n    or not exists (select 1 from public.crm_state_secure where state_key='employees')\n    or not coalesce(public.crm_role_can_read_state(role_name,'archivedEmployees'),false)\n  then raise exception 'Transition non autorisée' using errcode = '42501'; end if;\n  -- Always lock in the same order for concurrent transitions.\n  select payload into archive_rows from public.crm_state where state_key='archivedEmployees' for update;\n  select payload into active_rows from public.crm_state where state_key='employees' for update;\n  if jsonb_typeof(archive_rows) is distinct from 'array' or jsonb_typeof(active_rows) is distinct from 'array'\n  then raise exception 'Listes collaborateurs indisponibles'; end if;\n  select value into active_item from jsonb_array_elements(active_rows) where value->>'id'=p_employee_id limit 1;\n  select value into archive_item from jsonb_array_elements(archive_rows) where value->>'id'=p_employee_id limit 1;\n  if p_action='archive' then\n    if active_item is null and archive_item is null then raise exception 'Fiche introuvable'; end if;\n    snapshot := coalesce(archive_item, active_item ||\n      jsonb_build_object('archivedAt',now(),'archivedBy',role_name,'previousStatus',active_item->>'status',\n        'related',case when jsonb_typeof(p_related)='object' then p_related else '{}'::jsonb end));\n    if archive_item is not null and active_item is not null then\n      snapshot := snapshot || jsonb_build_object('lastActiveSnapshot',active_item);\n    end if;\n    select coalesce(jsonb_agg(value order by ordinality),'[]'::jsonb) into archive_rows\n      from jsonb_array_elements(archive_rows) with ordinality a(value,ordinality) where value->>'id' is distinct from p_employee_id;\n    archive_rows := jsonb_build_array(snapshot) || archive_rows;\n    select coalesce(jsonb_agg(value order by ordinality),'[]'::jsonb) into active_rows\n      from jsonb_array_elements(active_rows) with ordinality a(value,ordinality) where value->>'id' is distinct from p_employee_id;\n  else\n    if archive_item is null then raise exception 'Archive introuvable'; end if;\n    restored := coalesce(active_item, archive_item) - 'archivedAt' - 'archivedBy' - 'previousStatus' - 'related' - 'lastActiveSnapshot';\n    select coalesce(jsonb_agg(value order by ordinality),'[]'::jsonb) into archive_rows\n      from jsonb_array_elements(archive_rows) with ordinality a(value,ordinality) where value->>'id' is distinct from p_employee_id;\n    select coalesce(jsonb_agg(value order by ordinality),'[]'::jsonb) into active_rows\n      from jsonb_array_elements(active_rows) with ordinality a(value,ordinality) where value->>'id' is distinct from p_employee_id;\n    active_rows := jsonb_build_array(restored) || active_rows;\n  end if;\n  update public.crm_state set payload=archive_rows,updated_at=now(),updated_by=(select auth.uid()) where state_key='archivedEmployees';\n  get diagnostics affected = row_count;\n  if affected <> 1 then raise exception 'Archive non enregistrée'; end if;\n  update public.crm_state set payload=active_rows,updated_at=now(),updated_by=(select auth.uid()) where state_key='employees';\n  get diagnostics affected = row_count;\n  if affected <> 1 then raise exception 'Fiche non enregistrée'; end if;\n  select payload into active_rows from public.crm_state_secure where state_key='employees';\n  select payload into archive_rows from public.crm_state_secure where state_key='archivedEmployees';\n  return jsonb_build_object('employees',active_rows,'archivedEmployees',archive_rows);\nend $function$\n",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}"
+    },
+    {
+      "proname": "crm_role_can_read_state",
+      "args": "p_role text, p_state_key text",
+      "definition": "CREATE OR REPLACE FUNCTION public.crm_role_can_read_state(p_role text, p_state_key text)\n RETURNS boolean\n LANGUAGE plpgsql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\nbegin\n  if p_role is distinct from ((select auth.jwt()) -> 'app_metadata' ->> 'role') then return false; end if;\n  if not exists (\n    select 1 from public.crm_profiles self\n    where self.id = (select auth.uid()) and self.is_active and self.role = p_role\n  ) then return false; end if;\n  if p_role = 'admin' then return true; end if;\n  if p_state_key in ('appPermissions','salaryAdjustments') then return false; end if;\n\n  case\n    when p_state_key = 'employees' then\n      -- HR contracts and Formation use crm_state_secure projections, never this raw JSON row.\n      if p_role in ('rh','responsable_formation') then return false; end if;\n      return public.crm_role_has_module(p_role,'employees')\n        or public.crm_role_has_module(p_role,'profile')\n        or public.crm_role_has_module(p_role,'onboarding')\n        or (p_role = 'rh' and public.crm_role_has_module(p_role,'contracts'));\n    when p_state_key in ('candidates','archivedCandidates') then\n      return public.crm_role_has_module(p_role,'candidates');\n    when p_state_key = 'archivedEmployees' then\n      return public.crm_role_has_module(p_role,'employee-archive');\n    when p_state_key in ('tasks','taskHistory') then\n      return public.crm_role_has_module(p_role,'tasks')\n        or public.crm_role_has_module(p_role,'quality')\n        or public.crm_role_has_module(p_role,'reports')\n        or public.crm_role_has_module(p_role,'control')\n        or public.crm_role_has_module(p_role,'employees')\n        or public.crm_role_has_module(p_role,'onboarding');\n    when p_state_key in ('qualityHistory','coachingHistory','appointmentReviewHistory') then\n      return public.crm_role_has_module(p_role,'quality') or public.crm_role_has_module(p_role,'tasks');\n    when p_state_key = 'onboardingHistory' then\n      return public.crm_role_has_module(p_role,'onboarding');\n    when p_state_key = 'attendanceHistory' then\n      return p_role <> 'responsable_formation'\n        and (public.crm_role_has_module(p_role,'employees') or public.crm_role_has_module(p_role,'profile'));\n    when p_state_key = 'reports' then\n      return public.crm_role_has_module(p_role,'reports');\n    when p_state_key = 'meetings' then\n      return public.crm_role_has_module(p_role,'reports') or public.crm_role_has_module(p_role,'synthesis');\n    when p_state_key = 'docs' then\n      return public.crm_role_has_module(p_role,'documents');\n    when p_state_key = 'kpiRows' then\n      return public.crm_role_has_module(p_role,'performance') or public.crm_role_has_module(p_role,'kpi');\n    when p_state_key = 'controlRules' then\n      return public.crm_role_has_module(p_role,'control');\n    when p_state_key = 'synthesisActions' then\n      return public.crm_role_has_module(p_role,'synthesis');\n    when p_state_key = 'trainingThemes' then\n      return public.crm_role_has_module(p_role,'synthesis') or public.crm_role_has_module(p_role,'quality');\n    when p_state_key = 'trainingAgenda' then\n      return public.crm_role_has_module(p_role,'formationAgenda') or public.crm_role_has_module(p_role,'synthesis');\n    when p_state_key = 'trainingHistory' then\n      return public.crm_role_has_module(p_role,'formationAgenda')\n        or public.crm_role_has_module(p_role,'synthesis')\n        or public.crm_role_has_module(p_role,'quality');\n    when p_state_key in ('trainingObservationArchive','trainingObservationArchiveInitialized') then\n      return public.crm_role_has_module(p_role,'formationAgenda')\n        or public.crm_role_has_module(p_role,'synthesis')\n        or public.crm_role_has_module(p_role,'quality');\n    when p_state_key like 'local:cc_onboarding_steps_%' then\n      return public.crm_role_has_module(p_role,'onboarding');\n    when p_state_key like 'local:cc_attendance_%' then\n      return p_role <> 'responsable_formation'\n        and (public.crm_role_has_module(p_role,'employees') or public.crm_role_has_module(p_role,'profile'));\n    else return false;\n  end case;\nend;\n$function$\n",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}"
+    },
+    {
+      "proname": "crm_role_can_write_state",
+      "args": "p_role text, p_state_key text",
+      "definition": "CREATE OR REPLACE FUNCTION public.crm_role_can_write_state(p_role text, p_state_key text)\n RETURNS boolean\n LANGUAGE plpgsql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  saved_permissions jsonb;\n  label text;\nbegin\n  if p_role is distinct from ((select auth.jwt()) -> 'app_metadata' ->> 'role') then return false; end if;\n  if not exists (\n    select 1 from public.crm_profiles self\n    where self.id = (select auth.uid()) and self.is_active and self.role = p_role\n  ) then return false; end if;\n  if p_role = 'admin' then return true; end if;\n  if p_role not in ('rh','chef_plateau','directeur_operationnel','imperator','responsable_formation') then return false; end if;\n\n  case\n    when p_state_key = 'synthesisActions' then return public.crm_role_has_module(p_role,'synthesis');\n    when p_state_key = 'employees' then\n      return p_role <> 'responsable_formation' and (\n        public.crm_role_has_module(p_role,'employees')\n        or public.crm_role_has_module(p_role,'profile')\n        or public.crm_role_has_module(p_role,'onboarding')\n      );\n    when p_state_key in ('candidates','archivedCandidates') then return public.crm_role_has_module(p_role,'candidates');\n    when p_state_key = 'archivedEmployees' then\n      label := case\n        when p_role = 'rh' then 'RH'\n        when p_role = 'directeur_operationnel' then 'Directeur opérationnel'\n        when p_role = 'imperator' then 'Imperator'\n        when p_role = 'responsable_formation' then 'Responsable formation et qualité'\n        else 'Chef de plateau'\n      end;\n      select payload into saved_permissions from public.crm_state where state_key = 'appPermissions';\n      return p_role <> 'responsable_formation'\n        and (public.crm_role_has_module(p_role,'employees') or public.crm_role_has_module(p_role,'profile') or public.crm_role_has_module(p_role,'employee-archive'))\n        and coalesce(saved_permissions->'deleteEmployeeRoles','[\"Administrateur\"]'::jsonb) ? label;\n    when p_state_key in ('tasks','taskHistory') then\n      return public.crm_role_has_module(p_role,'tasks') or public.crm_role_has_module(p_role,'quality')\n        or public.crm_role_has_module(p_role,'reports') or public.crm_role_has_module(p_role,'control')\n        or public.crm_role_has_module(p_role,'employees') or public.crm_role_has_module(p_role,'onboarding');\n    when p_state_key in ('qualityHistory','coachingHistory') then return public.crm_role_has_module(p_role,'quality');\n    when p_state_key = 'appointmentReviewHistory' then return p_role = 'chef_plateau' and (public.crm_role_has_module(p_role,'quality') or public.crm_role_has_module(p_role,'tasks'));\n    when p_state_key = 'onboardingHistory' then return p_role <> 'responsable_formation' and public.crm_role_has_module(p_role,'onboarding');\n    when p_state_key = 'attendanceHistory' then return p_role <> 'responsable_formation' and (public.crm_role_has_module(p_role,'employees') or public.crm_role_has_module(p_role,'profile'));\n    when p_state_key = 'reports' then return public.crm_role_has_module(p_role,'reports');\n    when p_state_key = 'meetings' then return public.crm_role_has_module(p_role,'reports') or public.crm_role_has_module(p_role,'synthesis');\n    when p_state_key = 'docs' then return p_role = 'rh' and public.crm_role_has_module(p_role,'documents');\n    when p_state_key = 'kpiRows' then return p_role <> 'responsable_formation' and public.crm_role_has_module(p_role,'kpi');\n    when p_state_key = 'controlRules' then return public.crm_role_has_module(p_role,'control');\n    when p_state_key = 'trainingThemes' then return public.crm_role_has_module(p_role,'synthesis') or public.crm_role_has_module(p_role,'quality');\n    when p_state_key = 'trainingAgenda' then\n      return p_role in ('rh','chef_plateau','directeur_operationnel','imperator','responsable_formation')\n        and (public.crm_role_has_module(p_role,'formationAgenda') or public.crm_role_has_module(p_role,'synthesis'));\n    when p_state_key = 'trainingHistory' then\n      return p_role in ('chef_plateau','responsable_formation')\n        and (public.crm_role_has_module(p_role,'formationAgenda') or public.crm_role_has_module(p_role,'synthesis'));\n    when p_state_key in ('trainingObservationArchive','trainingObservationArchiveInitialized') then\n      return p_role in ('rh','chef_plateau','responsable_formation')\n        and (public.crm_role_has_module(p_role,'formationAgenda') or public.crm_role_has_module(p_role,'synthesis') or public.crm_role_has_module(p_role,'quality'));\n    when p_state_key like 'local:cc_onboarding_steps_%' then return p_role <> 'responsable_formation' and public.crm_role_has_module(p_role,'onboarding');\n    when p_state_key like 'local:cc_attendance_%' then return p_role <> 'responsable_formation' and (public.crm_role_has_module(p_role,'employees') or public.crm_role_has_module(p_role,'profile'));\n    else return false;\n  end case;\nend;\n$function$\n",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}"
+    },
+    {
+      "proname": "crm_role_has_module",
+      "args": "p_role text, p_module text",
+      "definition": "CREATE OR REPLACE FUNCTION public.crm_role_has_module(p_role text, p_module text)\n RETURNS boolean\n LANGUAGE plpgsql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare saved_permissions jsonb; configured_modules jsonb; defaults jsonb;\nbegin\n  if p_role is distinct from ((select auth.jwt())->'app_metadata'->>'role') then return false; end if;\n  if not exists(select 1 from public.crm_profiles self where self.id=(select auth.uid()) and self.is_active and self.role=p_role) then return false; end if;\n  if p_role='admin' then return true; end if;\n  if p_role not in ('rh','chef_plateau','directeur_operationnel','imperator','responsable_formation') then return false; end if;\n  select payload into saved_permissions from public.crm_state where state_key='appPermissions';\n  configured_modules:=saved_permissions #> array['moduleAccess',p_role];\n  if jsonb_typeof(configured_modules)='array' then return configured_modules @> jsonb_build_array(p_module); end if;\n  if p_role='rh' then defaults:=jsonb_build_array('candidates','contracts','formationAgenda','tasks','quests','recruitment');\n  elsif p_role='chef_plateau' then defaults:=jsonb_build_array('dashboard','candidates','employees','profile','onboarding','performance','quality','tasks','reports','synthesis','formationAgenda','quests');\n  elsif p_role in ('directeur_operationnel','imperator') then defaults:=jsonb_build_array('dashboard','candidates','employees','employee-archive','profile','onboarding','performance','quality','tasks','reports','synthesis','formationAgenda','quests','recruitment');\n  else defaults:=jsonb_build_array('dashboard','employees','profile','onboarding','performance','quality','tasks','formationAgenda','quests'); end if;\n  return defaults @> jsonb_build_array(p_module);\nend $function$\n",
+      "owner": "postgres",
+      "acl": "{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}"
+    }
+  ],
+  "dotGuard": "CREATE OR REPLACE FUNCTION public.crm_dot_block_direct()\n RETURNS boolean\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\n  select exists(select 1 from public.crm_dot_identities where auth_user_id=auth.uid());\n$function$\n",
+  "viewDefinition": " SELECT state_key,\n        CASE\n            WHEN state_key = 'employees'::text AND ((((( SELECT auth.jwt() AS jwt)) -> 'app_metadata'::text) ->> 'role'::text) = ANY (ARRAY['rh'::text, 'responsable_formation'::text])) THEN COALESCE(( SELECT jsonb_agg(team.employee - ARRAY['email'::text, 'phone'::text, 'discord'::text, 'whatsapp'::text, 'notes'::text, 'brokerlinkEmail'::text, 'brokerlinkId'::text, 'brokerlinkAccountName'::text, 'brokerlinkLinkVerified'::text, 'brokerlinkReferenceProvided'::text]) AS jsonb_agg\n               FROM jsonb_array_elements(\n                    CASE\n                        WHEN jsonb_typeof(s.payload) = 'array'::text THEN s.payload\n                        ELSE '[]'::jsonb\n                    END) team(employee)), '[]'::jsonb)\n            WHEN state_key = 'controlRules'::text AND (((( SELECT auth.jwt() AS jwt)) -> 'app_metadata'::text) ->> 'role'::text) = 'rh'::text AND crm_role_has_module('rh'::text, 'contracts'::text) THEN jsonb_build_object('salary', payload -> 'salary'::text)\n            ELSE payload\n        END AS payload,\n    updated_at\n   FROM crm_state s\n  WHERE (crm_role_can_read_state(((( SELECT auth.jwt() AS jwt)) -> 'app_metadata'::text) ->> 'role'::text, state_key) OR state_key = 'employees'::text AND ((((( SELECT auth.jwt() AS jwt)) -> 'app_metadata'::text) ->> 'role'::text) = 'responsable_formation'::text AND crm_role_has_module('responsable_formation'::text, 'employees'::text) OR (((( SELECT auth.jwt() AS jwt)) -> 'app_metadata'::text) ->> 'role'::text) = 'rh'::text AND crm_role_has_module('rh'::text, 'contracts'::text)) OR state_key = 'controlRules'::text AND (((( SELECT auth.jwt() AS jwt)) -> 'app_metadata'::text) ->> 'role'::text) = 'rh'::text AND crm_role_has_module('rh'::text, 'contracts'::text)) AND NOT ((((( SELECT auth.jwt() AS jwt)) -> 'app_metadata'::text) ->> 'role'::text) = 'rh'::text AND (state_key = ANY (ARRAY['tasks'::text, 'taskHistory'::text, 'qualityHistory'::text, 'coachingHistory'::text, 'appointmentReviewHistory'::text, 'kpiRows'::text])));",
+  "viewOptions": [
+    "security_barrier=true",
+    "security_invoker=false"
+  ],
+  "privileges": {
+    "anon": {
+      "delete": false,
+      "insert": false,
+      "select": false,
+      "update": false
+    },
+    "authenticated": {
+      "delete": true,
+      "insert": true,
+      "select": true,
+      "update": true
+    }
+  },
+  "policies": [
+    {
+      "policyname": "crm_state_active_users_read",
+      "permissive": "PERMISSIVE",
+      "roles": "{authenticated}",
+      "cmd": "SELECT",
+      "qual": "crm_role_can_read_state(((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text), state_key)",
+      "with_check": null
+    },
+    {
+      "policyname": "crm_state_restrict_rh_quality_payloads",
+      "permissive": "RESTRICTIVE",
+      "roles": "{authenticated}",
+      "cmd": "ALL",
+      "qual": "((((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text) <> 'rh'::text) OR (state_key <> ALL (ARRAY['qualityHistory'::text, 'coachingHistory'::text, 'appointmentReviewHistory'::text, 'kpiRows'::text])))",
+      "with_check": "((((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text) <> 'rh'::text) OR (state_key <> ALL (ARRAY['qualityHistory'::text, 'coachingHistory'::text, 'appointmentReviewHistory'::text, 'kpiRows'::text])))"
+    },
+    {
+      "policyname": "crm_state_restrict_rh_task_arrays",
+      "permissive": "RESTRICTIVE",
+      "roles": "{authenticated}",
+      "cmd": "ALL",
+      "qual": "((((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text) <> 'rh'::text) OR (state_key <> ALL (ARRAY['tasks'::text, 'taskHistory'::text])))",
+      "with_check": "((((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text) <> 'rh'::text) OR (state_key <> ALL (ARRAY['tasks'::text, 'taskHistory'::text])))"
+    },
+    {
+      "policyname": "crm_state_role_delete",
+      "permissive": "PERMISSIVE",
+      "roles": "{authenticated}",
+      "cmd": "DELETE",
+      "qual": "((EXISTS ( SELECT 1\n   FROM crm_profiles s\n  WHERE ((s.id = ( SELECT auth.uid() AS uid)) AND s.is_active AND (s.role = ((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text))))) AND crm_role_can_write_state(((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text), state_key))",
+      "with_check": null
+    },
+    {
+      "policyname": "crm_state_role_insert",
+      "permissive": "PERMISSIVE",
+      "roles": "{authenticated}",
+      "cmd": "INSERT",
+      "qual": null,
+      "with_check": "((EXISTS ( SELECT 1\n   FROM crm_profiles s\n  WHERE ((s.id = ( SELECT auth.uid() AS uid)) AND s.is_active AND (s.role = ((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text))))) AND crm_role_can_write_state(((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text), state_key))"
+    },
+    {
+      "policyname": "crm_state_role_update",
+      "permissive": "PERMISSIVE",
+      "roles": "{authenticated}",
+      "cmd": "UPDATE",
+      "qual": "((EXISTS ( SELECT 1\n   FROM crm_profiles s\n  WHERE ((s.id = ( SELECT auth.uid() AS uid)) AND s.is_active AND (s.role = ((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text))))) AND crm_role_can_write_state(((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text), state_key))",
+      "with_check": "((EXISTS ( SELECT 1\n   FROM crm_profiles s\n  WHERE ((s.id = ( SELECT auth.uid() AS uid)) AND s.is_active AND (s.role = ((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text))))) AND crm_role_can_write_state(((( SELECT auth.jwt() AS jwt) -> 'app_metadata'::text) ->> 'role'::text), state_key))"
+    },
+    {
+      "policyname": "dot_no_direct_access",
+      "permissive": "RESTRICTIVE",
+      "roles": "{authenticated}",
+      "cmd": "ALL",
+      "qual": "(NOT crm_dot_block_direct())",
+      "with_check": "(NOT crm_dot_block_direct())"
+    }
+  ],
+  "permissions": {
+    "moduleAccess": {
+      "rh": [
+        "candidates",
+        "contracts",
+        "formationAgenda",
+        "tasks",
+        "quests",
+        "recruitment",
+        "reports"
+      ],
+      "imperator": [
+        "dashboard",
+        "candidates",
+        "employees",
+        "employee-archive",
+        "profile",
+        "onboarding",
+        "performance",
+        "quality",
+        "tasks",
+        "reports",
+        "synthesis",
+        "formationAgenda",
+        "quests",
+        "recruitment"
+      ],
+      "chef_plateau": [
+        "dashboard",
+        "employees",
+        "profile",
+        "onboarding",
+        "performance",
+        "quality",
+        "tasks",
+        "reports",
+        "synthesis",
+        "formationAgenda",
+        "quests",
+        "candidates"
+      ],
+      "responsable_formation": [
+        "dashboard",
+        "employees",
+        "profile",
+        "onboarding",
+        "performance",
+        "quality",
+        "tasks",
+        "formationAgenda",
+        "quests",
+        "reports"
+      ],
+      "directeur_operationnel": [
+        "dashboard",
+        "candidates",
+        "employees",
+        "employee-archive",
+        "profile",
+        "onboarding",
+        "performance",
+        "quality",
+        "tasks",
+        "reports",
+        "synthesis",
+        "formationAgenda",
+        "quests"
+      ]
+    },
+    "deleteEmployeeRoles": [
+      "Administrateur",
+      "Chef de plateau"
+    ]
+  }
+}

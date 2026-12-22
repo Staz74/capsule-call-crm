@@ -23,7 +23,7 @@ create function auth.role() returns text language sql as $$select 'authenticated
 create table crm_recruitment_campaigns(id uuid, applications_counter_version bigint, applications_received_total integer, applications_last_observed_at timestamptz, applications_last_observed_by uuid);
 create table crm_recruitment_application_snapshots(campaign_id uuid,previous_total integer,new_total integer,delta integer,observed_from timestamptz,observed_at timestamptz,recorded_by uuid,request_id uuid);
 `);
-await db.exec(await sql('20261222100000_business_conflict_http409.sql'));
+await db.exec(await sql('20261222070332_business_conflict_http409.sql'));
 await db.exec(await sql('20261222100100_archive_access_daily_guard.sql'));
 await db.exec(await sql('20261222100200_review_archived_daily_tasks.sql'));
 await db.exec(await sql('20261222100300_guard_legacy_daily_writes.sql'));
