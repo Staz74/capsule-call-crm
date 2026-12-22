@@ -79,5 +79,6 @@ try {
 } finally {
   await a?.end().catch(()=>{});await b?.end().catch(()=>{});
   if(started)run("pg_ctl",["-D",data,"-m","fast","-w","stop"]);
-  if(path.dirname(temp)===tmpdir()&&path.basename(temp).startsWith("capsule-training-test-"))await rm(temp,{recursive:true,force:true});
+  if(path.dirname(temp)===tmpdir()&&path.basename(temp).startsWith("capsule-training-test-"))
+    await rm(temp,{recursive:true,force:true,maxRetries:10,retryDelay:300}).catch(e=>console.warn("Nettoyage temporaire différé :",e.code));
 }

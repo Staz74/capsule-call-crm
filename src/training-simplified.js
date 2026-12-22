@@ -441,6 +441,7 @@
   $("#nav")?.addEventListener("click",e=>{if(e.target.closest('[data-page="formationAgenda"]'))queueMicrotask(render)});
   window.addEventListener("cc:crm-cloud-ready",mount);
   window.addEventListener("focus",()=>{if(allowed())void safe(refresh)});
+  matchMedia("(max-width:700px)").addEventListener("change",()=>{if(tab==="agenda")render()});
   document.addEventListener("visibilitychange",()=>{if(!document.hidden&&allowed())void safe(refresh)});
   function start(){
     mount();
