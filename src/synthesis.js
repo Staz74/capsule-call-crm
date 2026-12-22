@@ -110,16 +110,15 @@
       return await save(draft);
     };
     if(typeof sync==="function")window.syncControlTaskAfterRecord=function(taskId,kind,record){
-      const data=state(),task=(data.tasks||[]).find(x=>String(x.id)===String(taskId));
+      const task=(state().tasks||[]).find(x=>String(x.id)===String(taskId));
       if(task&&((kind==="quality"&&String(task.id).startsWith("auto:listen:"))
         ||(kind==="coaching"&&String(task.id).startsWith("auto:coach:")))){
-        record[kind==="quality"?"qualityTaskId":"coachingTaskId"]=String(task.id);
-        const key=kind==="quality"?"qualityHistory":"coachingHistory";
-        localStorage.setItem("capsule_"+key,JSON.stringify(data[key]||[]));
         void (async()=>{
+          const key=kind==="quality"?"qualityHistory":"coachingHistory";
           if(!await window.crmFlushState?.(key)){window.crmToast?.("Enregistrement source en attente de synchronisation.");return}
-          if(!await window.crmRefreshScheduleTasks?.())window.crmToast?.("Tâches à actualiser après synchronisation.");
-        })();
+          if(!await window.crmRefreshScheduleTasks?.()){window.crmToast?.("Tâches à actualiser après synchronisation.");return}
+          if(kind==="quality")await window.ccReopenDailyQualityTask?.(taskId);
+        })().catch(()=>window.crmToast?.("Actualisation de la tâche en attente."));
         return;
       }
       return sync(taskId,kind,record);
