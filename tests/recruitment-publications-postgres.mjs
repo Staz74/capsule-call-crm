@@ -44,7 +44,7 @@ create table public.crm_recruitment_application_snapshots(
 const old=await fs.readFile(new URL("../supabase/migrations/20261214160000_phase12_recruitment_announcements_calendar.sql",import.meta.url),"utf8");
 const start=old.indexOf("create or replace function public.crm_recruitment_record_application_total");
 await exec(old.slice(start,old.indexOf("$$;",start)+3));
-const sql=await fs.readFile(new URL("../supabase/migrations/20261221155641_recruitment_publication_reminders.sql",import.meta.url),"utf8");
+const sql=await fs.readFile(new URL("../supabase/migrations/20261222130000_recruitment_publication_reminders.sql",import.meta.url),"utf8");
 await exec(sql);
 assert.equal(Number((await q("select count(*) n from crm_recruitment_channels"))[0].n),7);
 await exec("select set_config('test.uid','a3013e8a-506d-4dc8-9a32-25dd3ef5ecfa',false),set_config('test.role','admin',false); set role authenticated;");

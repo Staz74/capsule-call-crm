@@ -27,7 +27,7 @@ try{
  const previous=await readFile(path.join(dir,"../supabase/migrations/20261214160000_phase12_recruitment_announcements_calendar.sql"),"utf8");
  const at=previous.indexOf("create or replace function public.crm_recruitment_record_application_total");
  await query(admin,previous.slice(at,previous.indexOf("$$;",at)+3));
- await query(admin,await readFile(path.join(dir,"../supabase/migrations/20261221155641_recruitment_publication_reminders.sql"),"utf8"));
+ await query(admin,await readFile(path.join(dir,"../supabase/migrations/20261222130000_recruitment_publication_reminders.sql"),"utf8"));
  for(const c of [a,b])await query(c,"select set_config('test.uid','a3013e8a-506d-4dc8-9a32-25dd3ef5ecfa',false),set_config('test.role','rh',false);set role authenticated");
  const ids=(await query(admin,"insert into crm_recruitment_candidates(status) values('retained'),('retained'),('retained'),('retained') returning id")).rows.map(r=>r.id);
  const transfer=(c,id)=>query(c,"select crm_recruitment_handoff($1) id",[id]).then(r=>r.rows[0].id);
@@ -66,7 +66,7 @@ try{
  insert into crm_state(state_key,payload) values ('employees','[]'),('archivedEmployees','[]'),('onboardingHistory','{}');
  update crm_state set payload=payload||'[{"id":9001,"name":"Recette A","occupation":"teleprospection","status":"En attente"},{"id":9002,"name":"Recette B","occupation":"conseiller","status":"En attente"}]'::jsonb where state_key='candidates';
  `);
- const arrival=await readFile(path.join(dir,"../supabase/migrations/20261222113000_recruitment_arrival_atomic.sql"),"utf8");
+ const arrival=await readFile(path.join(dir,"../supabase/migrations/20261222130001_recruitment_arrival_atomic.sql"),"utf8");
  await query(admin,arrival);
  const archive=await readFile(path.join(dir,"../supabase/migrations/20261222100100_archive_access_daily_guard.sql"),"utf8");
  const begin=archive.indexOf("create or replace function public.crm_employee_archive_transition");
