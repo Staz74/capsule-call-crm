@@ -91,11 +91,7 @@ begin
           'owner',owner_name,'due',today,'status','À faire','priority','Normale','source','Contrôle',
           'action',action,'assignedRole','chef_plateau','employee',employee->>'name','employeeId',employee->'id');
         if evidence is not null then
-          existing_task:=existing_task||jsonb_build_object('status','Terminée','completedOn',today,'completionSourceKind','record',
-            'completionSourceId',evidence->'id','desc','Enregistrement source déjà présent.');
-          if evidence->>'createdAt' is not null then
-            existing_task:=existing_task||jsonb_build_object('completedAt',evidence->'createdAt');
-          end if;
+          existing_task:=existing_task||jsonb_build_object('status','En cours');
         end if;
         additions:=additions||jsonb_build_array(existing_task);
         added:=added+1;
@@ -106,5 +102,6 @@ begin
   if tasks is distinct from original then
     update public.crm_state set payload=tasks,updated_at=now(),updated_by=null where state_key='tasks';
   end if;
+  perform public.crm_reconcile_daily_schedule();
   return added;
 end $$;
