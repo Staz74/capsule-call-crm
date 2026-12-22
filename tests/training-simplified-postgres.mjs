@@ -38,6 +38,22 @@ try {
   await a.query("update crm_training_library set document_link_verified_at=now(),document_link_verified_by=$1 where id=$2",[ids[0],support]);
   await login(a,ids[0],"responsable_formation");
   assert.equal(await call(a,"crm_training_approve_content",[support]),support);
+  const snap=await schedule(a,input("20:00",["1"],{libraryId:support}));
+  await a.query("update crm_training_library set title='Version suivante' where id=$1",[support]);
+  const stored=await call(a,"crm_training_session_resources",[snap.session.id]);
+  assert.equal(stored.librarySnapshot.title,"Support privé");
+  await a.query("reset role");
+  await a.query("update crm_state set payload=$1 where state_key='qualityHistory'",[JSON.stringify([{id:"listen-1",employee:"A",date:day,category:"Objection"}])]);
+  await a.query("insert into crm_manager_tasks(task_type,title,status,origin,assigned_to_role,source_key,metadata) values('operations','Écoute','done','listen','chef_plateau','quality-listen:listen-1',$1)",
+    [JSON.stringify({attachments:[{path:"private/audio.mp3",name:"Audio",type:"audio/mpeg"}]})]);
+  await login(a,ids[0],"responsable_formation");
+  assert.equal((await call(a,"crm_training_recording_options")).length,1);
+  const recorded=await schedule(a,input("21:00",["1"],{recordingIds:["listen-1"]}));
+  const snapshot=await call(a,"crm_training_session_resources",[recorded.session.id]);
+  assert.equal(snapshot.recordings[0].attachments[0].path,"private/audio.mp3");
+  await a.query("update crm_manager_tasks set metadata=$1 where source_key='quality-listen:listen-1'",[JSON.stringify({attachments:[]})]);
+  assert.equal((await call(a,"crm_training_session_resources",[recorded.session.id])).recordings[0].attachments[0].path,"private/audio.mp3");
+  await assert.rejects(a.query("update crm_state set payload='[]' where state_key='trainingSessionResources'"),e=>e.code==="PT409");
   const first=input("10:00",["1","2"]);const saved=await schedule(a,first);
   assert.equal((await schedule(a,first)).session.id,saved.session.id);
   for(const time of ["09:30","10:15","10:30","10:45"])await assert.rejects(schedule(b,input(time)),e=>e.code==="PT409");
@@ -56,6 +72,7 @@ try {
   const review=(c,person,etag,outcome="acquired")=>call(c,"crm_training_review",[saved.session.id,person,etag,outcome,"quality:objection","Observation vérifiée"]);
   await assert.rejects(review(b,"2",completed.etag),/absent/);
   const reviewed=await review(b,"1",completed.etag);
+  await assert.rejects(a.query("update crm_state set payload='[]' where state_key='qualityHistory'"),e=>e.code==="PT409");
   await assert.rejects(a.query("update crm_manager_tasks set source_key='other' where source_key like 'training-session-review:%'"),e=>e.code==="PT409");
   await assert.rejects(review(a,"1",reviewed.etag),/déjà/);
   await assert.rejects(a.query("update crm_state set payload='[]' where state_key='trainingAgenda'"),e=>e.code==="PT409");

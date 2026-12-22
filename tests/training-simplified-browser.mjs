@@ -41,7 +41,14 @@ try {
   window.crmCanPage=()=>who!=="rh";window.crmCurrentProfile=()=>({id:"00000000-0000-0000-0000-000000000001"});
   window.crmGetLocalState=()=>({qualityHistory:[]});window.crmToast=()=>{};
   window.crmSupabase={rpc:async(name,args)=>{const r=await fetch("/api/rpc/"+name+"?who="+who,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(args)});const d=await r.json();return r.ok?{data:d}:{error:d}},
-   from:()=>({select(){return this},order(){return this},async limit(){const r=await fetch("/api/crm_training_library?who="+who);return {data:await r.json(),error:r.ok?null:{message:"refus"}}}}),
+   from:table=>{let method="GET",body,params=new URLSearchParams(),single=false;
+     const run=async()=>{params.set("who",who);const r=await fetch("/api/"+table+"?"+params,{method,
+       headers:{"content-type":"application/json",Prefer:"return=representation"},...(body?{body:JSON.stringify(body)}:{})});
+       const d=await r.json();return r.ok?{data:single?d[0]:d,error:null}:{error:d}};
+     return {select(cols){params.set("select",cols);return this},order(){return this},eq(k,v){params.set(k,"eq."+v);return this},
+       insert(v){method="POST";body=v;return this},update(v){method="PATCH";body=v;return this},
+       single(){single=true;return run()},maybeSingle(){single=true;return run()},limit(){return run()},
+       then(resolve,reject){return run().then(resolve,reject)}}},
    channel:()=>({on(){return this},subscribe(){return this}}),removeChannel:()=>{}};
   document.addEventListener("click",e=>{const b=e.target.closest("[data-page]");if(b){document.querySelectorAll(".screen").forEach(s=>s.classList.toggle("active",s.id==="screen-"+b.dataset.page))}});
   </script><script src="/src/training-simplified.js"></script>`;
@@ -49,11 +56,12 @@ try {
     try {
       const u=new URL(req.url,"http://localhost"),who=u.searchParams.get("who")||"formation";
       if(u.pathname==="/"){res.setHeader("content-type","text/html; charset=utf-8");res.end(html);return}
+      if(u.pathname==="/favicon.ico"){res.writeHead(204).end();return}
       if(u.pathname.startsWith("/api/")){
         if(!tokens[who])throw Error("role");
         const chunks=[];for await(const c of req)chunks.push(c);
         const response=await fetch("http://127.0.0.1:"+port+u.pathname.slice(4),{method:req.method,
-          headers:{authorization:"Bearer "+tokens[who],"content-type":"application/json"},
+          headers:{authorization:"Bearer "+tokens[who],"content-type":"application/json",Prefer:"return=representation"},
           ...(["GET","HEAD"].includes(req.method)?{}:{body:Buffer.concat(chunks)})});
         res.writeHead(response.status,{"content-type":"application/json"});res.end(await response.text());return;
       }
@@ -87,6 +95,13 @@ try {
   await first.locator('[name="title"]').fill("Séance navigateur");
   await first.locator('[name="employeeIds"]').selectOption(["1","2"]);
   await first.locator('[name="time"]').selectOption("12:00");
+  await first.locator("[data-st-draft-support]").click();
+  await first.locator('[data-st-library-form] [name="keys"]').selectOption(["quality:objection"]);
+  await first.locator('[name="explanations"]').fill("Contenu pédagogique");
+  await first.locator('[data-st-library-form] button[type="submit"]').click();
+  await first.locator('[data-st-schedule]').waitFor();
+  assert.equal(await first.locator('[name="time"]').inputValue(),"12:00");
+  assert.deepEqual(await first.locator('[name="employeeIds"]').evaluate(el=>[...el.selectedOptions].map(o=>o.value)),["1","2"]);
   await first.locator('[data-st-schedule] button[type="submit"]').click();
   await first.locator('[data-st-open]').filter({hasText:"Séance navigateur"}).waitFor();
   await second.evaluate(()=>window.dispatchEvent(new Event("focus")));
@@ -98,8 +113,21 @@ try {
   await second.locator(".st-card").filter({hasText:"Séance navigateur"}).locator('[data-st-review]').first().click();
   await second.locator('#modalForm [name="notes"]').fill("Comportement observé");
   await screenshot(second,"ecoute-locale");
+  assert.equal(await second.locator('#modalForm').evaluate(f=>f.checkValidity()),true,
+    JSON.stringify(await second.locator('#modalForm').evaluate(f=>[...f.elements].filter(e=>!e.validity.valid).map(e=>[e.name,e.validationMessage]))));
+  assert.ok(await second.locator('#modalForm').getAttribute('data-st-review'));
+  const reviewResponse=second.waitForResponse(r=>r.url().includes('crm_training_review'),{timeout:10000});
   await second.locator('#modalForm button[type="submit"]').click();
+  const response=await reviewResponse;
+  assert.equal(response.status(),200,await response.text());
+  await second.locator('.st-card').filter({hasText:"Séance navigateur"}).waitFor({state:"detached"});
   await second.locator('[data-st-tab="history"]').click();
+  await second.locator('[data-st-open]').filter({hasText:"Séance navigateur"}).click();
+  await second.locator('[data-st-evidence]').waitFor();
+  await second.locator('[data-st-retrain]').waitFor();
+  assert.equal(await second.locator('dialog[open] [data-st-review]').count(),0);
+  await second.locator('[data-st-session-preview]').click();
+  await second.locator('dialog').last().getByText("Contenu pédagogique",{exact:false}).waitFor();
   const denied=await fetch("http://127.0.0.1:"+port+"/rpc/crm_training_schedule_read",{method:"POST",headers:{authorization:"Bearer "+tokens.rh,"content-type":"application/json"},body:"{}"});
   assert.equal(denied.status,403);
   console.log("OK : Chrome, deux rôles, PostgREST réel, séance et validation individuelle ; RH refusé");

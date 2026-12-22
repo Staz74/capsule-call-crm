@@ -37,6 +37,10 @@ et les clés uniques des tâches rendent les rejeux sans doublon. Une ancienne
 interface ne peut pas écraser l’agenda partagé ni les tâches protégées.
 Les PDF privés existants passent par le contrôle de document du CRM.
 Les droits de lecture du stockage restent appliqués.
+Le support et les références aux vocaux sélectionnés sont figés pour chaque
+séance dans un état serveur protégé. Les droits d’accès aux vocaux sont
+revérifiés lors de la consultation. Une modification explicite du support
+dans la programmation actualise la copie de cette séance.
 
 ## Recette isolée
 

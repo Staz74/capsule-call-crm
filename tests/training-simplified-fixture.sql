@@ -31,7 +31,14 @@ create table public.crm_manager_tasks(id uuid primary key default gen_random_uui
  origin text check(origin in ('manual','collaborative','direction','listen','meeting')),related_entity_type text,
  related_entity_id text,source_key text unique,metadata jsonb,completed_at timestamptz,completed_by uuid,outcome text);
 grant select,insert,update,delete on public.crm_state,public.crm_manager_tasks to authenticated;
-grant select on public.crm_training_library to authenticated;
+grant select,insert,update on public.crm_training_library to authenticated;
+grant select on public.crm_training_materials to authenticated;
+create function public.crm_manager_task_can_read(p_id uuid) returns boolean language sql stable security definer as $$
+ select exists(select 1 from public.crm_manager_tasks t join public.crm_profiles p on p.id=auth.uid()
+ where t.id=p_id and p.is_active and p.role=auth.jwt()->'app_metadata'->>'role'
+ and (p.role='admin' or (p.role in ('chef_plateau','responsable_formation')
+ and t.assigned_to_role in ('chef_plateau','responsable_formation'))))
+$$;
 insert into public.crm_profiles values
  ('00000000-0000-0000-0000-000000000001','Formation','responsable_formation',true),
  ('00000000-0000-0000-0000-000000000002','Qualité','chef_plateau',true),

@@ -42,10 +42,10 @@ create function public.crm_training_agenda_guard()
 returns trigger language plpgsql set search_path = '' as $$
 begin
  if tg_op='DELETE' then
-   if old.state_key='trainingAgenda' then raise exception 'Suppression de l’agenda interdite' using errcode='PT409'; end if;
+   if old.state_key in ('trainingAgenda','trainingSessionResources') then raise exception 'Suppression de l’agenda interdite' using errcode='PT409'; end if;
    return old;
  end if;
- if coalesce(new.state_key,old.state_key)='trainingAgenda'
+ if coalesce(new.state_key,old.state_key) in ('trainingAgenda','trainingSessionResources')
  and (tg_op <> 'UPDATE' or new.payload is distinct from old.payload)
  and coalesce(current_setting('crm.training_write',true),'') <> 'on' then
    raise exception 'Agenda modifié ailleurs. Rechargez Capsule Call.' using errcode='PT409';
@@ -77,7 +77,7 @@ revoke all on function public.crm_training_overlap(jsonb,jsonb) from public,anon
 
 create function public.crm_training_schedule(p_input jsonb,p_expected text default null)
 returns jsonb language plpgsql security definer set search_path = '' as $$
-declare actor uuid:=(select auth.uid()); agenda jsonb; item jsonb; old_item jsonb;
+declare actor uuid:=(select auth.uid()); agenda jsonb; item jsonb; old_item jsonb; resources jsonb; snapshot jsonb;
  lib public.crm_training_library%rowtype; trainer uuid; person text; duration integer;
  session_id text; action text; idx integer; result jsonb; stamp text;
 begin
@@ -135,9 +135,13 @@ begin
    end loop;
    if jsonb_typeof(coalesce(p_input->'recordingIds','[]'::jsonb))<>'array' then raise exception 'Vocaux invalides'; end if;
    if exists(select 1 from jsonb_array_elements_text(coalesce(p_input->'recordingIds','[]'::jsonb)) r
-      where not exists(select 1 from public.crm_state s cross join lateral jsonb_array_elements(
-       case when jsonb_typeof(s.payload)='array' then s.payload else '[]'::jsonb end) q
-       where s.state_key='qualityHistory' and q->>'id'=r.value)
+      where not exists(select 1 from public.crm_manager_tasks t
+       where t.source_key='quality-listen:'||r.value and public.crm_manager_task_can_read(t.id)
+       and exists(select 1 from jsonb_array_elements(case when jsonb_typeof(t.metadata->'attachments')='array'
+         then t.metadata->'attachments' else '[]'::jsonb end) f where f->>'type' like 'audio/%')
+       and exists(select 1 from public.crm_state s cross join lateral jsonb_array_elements(
+          case when jsonb_typeof(s.payload)='array' then s.payload else '[]'::jsonb end) q
+          where s.state_key='qualityHistory' and q->>'id'=r.value))
       and not exists(select 1 from public.crm_training_materials m where m.id::text=r.value
        and m.training_id=lib.id and m.mime_type like 'audio/%'))
    then raise exception 'Enregistrement inaccessible'; end if;
@@ -145,11 +149,15 @@ begin
       where not exists(select 1 from public.crm_quest_taxonomy_links t where t.taxonomy_key=k.value and t.archived_at is null))
    then raise exception 'Problématique inconnue'; end if;
    item:=jsonb_build_object('id',session_id,'managedSchedule',true,'title',coalesce(lib.title,btrim(p_input->>'title')),
-     'libraryId',lib.id,'librarySnapshot',case when lib.id is null then null else to_jsonb(lib)||jsonb_build_object(
-       'materials',coalesce((select jsonb_agg(to_jsonb(m) order by m.created_at) from public.crm_training_materials m where m.training_id=lib.id),'[]'::jsonb)) end,
+     'libraryId',lib.id,
      'taxonomyKeys',case when lib.id is null then coalesce(p_input->'taxonomyKeys','[]'::jsonb) else to_jsonb(lib.taxonomy_keys) end,
      'trainerId',trainer,'requestId',coalesce(old_item->>'requestId',p_input->>'requestId'),'date',p_input->>'date',
      'time',p_input->>'time','duration',duration,'employeeIds',p_input->'employeeIds',
+     'employeeNames',(select jsonb_agg(coalesce(e->>'name','Collaborateur') order by n)
+       from jsonb_array_elements_text(p_input->'employeeIds') with ordinality ids(id,n)
+       join public.crm_state s on s.state_key='employees'
+       cross join lateral jsonb_array_elements(case when jsonb_typeof(s.payload)='array' then s.payload else '[]'::jsonb end) e
+       where e->>'id'=ids.id),
      'exceptional',coalesce(p_input->'exceptional','false'::jsonb),'recordingIds',coalesce(p_input->'recordingIds','[]'::jsonb),
      'status','planned','createdById',coalesce(old_item->>'createdById',actor::text),
      'createdAt',coalesce(old_item->>'createdAt',now()::text),'updatedAt',now());
@@ -188,6 +196,27 @@ begin
  into result from jsonb_array_elements(agenda) with ordinality as a(x,ord);
  if old_item is null then result:=result||jsonb_build_array(item); end if;
  perform set_config('crm.training_write','on',true);
+ if action='schedule' then
+   select payload into resources from public.crm_state where state_key='trainingSessionResources' for update;
+   resources:=coalesce(resources,'[]'::jsonb);
+   select x into snapshot from jsonb_array_elements(resources) x where x->>'id'=session_id;
+   if snapshot is null or coalesce(p_input->>'refreshSupportSnapshot','false')='true'
+     or old_item->'libraryId' is distinct from item->'libraryId'
+     or old_item->'recordingIds' is distinct from item->'recordingIds' then
+     snapshot:=jsonb_build_object('id',session_id,'librarySnapshot',case when lib.id is null then null else to_jsonb(lib)||jsonb_build_object(
+       'materials',coalesce((select jsonb_agg(to_jsonb(m) order by m.created_at) from public.crm_training_materials m where m.training_id=lib.id),'[]'::jsonb)) end,
+       'recordings',coalesce((select jsonb_agg(jsonb_build_object('id',r.value,'taskId',t.id,'attachments',
+          (select coalesce(jsonb_agg(f),'[]'::jsonb) from jsonb_array_elements(case
+            when jsonb_typeof(t.metadata->'attachments')='array' then t.metadata->'attachments' else '[]'::jsonb end) f where f->>'type' like 'audio/%')))
+          from jsonb_array_elements_text(item->'recordingIds') r
+          join public.crm_manager_tasks t on t.source_key='quality-listen:'||r.value
+          where public.crm_manager_task_can_read(t.id)),'[]'::jsonb));
+     select coalesce(jsonb_agg(x),'[]'::jsonb) into resources from jsonb_array_elements(resources) x where x->>'id'<>session_id;
+     resources:=resources||jsonb_build_array(snapshot);
+     insert into public.crm_state(state_key,payload,updated_by) values('trainingSessionResources',resources,actor)
+       on conflict(state_key) do update set payload=excluded.payload,updated_by=actor,updated_at=now();
+   end if;
+ end if;
  insert into public.crm_state(state_key,payload,updated_by) values('trainingAgenda',result,actor)
  on conflict(state_key) do update set payload=excluded.payload,updated_by=actor,updated_at=now();
  if action='complete' then
@@ -221,6 +250,39 @@ begin
 end $$;
 revoke all on function public.crm_training_schedule_read() from public,anon;
 grant execute on function public.crm_training_schedule_read() to authenticated;
+
+create function public.crm_training_session_resources(p_session text)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare result jsonb; recordings jsonb;
+begin
+ if not public.crm_training_actor_allowed() then raise exception 'Accès refusé' using errcode='42501'; end if;
+ select x into result from public.crm_state s cross join lateral jsonb_array_elements(
+   case when jsonb_typeof(s.payload)='array' then s.payload else '[]'::jsonb end) x
+ where s.state_key='trainingSessionResources' and x->>'id'=p_session;
+ if result is null then return '{}'::jsonb; end if;
+ select coalesce(jsonb_agg(x),'[]'::jsonb) into recordings from jsonb_array_elements(coalesce(result->'recordings','[]'::jsonb)) x
+ where public.crm_manager_task_can_read((x->>'taskId')::uuid);
+ return jsonb_set(result,'{recordings}',recordings);
+end $$;
+revoke all on function public.crm_training_session_resources(text) from public,anon;
+grant execute on function public.crm_training_session_resources(text) to authenticated;
+
+create function public.crm_training_recording_options()
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare result jsonb;
+begin
+ if not public.crm_training_actor_allowed() then raise exception 'Accès refusé' using errcode='42501'; end if;
+ select coalesce(jsonb_agg(jsonb_build_object('id',q->>'id','employee',q->>'employee','date',q->>'date','category',q->>'category')),'[]'::jsonb)
+ into result from public.crm_state s cross join lateral jsonb_array_elements(
+   case when jsonb_typeof(s.payload)='array' then s.payload else '[]'::jsonb end) q
+ join public.crm_manager_tasks t on t.source_key='quality-listen:'||(q->>'id')
+ where s.state_key='qualityHistory' and public.crm_manager_task_can_read(t.id)
+ and exists(select 1 from jsonb_array_elements(case when jsonb_typeof(t.metadata->'attachments')='array'
+   then t.metadata->'attachments' else '[]'::jsonb end) f where f->>'type' like 'audio/%');
+ return result;
+end $$;
+revoke all on function public.crm_training_recording_options() from public,anon;
+grant execute on function public.crm_training_recording_options() to authenticated;
 
 create function public.crm_training_schedule_options()
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
@@ -297,6 +359,22 @@ begin
 end $$;
 revoke all on function public.crm_training_review(text,text,text,text,text,text) from public,anon;
 grant execute on function public.crm_training_review(text,text,text,text,text,text) to authenticated;
+
+-- An older tab must not erase or rewrite an individual training observation.
+create function public.crm_training_observation_guard()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+ if new.state_key<>'qualityHistory' then return new; end if;
+ if jsonb_typeof(new.payload) is distinct from 'array' or exists(
+   select 1 from jsonb_array_elements(case when jsonb_typeof(old.payload)='array' then old.payload else '[]'::jsonb end) o
+   where nullif(o->>'trainingSessionId','') is not null and not exists(
+     select 1 from jsonb_array_elements(case when jsonb_typeof(new.payload)='array' then new.payload else '[]'::jsonb end) n
+     where n=o))
+ then raise exception 'Écoute de suivi protégée. Rechargez Capsule Call.' using errcode='PT409'; end if;
+ return new;
+end $$;
+create trigger crm_training_observation_guard before update of payload on public.crm_state
+ for each row when (new.state_key='qualityHistory') execute function public.crm_training_observation_guard();
 
 create function public.crm_training_review_task_guard()
 returns trigger language plpgsql set search_path = '' as $$
