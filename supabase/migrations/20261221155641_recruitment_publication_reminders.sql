@@ -271,7 +271,7 @@ grant execute on function public.crm_recruitment_edit_campaign(uuid,jsonb),
 create function public.crm_recruitment_handoff(p_id uuid)
 returns bigint language plpgsql security definer set search_path='' as $$
 declare c public.crm_recruitment_candidates; active_rows jsonb; archived_rows jsonb;
- existing jsonb; linked jsonb; row_data jsonb; legacy_id bigint; role_name text;
+ existing jsonb; linked jsonb; row_data jsonb; legacy_id bigint; role_name text; campaign_occupation text;
 begin
  role_name:=((select auth.jwt())->'app_metadata'->>'role');
  if not public.crm_recruitment_can_manage()
@@ -280,6 +280,16 @@ begin
  then raise exception 'not_allowed'; end if;
  select * into c from public.crm_recruitment_candidates where id=p_id for update;
  if not found or c.status<>'retained' then raise exception 'candidate_not_retained'; end if;
+ -- Une divergence de métier doit être arbitrée avant toute écriture.
+ if coalesce(c.occupation,'') not in ('teleprospection','conseiller') then
+  raise sqlstate 'PT409' using message='candidate_occupation_review';
+ end if;
+ if c.campaign_id is not null then
+  select occupation into campaign_occupation from public.crm_recruitment_campaigns where id=c.campaign_id for share;
+  if not found or campaign_occupation is distinct from c.occupation then
+   raise sqlstate 'PT409' using message='campaign_occupation_conflict';
+  end if;
+ end if;
  -- Les deux lignes sont verrouillées avant la vérification des identifiants.
  perform 1 from public.crm_state where state_key in ('archivedCandidates','candidates')
    order by state_key for update;
@@ -306,6 +316,9 @@ begin
   if (select count(*) from jsonb_array_elements(active_rows) x where x->>'id'=legacy_id::text)<>1
     or exists(select 1 from jsonb_array_elements(archived_rows) x where x->>'id'=legacy_id::text)
   then raise exception 'candidate_link_conflict'; end if;
+  if nullif(existing->>'occupation','') is not null and existing->>'occupation'<>c.occupation then
+   raise sqlstate 'PT409' using message='candidate_occupation_conflict';
+  end if;
   row_data:=existing||jsonb_build_object('sourceCandidateId',p_id);
   if coalesce(existing->>'occupation','')='' and c.occupation is not null then
    row_data:=row_data||jsonb_build_object('occupation',c.occupation);
