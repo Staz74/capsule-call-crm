@@ -1,0 +1,97 @@
+// PostgreSQL local exclusivement, aucune connexion à la production.
+import {readFile,mkdtemp,rm} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {createServer} from 'node:net';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import assert from 'node:assert/strict';
+const dir=path.dirname(fileURLToPath(import.meta.url));
+if(!process.env.PG_BIN||!process.env.PG_MODULE)throw Error('PG_BIN et PG_MODULE requis');
+const {default:pg}=await import(process.env.PG_MODULE);
+const temp=await mkdtemp(path.join(tmpdir(),'capsule-schedule-recipe-')),data=path.join(temp,'data');
+const run=(n,args)=>{const r=spawnSync(path.join(process.env.PG_BIN,n+(process.platform==='win32'?'.exe':'')),args,{windowsHide:true,timeout:60000,stdio:'ignore'});if(r.status!==0)throw Error(n+' a échoué')};
+const server=createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;await new Promise(r=>server.close(r));
+let db,other;
+try{
+ run('initdb',['-D',data,'-U','postgres','-A','trust','--no-locale','-E','UTF8']);
+ run('pg_ctl',['-D',data,'-l',path.join(temp,'postgres.log'),'-o','-h 127.0.0.1 -p '+port,'-w','start']);
+ const connectionString='postgres://postgres@127.0.0.1:'+port+'/postgres';
+ db=new pg.Client({connectionString});other=new pg.Client({connectionString});await db.connect();await other.connect();
+ const q=(s,p=[])=>db.query(s,p), read=async(k,c=db)=>(await c.query('select payload from crm_state where state_key=$1',[k])).rows[0].payload;
+ await q(`create role anon;create role authenticated;create role service_role;
+ create schema auth;create function auth.uid() returns uuid language sql as $$select null::uuid$$;
+ create table crm_state(state_key text primary key,payload jsonb,updated_at timestamptz,updated_by uuid);`);
+ const today=(await q("select (now() at time zone 'Europe/Zurich')::date::text d,extract(isodow from now() at time zone 'Europe/Zurich')::int w")).rows[0];
+ const later=today.w===2?4:(today.w%7)+1;
+ const employees=[...Array.from({length:5},(_,i)=>({id:String(i+1),name:'Autonome '+i,status:'Autonome',manager:'Fixture'})),
+   ...Array.from({length:9},(_,i)=>({id:String(i+6),name:'Débutant '+i,status:'Débutant',manager:'Fixture'}))];
+ const rules={quality:{autonomy:{listens:2,coaching:2,listenDays:[today.w,later],coachingDays:[today.w,later]},
+   beginner:{listens:5,coaching:5,listenDays:[1,2,3,4,5],coachingDays:[1,2,3,4,5]}},
+   required:{dailyReport:true,morning:false,evening:false,trainingMeeting:false,urgentMeeting:false,
+     dailyReportDays:[today.w],morningDays:[today.w],eveningDays:[],trainingMeetingDays:[],urgentMeetingDays:[]}};
+ for(const [k,v] of Object.entries({employees,archivedEmployees:[],tasks:[],controlRules:rules,qualityHistory:[],coachingHistory:[],taskHistory:[],reports:[]}))
+   await q('insert into crm_state(state_key,payload) values($1,$2)',[k,JSON.stringify(v)]);
+ await q(await readFile(path.join(dir,'dynamic-rules-merge-guard.sql'),'utf8'));
+ await q(await readFile(path.join(dir,'dynamic-rules-prototype.sql'),'utf8'));
+ await q(await readFile(path.join(dir,'dynamic-rules-reconcile.sql'),'utf8'));
+ await q('select crm_generate_daily_tasks()');
+ const invalid=structuredClone(rules);invalid.quality.autonomy.listens=1;
+ await assert.rejects(q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(invalid)]),e=>e.code==='PT409');
+ const before=await read('tasks');
+ const quality=t=>/^auto:(listen|coach):/.test(t.id);
+ assert.equal(before.filter(t=>quality(t)&&t.status==='À faire').length,28);
+ assert.equal(before.filter(t=>t.id.startsWith('auto:dailyReport:')).length,1);
+ assert.equal(before.filter(t=>/^auto:(morning|evening|trainingMeeting|urgentMeeting|.*Days):/.test(t.id)).length,0);
+ const draft={id:'manual:test',status:'À faire',title:'Manuelle'};
+ const started={...before.find(quality),id:'auto:listen:1:'+today.d+':9',status:'En cours',startedAt:'fixture'};
+ const finished={...before.find(quality),id:'auto:coach:1:'+today.d+':9',status:'Terminée',completedAt:'fixture'};
+ const historical={...before.find(quality),id:'auto:listen:2:'+today.d+':9'};
+ const changed=structuredClone(rules);
+ Object.assign(changed.quality.autonomy,{listens:1,coaching:1,listenDays:[later],coachingDays:[later]});
+ await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(changed)]);
+ assert.deepEqual((await read('controlRules',other)).quality.autonomy,changed.quality.autonomy);
+ const after=await read('tasks',other);
+ assert.equal(after.filter(t=>t.cancelled_reason==='schedule_review_confirmed').length,10);
+ assert.equal(after.filter(t=>quality(t)&&t.status==='À faire').length,18);
+ const staleRules=structuredClone(rules);staleRules.quality.autonomy.listenDays=[today.w];
+ await assert.rejects(q("select crm_merge_state('controlRules',$1,$2)",[JSON.stringify(rules),JSON.stringify(staleRules)]),e=>e.code==='PT409');
+ assert.deepEqual(await read('controlRules',other),changed);
+ // Un ancien onglet sans modification ne réécrit pas le calendrier récent.
+ await q("select crm_merge_state('controlRules',$1,$1)",[JSON.stringify(rules)]);
+ assert.deepEqual(await read('controlRules',other),changed);
+ await q("update crm_state set payload=payload||$1::jsonb where state_key='tasks'",[JSON.stringify([draft,started,finished,historical])]);
+ await q("update crm_state set payload=$1 where state_key='taskHistory'",[JSON.stringify([{taskId:historical.id}])]);
+ await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify({...changed,fixtureRevision:1})]);
+ const protectedTasks=await read('tasks',other);
+ for(const original of [draft,started,finished,historical])assert.deepEqual(protectedTasks.find(t=>t.id===original.id),original);
+ const stale=before.map(t=>t.id===before.find(x=>x.id.startsWith('auto:listen:1:')).id?{...t,desc:'ancien onglet'}:t);
+ await assert.rejects(q("select crm_merge_state('tasks',$1,$2)",[JSON.stringify(before),JSON.stringify(stale)]),e=>e.code==='PT409');
+ const restored=structuredClone(changed);
+ Object.assign(restored.quality.autonomy,{listens:2,coaching:2,listenDays:[today.w,later],coachingDays:[today.w,later]});
+ await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(restored)]);
+ const reopened=await read('tasks',other);
+ assert.equal(reopened.filter(t=>t.cancelled_reason==='schedule_review_confirmed').length,0);
+ assert.equal(new Set(reopened.map(t=>t.id)).size,reopened.length);
+ await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(restored)]);
+ assert.deepEqual(await read('tasks'),reopened);
+ // Vérifier la compatibilité des deux gardes avec la récupération réservée.
+ await q(await readFile(path.join(dir,'anna-recovery-prototype.sql'),'utf8'));
+ const beforeRecovery={id:'auto:listen:1:'+today.d+':8',employeeId:'1',due:today.d,status:'À faire',assignedRole:'chef_plateau'};
+ const cancelled={...beforeRecovery,status:'Annulée',cancelled_reason:'daily_reset_confirmed'};
+ const currentTasks=await read('tasks');
+ await q("update crm_state set payload=$1 where state_key='tasks'",[JSON.stringify([...currentTasks,cancelled])]);
+ const hash=(await q("select encode(sha256(convert_to($1::jsonb::text,'UTF8')),'hex') h",[JSON.stringify(cancelled)])).rows[0].h;
+ const op='00000000-0000-0000-0000-000000000033';
+ await q('insert into crm_recovery_private.task_images values($1,$2,$3,$4)',[op,cancelled.id,JSON.stringify(beforeRecovery),hash]);
+ await q('set session authorization crm_recovery_operator');
+ try {assert.equal((await q('select crm_recovery_private.restore_task($1,$2) ok',[op,cancelled.id])).rows[0].ok,true)}
+ finally {await q('reset session authorization')}
+ assert.deepEqual((await read('tasks')).find(t=>t.id===beforeRecovery.id),beforeRecovery);
+ console.log('Recette PostgreSQL locale réussie : calendrier, 10 annulations, réactivation unique, historique, tâches manuelles et anciennes sessions.');
+}finally{
+ if(other)await other.end().catch(()=>{});if(db)await db.end().catch(()=>{});
+ if(existsSync(path.join(data,'postmaster.pid')))run('pg_ctl',['-D',data,'-m','fast','-w','stop']);
+ if(path.dirname(temp)===tmpdir()&&path.basename(temp).startsWith('capsule-schedule-recipe-'))await rm(temp,{recursive:true,force:true,maxRetries:3});
+}
