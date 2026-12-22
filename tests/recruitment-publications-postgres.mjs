@@ -30,7 +30,7 @@ create table public.crm_state(state_key text primary key,payload jsonb,updated_a
 insert into public.crm_state(state_key,payload) values ('candidates','[]'),('archivedCandidates','[]');
 create table public.crm_recruitment_candidates(id uuid primary key default gen_random_uuid(),status text not null,updated_at timestamptz default now(),
  legacy_candidate_id bigint unique,first_name text default 'Test',last_name text default 'Recette',email text default '',phone text default '',
- occupation text default 'teleprospection',notes text default '',job_title text default 'Téléprospection');
+ campaign_id uuid,occupation text default 'teleprospection',notes text default '',job_title text default 'Téléprospection');
 create table public.crm_recruitment_interviews(id uuid primary key default gen_random_uuid(),candidate_id uuid references public.crm_recruitment_candidates(id),
  starts_at timestamptz,duration_minutes integer,status text default 'scheduled',meet_url text default '',participants text default '',notes text default '',
  time_zone text default 'UTC',candidate_time_zone text default '',created_by uuid,updated_at timestamptz default now());
