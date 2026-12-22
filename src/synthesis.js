@@ -62,74 +62,83 @@
   const saveKey=(key,value)=>localStorage.setItem("capsule_"+key,JSON.stringify(value));
   function dayChoices(path,values){return '<div class="control-weekday-options" data-schedule-path="'+path+'">'+weekdays.map(x=>'<label><input type="checkbox" data-control-day value="'+x[0]+'" '+(values.includes(x[0])?'checked':'')+'><span>'+x[1]+'</span></label>').join("")+'</div>';}
   function injectSchedules(){
-    const data=state(),rules=data.controlRules;if(normalizeSchedules(rules))saveKey("controlRules",rules);if(!rules)return;
+    const rules=structuredClone(state().controlRules||null);if(!rules)return;normalizeSchedules(rules);
     const q=$("qualityRules"),qualityRows=q?.querySelectorAll(".control-row")||[];
     const hint=q?.querySelector(".hint");if(hint)hint.textContent="Les tâches d’écoute et de coaching apparaissent uniquement les jours cochés. La formation n’est pas soumise à ces fréquences.";
-    ["beginner","autonomy"].forEach((stage,index)=>{const row=qualityRows[index],cfg=rules.quality?.[stage];if(!row||!cfg||row.dataset.scheduleInjected)return;row.dataset.scheduleInjected="1";for(const [kind,label,target] of [["listenDays","Jours des écoutes",cfg.listens],["coachingDays","Jours des coachings",cfg.coaching]]){const path="quality."+stage+"."+kind,values=cfg[kind];row.insertAdjacentHTML("beforeend",'<div class="control-weekday-group"><b>'+label+' · '+(Number(target)||0)+' / semaine</b>'+dayChoices(path,values)+'<small data-schedule-count-for="'+path+'">'+values.length+' jour(s) sélectionné(s)</small></div>');}});
+    ["beginner","autonomy"].forEach((stage,index)=>{const row=qualityRows[index],cfg=rules.quality?.[stage];if(!row||!cfg||row.dataset.scheduleInjected)return;row.dataset.scheduleInjected="1";for(const [kind,label,target] of [["listenDays","Jours des écoutes",cfg.listens],["coachingDays","Jours des coachings",cfg.coaching]]){const path="quality."+stage+"."+kind,values=cfg[kind];const countInput=row.querySelector('[data-rule="quality.'+stage+'.'+(kind==="listenDays"?"listens":"coaching")+'"]');if(countInput)countInput.readOnly=true;row.insertAdjacentHTML("beforeend",'<div class="control-weekday-group"><b>'+label+' · '+(Number(target)||0)+' / semaine</b>'+dayChoices(path,values)+'<small data-schedule-count-for="'+path+'">'+values.length+' jour(s) sélectionné(s)</small></div>');}});
     const m=$("meetingRules");m?.querySelectorAll(".control-row").forEach(row=>{const toggle=row.querySelector('[data-rule^="required."]');if(!toggle||row.dataset.scheduleInjected)return;row.dataset.scheduleInjected="1";const key=toggle.dataset.rule.split(".")[1],prop=key+"Days",values=rules.required[prop]||[];row.insertAdjacentHTML("beforeend",'<div class="control-weekday-group"><b>Jours de récurrence</b>'+dayChoices("required."+prop,values)+'<small data-schedule-count-for="required.'+prop+'">'+values.length+' jour(s) sélectionné(s)</small></div>');});
   }
   function installDailySchedules(){
     if(window.ccDailySchedulesInstalled)return;
-    let baseEnsure=window.ensureMandatoryTasks;
-    const baseRender=window.renderControlModule,baseSave=window.saveControlModule,baseSync=window.syncControlTaskAfterRecord;
-    if(typeof baseEnsure!=="function"||typeof baseSync!=="function")return;
+    const render=window.renderControlModule, save=window.saveControlModule, sync=window.syncControlTaskAfterRecord;
+    if(typeof render!=="function"||typeof save!=="function")return;
     window.ccDailySchedulesInstalled=true;
     window.ccDailySchedulesOwnQuality=true;
-    if(typeof baseRender==="function")window.renderControlModule=function(){baseRender();injectSchedules();};
-    if(typeof baseSave==="function")window.saveControlModule=function(){
-      const data=state(),rules=data.controlRules||{};injectSchedules();
-      for(const stage of ["beginner","autonomy"])for(const [kind,target] of [["listenDays","listens"],["coachingDays","coaching"]]){const path="quality."+stage+"."+kind,targetInput=document.querySelector('[data-rule="quality.'+stage+"."+target+'"]'),host=document.querySelector('[data-schedule-path="'+path+'"]'),days=[...host?.querySelectorAll("[data-control-day]:checked")||[]].map(x=>Number(x.value)),required=Math.min(7,Math.max(0,Number(targetInput?.value)||0));if(days.length!==required){window.crmToast?.("Sélectionne "+required+" jour(s) pour les "+(kind==="listenDays"?"écoutes":"coachings")+" du statut "+(stage==="beginner"?"Débutant":"Autonomie")+".");return;}rules.quality[stage][kind]=days;}
-      for(const key of ["dailyReport","morning","evening","trainingMeeting","urgentMeeting"]){const path="required."+key+"Days",toggle=document.querySelector('[data-rule="required.'+key+'"]'),host=document.querySelector('[data-schedule-path="'+path+'"]'),days=[...host?.querySelectorAll("[data-control-day]:checked")||[]].map(x=>Number(x.value));if(toggle?.checked&&!days.length){window.crmToast?.("Choisis au moins un jour pour chaque rapport ou réunion obligatoire.");return;}rules.required[key+"Days"]=days;}
-      return baseSave();
+    window.ccDailySchedulesServer=true;
+    let renderedRules=null;
+    window.renderControlModule=function(){
+      render();injectSchedules();
+      renderedRules=JSON.stringify(state().controlRules||null);
+      window.ccControlRulesDirty=false;
     };
-    if(typeof baseSync==="function")window.syncControlTaskAfterRecord=function(taskId,kind,record){
-      const data=state(),task=(data.tasks||[]).find(x=>String(x.id)===String(taskId));
-      if(task&&kind==="quality"&&String(task.id).startsWith("auto:listen:")){
-        record.qualityTaskId=String(task.id);
-        task.qualityObservationIds=[...new Set([...(task.qualityObservationIds||[]),String(record.id)])];
-        task.status="En cours";
-        localStorage.setItem("capsule_qualityHistory",JSON.stringify(data.qualityHistory||[]));
-        localStorage.setItem("capsule_tasks",JSON.stringify(data.tasks));
-        window.setTimeout(()=>window.ccReopenDailyQualityTask?.(task.id),0);
-        return;
+    window.saveControlModule=async function(){
+      if(renderedRules!==JSON.stringify(state().controlRules||null)){
+        window.crmToast?.("Les règles ont changé dans une autre session. Conserve ton brouillon et compare les valeurs avant de réessayer.");
+        return false;
       }
-      if(task&&kind==="coaching"&&String(task.id).startsWith("auto:coach:")){
-        window.finishTask?.(taskId,{date:record.date,employee:record.employee,summary:"Coaching enregistré pour la journée."},"Coaching réalisé");return;
-      }
-      return baseSync(taskId,kind,record);
-    };
-    const dailyEnsure=function(){
-      const rules=state().controlRules||{},hidden=[];
-      for(const key of ["dailyReport","morning","evening","trainingMeeting","urgentMeeting"]){const prop=key+"Days";if(Array.isArray(rules.required?.[prop])){hidden.push([prop,rules.required[prop]]);delete rules.required[prop];}}
-      baseEnsure();
-      hidden.forEach(([key,value])=>rules.required[key]=value);
-      if(!["admin","chef_plateau"].includes(String(window.crmCurrentRole?.()||"")))return;
-      const data=state(),currentRules=data.controlRules;if(!currentRules)return;normalizeSchedules(currentRules);
-      const tasks=data.tasks||[],todayKey=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()),weekday=new Date(todayKey+"T12:00:00Z").getUTCDay()||7;
-      const previousTasks=JSON.stringify(tasks);
-      const reconciliation=window.ccTaskRecurrence?.reconcileDailyCompletions(data,todayKey);
-      if(reconciliation?.changed)tasks.splice(0,tasks.length,...reconciliation.tasks);
-      const oldWeekly=/^auto:(listen|coach):\d+:\d{4}-\d{2}-\d{2}$/;
-      const upsert=task=>{const found=tasks.find(x=>String(x.id)===String(task.id));if(found){if(found.status==="Annulée"&&found.cancelled_reason==="archive_review_confirmed"){found.status="À faire";found.restoredAt=new Date().toISOString();found.updatedAt=found.restoredAt;}return;}tasks.push(task);};
-      const reportKinds={dailyReport:"Rapport journalier",morning:"Réunion du matin",evening:"Réunion du soir",trainingMeeting:"Réunion formation",urgentMeeting:"Réunion urgence"};
-      Object.entries(currentRules.required||{}).forEach(([key,on])=>{if(key.endsWith("Days")||!on)return;const days=currentRules.required[key+"Days"]||[];if(!days.includes(weekday))return;const kind=reportKinds[key];if(!kind||(data.reports||[]).some(x=>x.date===todayKey&&x.kind===kind))return;upsert({id:"auto:"+key+":"+todayKey,title:({dailyReport:"Valider le rapport journalier",morning:"Préparer la réunion du matin",evening:"Préparer la réunion du soir",trainingMeeting:"Préparer la réunion formation",urgentMeeting:"Préparer la réunion urgence"})[key],desc:"À réaliser aujourd’hui · ouvrir le formulaire et enregistrer le compte rendu.",owner:"Responsable",due:todayKey,status:"À faire",priority:"Normale",source:"Contrôle",action:key});});
-      const archivedIds=new Set((data.archivedEmployees||[]).map(e=>String(e.id)));
-      for(const employee of data.employees||[]){if(archivedIds.has(String(employee.id))||employee.archivedAt||!["Débutant","Autonome"].includes(employee.status))continue;const stage=employee.status==="Débutant"?"beginner":"autonomy",cfg=currentRules.quality?.[stage]||{},owner=employee.manager||"Chef de plateau";
-        for(const [type,targetKey,daysKey,action,label,history] of [["listen","listens","listenDays","quality","Écoute qualité",data.qualityHistory||[]],["coach","coaching","coachingDays","coaching","Coaching",data.coachingHistory||[]]]){const target=Math.max(0,Number(cfg[targetKey])||0),days=(cfg[daysKey]||[]).slice().sort((a,b)=>a-b);if(!target||!days.length||!days.includes(weekday))continue;const dayIndex=days.indexOf(weekday),quota=Math.floor(target/days.length)+(dayIndex<target%days.length?1:0),done=history.filter(x=>x.employee===employee.name&&String(x.date||"").slice(0,10)===todayKey).length;
-          for(let slot=1;slot<=quota;slot++){const id="auto:"+type+":"+employee.id+":"+todayKey+":"+slot,title=(type==="listen"?"Finaliser les écoutes qualité":"Réaliser le coaching")+" · "+employee.name+(quota>1?" · "+slot+"/"+quota:"");upsert({id,title,desc:"À réaliser aujourd’hui · objectif hebdomadaire "+target+".",owner,due:todayKey,status:"À faire",priority:"Normale",source:"Contrôle",action,assignedRole:"chef_plateau",employee:employee.name,employeeId:employee.id});if(type==="coach"&&done>=slot)window.finishTask?.(id,{date:todayKey,employee:employee.name,summary:label+" enregistré pour la journée."},label+" réalisé");}
+      const draft={quality:{},required:{}};
+      for(const stage of ["beginner","autonomy"]){
+        draft.quality[stage]={};
+        for(const [daysKey,countKey] of [["listenDays","listens"],["coachingDays","coaching"]]){
+          const path="quality."+stage+"."+daysKey;
+          const host=document.querySelector('[data-schedule-path="'+path+'"]');
+          const input=document.querySelector('[data-rule="quality.'+stage+'.'+countKey+'"]');
+          if(!host||!input){window.crmToast?.("Calendrier incomplet. Réouvre les règles.");return false;}
+          const days=[...host.querySelectorAll("[data-control-day]:checked")].map(x=>Number(x.value)).sort((a,b)=>a-b);
+          draft.quality[stage][daysKey]=days;
+          input.value=String(days.length);
         }
       }
-      if(JSON.stringify(tasks)!==previousTasks)saveKey("tasks",tasks);
+      for(const key of ["dailyReport","morning","evening","trainingMeeting","urgentMeeting"]){
+        const host=document.querySelector('[data-schedule-path="required.'+key+'Days"]');
+        const toggle=document.querySelector('[data-rule="required.'+key+'"]');
+        if(!host||!toggle){window.crmToast?.("Calendrier incomplet. Réouvre les règles.");return false;}
+        const days=[...host.querySelectorAll("[data-control-day]:checked")].map(x=>Number(x.value)).sort((a,b)=>a-b);
+        if(toggle.checked&&!days.length){window.crmToast?.("Choisis un jour pour chaque rapport ou réunion obligatoire.");return false;}
+        draft.required[key+"Days"]=days;
+      }
+      return await save(draft);
     };
-    window.ensureMandatoryTasks=dailyEnsure;
-    window.ccAttachDailySchedules=()=>{
-      if(window.ensureMandatoryTasks===dailyEnsure)return;
-      if(typeof window.ensureMandatoryTasks!=="function")return;
-      baseEnsure=window.ensureMandatoryTasks;
-      window.ensureMandatoryTasks=dailyEnsure;
+    if(typeof sync==="function")window.syncControlTaskAfterRecord=function(taskId,kind,record){
+      const task=(state().tasks||[]).find(x=>String(x.id)===String(taskId));
+      if(task&&((kind==="quality"&&String(task.id).startsWith("auto:listen:"))
+        ||(kind==="coaching"&&String(task.id).startsWith("auto:coach:")))){
+        void (async()=>{
+          const key=kind==="quality"?"qualityHistory":"coachingHistory";
+          if(!await window.crmFlushState?.(key)){window.crmToast?.("Enregistrement source en attente de synchronisation.");return}
+          if(!await window.crmRefreshScheduleTasks?.()){window.crmToast?.("Tâches à actualiser après synchronisation.");return}
+          if(kind==="quality")await window.ccReopenDailyQualityTask?.(taskId);
+        })().catch(()=>window.crmToast?.("Actualisation de la tâche en attente."));
+        return;
+      }
+      return sync(taskId,kind,record);
     };
-    document.addEventListener("input",e=>{const count=e.target.closest('[data-rule^="quality."]');if(!count)return;const parts=count.dataset.rule.split(".");if(parts.length!==3||!["listens","coaching"].includes(parts[2]))return;const kind=parts[2]==="listens"?"listenDays":"coachingDays",path="quality."+parts[1]+"."+kind,host=document.querySelector('[data-schedule-path="'+path+'"]');if(!host)return;let checked=[...host.querySelectorAll("[data-control-day]:checked")].map(x=>Number(x.value)),wanted=Math.min(7,Math.max(0,Number(count.value)||0));for(const [day] of weekdays)if(checked.length<wanted&&!checked.includes(day))checked.push(day);if(checked.length>wanted)checked=checked.slice(0,wanted);host.querySelectorAll("[data-control-day]").forEach(x=>x.checked=checked.includes(Number(x.value)));const note=document.querySelector('[data-schedule-count-for="'+path+'"]');if(note)note.textContent=checked.length+" jour(s) sélectionné(s)";const title=host.closest(".control-weekday-group")?.querySelector("b");if(title)title.textContent=(kind==="listenDays"?"Jours des écoutes":"Jours des coachings")+" · "+(Number(count.value)||0)+" / semaine";});
-    document.addEventListener("change",e=>{const day=e.target.closest("[data-control-day]");if(!day)return;const host=day.closest("[data-schedule-path]"),path=host?.dataset.schedulePath,note=path&&document.querySelector('[data-schedule-count-for="'+path+'"]');if(note)note.textContent=host.querySelectorAll("[data-control-day]:checked").length+" jour(s) sélectionné(s)";});
+    for(const event of ["input","change"])document.addEventListener(event,e=>{
+      if(e.target.matches?.("[data-rule],[data-control-day],[data-salary]"))window.ccControlRulesDirty=true;
+    });
+    document.addEventListener("change",e=>{
+      const day=e.target.closest("[data-control-day]");if(!day)return;
+      const host=day.closest("[data-schedule-path]"),path=host?.dataset.schedulePath;
+      const count=host.querySelectorAll("[data-control-day]:checked").length;
+      const note=document.querySelector('[data-schedule-count-for="'+path+'"]');if(note)note.textContent=count+" jour(s) sélectionné(s)";
+      const match=path?.match(/^quality\.(beginner|autonomy)\.(listenDays|coachingDays)$/);
+      if(match){
+        const key=match[2]==="listenDays"?"listens":"coaching";
+        const input=document.querySelector('[data-rule="quality.'+match[1]+'.'+key+'"]');if(input)input.value=String(count);
+        const title=host.closest(".control-weekday-group")?.querySelector("b");
+        if(title)title.textContent=(key==="listens"?"Jours des écoutes":"Jours des coachings")+" · "+count+" / semaine";
+      }
+    });
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",installDailySchedules,{once:true});
   else installDailySchedules();

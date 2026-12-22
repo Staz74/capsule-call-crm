@@ -1969,6 +1969,21 @@
     window.dispatchEvent(new Event("cc:dashboard-data-updated"));
   }
 
+  // Les obligations sont recalculées côté serveur. Ne jamais écraser une écriture locale en attente.
+  window.crmRefreshScheduleTasks = async () => {
+    const identity=String(currentUser?.id||"");
+    if(!identity||!cloudReady||!await window.crmFlushState("tasks"))return false;
+    const {data,error}=await client.from("crm_state_secure").select("payload,updated_at").eq("state_key","tasks").maybeSingle();
+    if(error)throw error;
+    if(identity!==String(currentUser?.id||"")||!Array.isArray(data?.payload)||cloudSaveQueued.has("tasks")
+      ||readPendingCloudWrites().tasks?.userId===identity)return false;
+    applyRemotePayloadToMemory("tasks",data.payload);
+    cloudBase.set("tasks",data.payload);
+    liveStateVersions.set("tasks",data.updated_at||null);
+    renderRemoteStateChanges(["tasks"]);
+    return true;
+  };
+
   async function applyRemoteCollaboratorRefresh() {
     if (!liveCollaboratorRefreshPending || !currentUser || !cloudReady) return;
     const refreshKeys=[...liveCollaboratorRefreshKeys];
