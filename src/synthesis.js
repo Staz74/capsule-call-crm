@@ -74,6 +74,7 @@
     if(typeof render!=="function"||typeof save!=="function")return;
     window.ccDailySchedulesInstalled=true;
     window.ccDailySchedulesOwnQuality=true;
+    window.ccDailySchedulesServer=true;
     let renderedRules=null;
     window.renderControlModule=function(){
       render();injectSchedules();
@@ -110,17 +111,16 @@
     };
     if(typeof sync==="function")window.syncControlTaskAfterRecord=function(taskId,kind,record){
       const data=state(),task=(data.tasks||[]).find(x=>String(x.id)===String(taskId));
-      if(task&&kind==="quality"&&String(task.id).startsWith("auto:listen:")){
-        record.qualityTaskId=String(task.id);
-        task.qualityObservationIds=[...new Set([...(task.qualityObservationIds||[]),String(record.id)])];
-        task.status="En cours";
-        localStorage.setItem("capsule_qualityHistory",JSON.stringify(data.qualityHistory||[]));
-        localStorage.setItem("capsule_tasks",JSON.stringify(data.tasks));
-        window.setTimeout(()=>window.ccReopenDailyQualityTask?.(task.id),0);
+      if(task&&((kind==="quality"&&String(task.id).startsWith("auto:listen:"))
+        ||(kind==="coaching"&&String(task.id).startsWith("auto:coach:")))){
+        record[kind==="quality"?"qualityTaskId":"coachingTaskId"]=String(task.id);
+        const key=kind==="quality"?"qualityHistory":"coachingHistory";
+        localStorage.setItem("capsule_"+key,JSON.stringify(data[key]||[]));
+        void (async()=>{
+          if(!await window.crmFlushState?.(key)){window.crmToast?.("Enregistrement source en attente de synchronisation.");return}
+          if(!await window.crmRefreshScheduleTasks?.())window.crmToast?.("Tâches à actualiser après synchronisation.");
+        })();
         return;
-      }
-      if(task&&kind==="coaching"&&String(task.id).startsWith("auto:coach:")){
-        window.finishTask?.(taskId,{date:record.date,employee:record.employee,summary:"Coaching enregistré pour la journée."},"Coaching réalisé");return;
       }
       return sync(taskId,kind,record);
     };
