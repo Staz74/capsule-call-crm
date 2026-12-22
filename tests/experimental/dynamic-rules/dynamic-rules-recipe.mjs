@@ -34,6 +34,7 @@ try{
  for(const [k,v] of Object.entries({employees,archivedEmployees:[],tasks:[],controlRules:rules,qualityHistory:[],coachingHistory:[],taskHistory:[],reports:[]}))
    await q('insert into crm_state(state_key,payload) values($1,$2)',[k,JSON.stringify(v)]);
  await q(await readFile(path.join(dir,'dynamic-rules-merge-guard.sql'),'utf8'));
+ await q(await readFile(path.join(dir,'dynamic-rules-evidence.sql'),'utf8'));
  await q(await readFile(path.join(dir,'dynamic-rules-prototype.sql'),'utf8'));
  await q(await readFile(path.join(dir,'dynamic-rules-reconcile.sql'),'utf8'));
  await q('select crm_generate_daily_tasks()');
@@ -44,6 +45,16 @@ try{
  assert.equal(before.filter(t=>quality(t)&&t.status==='À faire').length,28);
  assert.equal(before.filter(t=>t.id.startsWith('auto:dailyReport:')).length,1);
  assert.equal(before.filter(t=>/^auto:(morning|evening|trainingMeeting|urgentMeeting|.*Days):/.test(t.id)).length,0);
+ // Ancienne tâche : clôture seulement avec journal et sources corroborantes.
+ const past=(await q("select ((now() at time zone 'Europe/Zurich')::date-1)::text d")).rows[0].d;
+ const pastId='auto:dailyReport:'+past, unverified='auto:morning:'+past;
+ await q("update crm_state set payload=payload||$1::jsonb where state_key='tasks'",[JSON.stringify([{id:pastId,due:past,status:'À faire'},{id:unverified,due:past,status:'À faire'}])]);
+ await q("update crm_state set payload=$1 where state_key='taskHistory'",[JSON.stringify([{taskId:pastId,completedAt:past+'T12:00:00Z'},{taskId:unverified,completedAt:past+'T12:00:00Z'}])]);
+ await q("update crm_state set payload=$1 where state_key='reports'",[JSON.stringify([{id:'past',date:past,kind:'Rapport journalier'}])]);
+ await q('select crm_generate_daily_tasks()');
+ const pastTasks=await read('tasks');assert.equal(pastTasks.find(t=>t.id===pastId).status,'Terminée');
+ assert.equal(pastTasks.find(t=>t.id===unverified).status,'À faire');
+ await q("update crm_state set payload='[]' where state_key in ('taskHistory','reports')");
  const draft={id:'manual:test',status:'À faire',title:'Manuelle'};
  const started={...before.find(quality),id:'auto:listen:1:'+today.d+':9',status:'En cours',startedAt:'fixture'};
  const finished={...before.find(quality),id:'auto:coach:1:'+today.d+':9',status:'Terminée',completedAt:'fixture'};
@@ -89,6 +100,38 @@ try{
  const replayArchive=afterArchive.map(t=>archiveTasks.find(x=>x.id===t.id)||t);
  await assert.rejects(q("update crm_state set payload=$1 where state_key='tasks'",[JSON.stringify(replayArchive)]),e=>e.code==='PT409');
  assert.deepEqual(await read('tasks',other),afterArchive);
+ // Chaque type de rapport suit son propre interrupteur et ses jours.
+ const kinds=['dailyReport','morning','evening','trainingMeeting','urgentMeeting'];
+ const all=structuredClone(restored);
+ for(const k of kinds){all.required[k]=true;all.required[k+'Days']=[today.w]}
+ await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(all)]);
+ let reportsTasks=(await read('tasks',other)).filter(t=>kinds.some(k=>t.id==='auto:'+k+':'+today.d));
+ assert.equal(reportsTasks.length,5);
+ const off=structuredClone(all);for(const k of kinds)off.required[k]=false;
+ await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(off)]);
+ reportsTasks=(await read('tasks',other)).filter(t=>kinds.some(k=>t.id==='auto:'+k+':'+today.d));
+ assert.equal(reportsTasks.filter(t=>t.status==='Annulée'&&t.cancelled_reason==='schedule_review_confirmed').length,5);
+ // Une ancienne session ne peut réouvrir une réunion désactivée.
+ const beforeStale=await read('tasks'), staleReport=beforeStale.map(t=>t.id===reportsTasks[0].id?{...t,status:'À faire',cancelled_reason:null}:t);
+ await assert.rejects(q("select crm_merge_state('tasks',$1,$2)",[JSON.stringify(beforeStale),JSON.stringify(staleReport)]),e=>e.code==='PT409');
+ const otherDay=structuredClone(all);for(const k of kinds)otherDay.required[k+'Days']=[later];
+ await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(otherDay)]);
+ assert.equal((await read('tasks')).filter(t=>kinds.some(k=>t.id==='auto:'+k+':'+today.d)&&t.status==='À faire').length,0);
+ await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(all)]);
+ const reportKinds=['Rapport journalier','Réunion du matin','Réunion du soir','Réunion formation','Réunion urgence'];
+ await q("update crm_state set payload=$1 where state_key='reports'",[JSON.stringify(reportKinds.map((kind,i)=>({id:'r'+i,kind,date:today.d})))]);
+ assert.equal((await read('tasks',other)).filter(t=>kinds.some(k=>t.id==='auto:'+k+':'+today.d)&&t.status==='Terminée').length,5);
+ // Source qualité déjà enregistrée, tâche absente puis régénération.
+ const sourceEmployee={id:'999',name:'Source unique',status:'Autonome',manager:'Fixture'};
+ await q("update crm_state set payload=payload||$1::jsonb where state_key='employees'",[JSON.stringify([sourceEmployee])]);
+ const sourceTask='auto:listen:999:'+today.d+':1';
+ await q("update crm_state set payload=payload||$1::jsonb where state_key='qualityHistory'",[JSON.stringify([{id:'q999',employeeId:'999',date:today.d,qualityTaskId:sourceTask},{id:'appointment',employeeId:'999',date:today.d,listenType:'appointment_validation'}])]);
+ await q("update crm_state set payload=(select coalesce(jsonb_agg(x),'[]') from jsonb_array_elements(payload) x where x->>'id'<>$1) where state_key='tasks'",[sourceTask]);
+ await q('select crm_generate_daily_tasks()');
+ const sourceResult=(await read('tasks',other)).find(t=>t.id===sourceTask);
+ assert.equal(sourceResult.status,'Terminée');assert.equal(sourceResult.completionSourceId,'q999');
+ const completed=await read('tasks'), staleCompleted=completed.map(t=>t.id===sourceTask?{...t,status:'À faire',completionSourceKind:null}:t);
+ await assert.rejects(q("select crm_merge_state('tasks',$1,$2)",[JSON.stringify(completed),JSON.stringify(staleCompleted)]),e=>e.code==='PT409');
  // Vérifier la compatibilité des deux gardes avec la récupération réservée.
  await q(await readFile(path.join(dir,'anna-recovery-prototype.sql'),'utf8'));
  const beforeRecovery={id:'auto:listen:1:'+today.d+':8',employeeId:'1',due:today.d,status:'À faire',assignedRole:'chef_plateau'};
