@@ -1,5 +1,6 @@
 // Navigateur Chromium réel, interface CRM extraite, serveur de recette fictif.
 import {readFile,mkdtemp,rm} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
@@ -8,8 +9,9 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const dir=path.dirname(fileURLToPath(import.meta.url));
 if(!process.env.CHROME_BIN)throw Error('CHROME_BIN requis');
-const index=await readFile(path.join(dir,'frontend/index.html'),'utf8');
-const source=await readFile(path.join(dir,'frontend/synthesis.js'),'utf8');
+const local=existsSync(path.join(dir,'frontend/index.html'));
+const index=await readFile(path.join(dir,local?'frontend/index.html':'../../../index.html'),'utf8');
+const source=await readFile(path.join(dir,local?'frontend/synthesis.js':'../../../src/synthesis.js'),'utf8');
 const extract=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i);if(i<0||j<0)throw Error('Bloc absent');return s.slice(i,j)};
 const ui=extract(index,'function renderControlModule(){','function pruneCompletedTasks(){');
 const schedules=extract(source,'  function defaultDays(count)','  let ccPhase8LoadPromise;');
