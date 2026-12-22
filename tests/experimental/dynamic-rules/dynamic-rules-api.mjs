@@ -99,6 +99,29 @@ try{
  const taskState=(await q("select payload from crm_state where state_key='tasks'")).rows[0].payload;
  const staleFull=taskState.map(t=>staleArchive.find(x=>x.id===t.id)||t);
  const rejected=await merge(admin,taskState,staleFull,'tasks');assert.equal(rejected.status,409);
+
+ // Les sources réelles sont enregistrées par la Data API, puis observées par une autre session.
+ await q("update crm_state set payload=payload||$1::jsonb where state_key='employees'",[JSON.stringify([{id:'3',name:'Parcours',status:'Autonome'}])]);
+ const listen='auto:listen:3:'+today.d+':1',coach='auto:coach:3:'+today.d+':1';
+ const sourceWrite=async(key,entry)=>{
+   const base=(await read(key,admin)).data[0].payload;
+   assert.equal((await merge(admin,base,[entry,...base],key)).status,200);
+ };
+ await sourceWrite('qualityHistory',{id:'quality-3',employeeId:'3',employee:'Parcours',date:today.d,qualityTaskId:listen});
+ let afterSource=(await read('tasks',chef)).data[0].payload;
+ assert.equal(afterSource.find(t=>t.id===listen).status,'En cours');
+ assert.equal(afterSource.find(t=>t.id===coach).status,'À faire');
+ await sourceWrite('coachingHistory',{id:'coach-3',employeeId:'3',employee:'Parcours',date:today.d,coachingTaskId:coach});
+ afterSource=(await read('tasks',chef)).data[0].payload;
+ assert.equal(afterSource.find(t=>t.id===coach).status,'Terminée');
+ assert.equal(afterSource.find(t=>t.id===listen).status,'En cours');
+ let journal=(await read('taskHistory',admin)).data[0].payload;
+ assert.equal(journal.filter(h=>h.taskId===coach).length,1);
+ await sourceWrite('taskHistory',{id:'quality-complete',taskId:listen,completedAt:new Date().toISOString(),summary:'Clôture qualité confirmée'});
+ afterSource=(await read('tasks',chef)).data[0].payload;
+ assert.equal(afterSource.find(t=>t.id===listen).status,'Terminée');
+ journal=(await read('taskHistory',admin)).data[0].payload;
+ assert.equal(journal.filter(h=>h.taskId===listen).length,1);
  if(process.env.BENCHMARK==='1'){
    await q("update crm_state set payload=payload||(select jsonb_agg(jsonb_build_object('id','history:'||n,'status','Terminée','due','2025-01-01')) from generate_series(1,5000) n) where state_key='tasks'");
    await q("update crm_state set payload=(select jsonb_agg(jsonb_build_object('id',n,'date','2025-01-01')) from generate_series(1,10000) n) where state_key='qualityHistory'");
