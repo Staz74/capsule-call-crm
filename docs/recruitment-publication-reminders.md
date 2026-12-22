@@ -25,3 +25,10 @@ Les modifications d’annonce et les transitions d’entretien passent par des f
 Le transfert vers la fiche candidat existante est transactionnel, avec contrôle des droits candidats et des archives. Le test `tests/recruitment-handoff-postgres.mjs` vérifie deux connexions concurrentes, un échec au moment du lien et le retour arrière. Le passage complet vers collaborateur et onboarding reste à vérifier de bout en bout. Les tests PGlite simulent les identités et ne prouvent pas les droits des comptes réels. Aucun changement de production n’a été réalisé. Une recette navigateur complète avec deux sessions et les droits réels reproduits reste nécessaire avant livraison.
 
 Recette Chromium du composant sur adaptateur fictif 	ests/recruitment-publications-browser.mjs avec CHROME_BIN défini. Elle vérifie deux contextes, édition, publication, commentaires et annulation. Le parcours complet du CRM authentifié reste à vérifier.
+
+
+## Transfert et arrivée
+
+Un conflit de métier entre annonce, candidat et fiche liée bloque le transfert avant écriture. Une confirmation d’arrivée utilise la transaction `crm_candidate_confirm_arrival` pour enregistrer ensemble candidat, collaborateur et historique. Les identifiants sont vérifiés dans les actifs et les archives. Le rejeu conserve la fiche existante.
+
+La migration complémentaire `20261222113000_recruitment_arrival_atomic.sql` doit précéder le front. Le test `tests/recruitment-handoff-postgres.mjs` exécute les fonctions de transmission, d’arrivée et d’archivage/restauration dans PostgreSQL local, avec deux connexions et des droits simulés. Le parcours navigateur authentifié complet et les droits des comptes réels restent à valider avant livraison.
