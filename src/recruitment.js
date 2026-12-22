@@ -302,7 +302,11 @@
     const candidate=savedCandidate||getById(candidates,id);
     if(!candidate||candidate.status!=="retained")return;
     const result=await db().rpc("crm_recruitment_handoff",{p_id:id});
-    if(result.error)throw result.error;
+    if(result.error){
+      if(["candidate_occupation_review","campaign_occupation_conflict","candidate_occupation_conflict"].includes(result.error.message))
+        throw new Error("Le métier de l’annonce et celui du candidat doivent être vérifiés avant le transfert. Aucune fiche n’a été modifiée.");
+      throw result.error;
+    }
     return result.data;
   }
   async function removeRefusedCv(candidate){
