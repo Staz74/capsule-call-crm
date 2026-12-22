@@ -2036,6 +2036,25 @@
     }
   }
 
+  window.crmConfirmCandidateArrival = async id => {
+    if (!currentUser || !cloudReady) throw new Error("Connexion à la base requise.");
+    for (const key of ["employees","archivedEmployees","candidates","archivedCandidates","onboardingHistory"]) {
+      if (!await window.crmFlushState(key)) throw new Error("Une modification reste à synchroniser.");
+    }
+    const { data, error } = await client.rpc("crm_candidate_confirm_arrival", {p_id:String(id)});
+    if (error) throw new Error(error.message || "Arrivée non confirmée.");
+    if (!Array.isArray(data?.employees) || !Array.isArray(data?.candidates) ||
+        !data.onboardingHistory || Array.isArray(data.onboardingHistory)) throw new Error("Réponse de synchronisation invalide.");
+    const keys=["employees","candidates","onboardingHistory"];
+    for (const key of keys) {
+      applyRemotePayloadToMemory(key,data[key]);
+      cloudBase.set(key,data[key]);
+    }
+    renderRemoteStateChanges(keys);
+    setSync("Synchronisé");
+    return data;
+  };
+
   window.crmEmployeeArchiveTransition = async (id, action, related = {}) => {
     if (!currentUser || !cloudReady) throw new Error("Connexion à la base requise.");
     for (const key of ["employees", "archivedEmployees"]) {

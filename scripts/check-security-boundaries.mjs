@@ -100,7 +100,7 @@ assert.ok(scriptPosition("recruitment-handoff.js") < scriptPosition("recruitment
 assert.match(taskRecurrence, /function dateRangeFrom/);
 assert.match(taskManager, /window\.ccTaskRecurrence/);
 assert.match(recruitmentHandoff, /function prepare/);
-assert.match(recruitment, /window\.ccRecruitmentHandoff/);
+assert.match(recruitment, /\.rpc\("crm_recruitment_handoff"/);
 
 const deployWorkflow = await read("../.github/workflows/deploy.yml");
 const publishBoundary = deployWorkflow.indexOf("      - name: Configure GitHub Pages");
