@@ -668,10 +668,12 @@
   }
   client.auth.onAuthStateChange((event, session) => {
     if (event === "SIGNED_OUT") {
+      if (currentUser) showAccessVerificationGate(true);
       pauseCloudForSessionIssue("Ta session Supabase a été fermée ou a expiré. Reconnecte-toi pour reprendre la synchronisation.");
       return;
     }
     if (session?.user && currentUser && session.user.id !== currentUser.id) {
+      showAccessVerificationGate(true);
       pauseCloudForSessionIssue("Le compte connecté a changé dans un autre onglet. Reconnecte-toi ici avant de continuer.");
       return;
     }
@@ -1102,6 +1104,7 @@
   }
 
   async function syncState() {
+    const syncIdentity = currentUser?.id, syncRole = currentProfile?.role;
     setSync("Synchronisation…");
     const read = async query => { const result = await query(); if (result.error) throw Object.assign(new Error(result.error.message || "Lecture indisponible"), result.error, {status:result.status || result.error.status}); return result; };
     const { data } = await window.CrmRequestTools.retryRead(() => read(() => client.from("crm_state_secure").select("state_key,updated_at").neq("state_key", "kpiRows")));
@@ -1109,9 +1112,8 @@
     if (currentProfile?.role && currentProfile.role !== "admin") {
       const { data: roleAccess, error: roleAccessError } = await client.rpc("crm_my_role_access");
       if (roleAccessError) throw roleAccessError;
-      const safeAccess = roleAccess && typeof roleAccess === "object" ? roleAccess : {};
-      appliedRoleAccess = JSON.stringify(safeAccess);
-      storedOriginal.call(localStorage, "capsule_appPermissions", appliedRoleAccess);
+      if (currentUser?.id !== syncIdentity || currentProfile?.role !== syncRole) throw new Error("Compte modifié pendant la synchronisation.");
+      storeOwnRoleAccess(roleAccess, syncRole);
     }
     // A cached projection belongs to one account and its current permissions.
     // The shared browser storage may have been used by a different account.
@@ -1141,6 +1143,7 @@
         .select("state_key,payload,updated_at").in("state_key", changedKeys)));
       for (const row of payloadRows || []) remote.set(row.state_key, row.payload);
     }
+    if (currentUser?.id !== syncIdentity || currentProfile?.role !== syncRole) throw new Error("Compte modifié pendant la synchronisation.");
     cloudBase.clear(); for (const [key, payload] of remote) cloudBase.set(key, payload);
     if (rows.length === 0 && currentProfile?.role === "admin") {
       const { data: existingKeys, error: existingKeysError } = await client.from("crm_state_secure").select("state_key").limit(1);
@@ -1190,7 +1193,7 @@
     ];
     const linkedBrokerlinkEmails = new Set(crmEmployees.map((employee) => String(employee.brokerlinkEmail || employee.brokerlink_email || "").trim().toLowerCase()).filter(Boolean));
     for (const key of dataKeys) {
-      if (key === "kpiRows") continue;
+      if (key === "kpiRows" || (key === "appPermissions" && currentProfile?.role !== "admin")) continue;
       if (remote.has(key)) {
         let localPayload = remote.get(key);
         if (key === "kpiRows" && Array.isArray(localPayload)) {
@@ -1213,6 +1216,7 @@
       }
     }
     for (const [key, payload] of remote) {
+      if (key === "appPermissions" && currentProfile?.role !== "admin") continue;
       if (key.startsWith("local:")) storedOriginal.call(localStorage, key.slice(6), JSON.stringify(payload));
       cloudBase.set(key, payload);
     }
@@ -1249,7 +1253,7 @@
     if (!state) return false;
     let stale = false;
     for (const key of dataKeys) {
-      if (key === "kpiRows") continue;
+      if (key === "kpiRows" || (key === "appPermissions" && currentProfile?.role !== "admin")) continue;
       let cached = null;
       try {
         const raw = localStorage.getItem("capsule_" + key);
@@ -1321,7 +1325,11 @@
       chef_plateau: ["dashboard","employees","profile","onboarding","performance","quality","tasks","reports","synthesis","formationAgenda","quests"]
     };
     let configured = null;
-    try { const saved = JSON.parse(localStorage.getItem("capsule_appPermissions") || "{}")?.moduleAccess?.[role]; if (Array.isArray(saved)) configured = saved; } catch {}
+    try {
+      const source = role === "admin" ? JSON.parse(localStorage.getItem("capsule_appPermissions") || "{}") : window.crmOwnRoleAccess?.();
+      const saved = source?.moduleAccess?.[role];
+      configured = Array.isArray(saved) ? saved : (role === "admin" || role === "caller" ? null : []);
+    } catch { configured = []; }
     const requested = [...new Set([...(configured || pages[role] || []), ...(["rh","responsable_formation"].includes(role) ? ["reports","dashboard"] : ["chef_plateau","directeur_operationnel","imperator"].includes(role) ? ["dashboard"] : [])])];
     const salaryAccess = role === "admin" || requested.includes("salaryAccess");
     const restrictedPages = new Set(["payroll","settings","control"]);
@@ -1891,6 +1899,8 @@
   function clearCallerCache() {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
+      // Pending writes and conflict journals belong to their original account and must survive a caller login.
+      if (key && /^capsule__(pendingCloudWrites|cloudConflict|cloudIntent|reviewedCloudConflict)(:|$)/.test(key)) continue;
       if (key && (key.startsWith("capsule_") || key.startsWith("cc_attendance_") || key.startsWith("cc_onboarding_steps_"))) removedOriginal.call(localStorage, key);
     }
   }
@@ -1917,6 +1927,9 @@
       script.onload = resolve; script.onerror = reject; document.head.appendChild(script);
     });
     window.crmMountSalary(profile);
+    window.addEventListener("focus", () => { void refreshMyAccountAccess(); });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshMyAccountAccess(); });
+    window.setInterval(() => { if (!document.hidden) void refreshMyAccountAccess(); }, 120000);
     return true;
   }
   window.crmCallerLogout = async () => {
@@ -2120,39 +2133,87 @@
     liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,250);
   }
 
-  let accountAccessFlight = null, appliedRoleAccess = null;
+  let accountAccessFlight = null, accountAccessUserId = null, appliedRoleAccess = null, ownRoleAccess = null, ownRoleOwner = null;
+  function storeOwnRoleAccess(access, role) {
+    if (!Array.isArray(access?.moduleAccess?.[role])) throw new Error("Autorisations du compte indisponibles.");
+    appliedRoleAccess = JSON.stringify(access);
+    ownRoleAccess = JSON.parse(appliedRoleAccess);
+    ownRoleOwner = currentUser?.id || null;
+    window.refreshAppPermissions?.();
+  }
+  window.crmOwnRoleAccess = () => ownRoleOwner && ownRoleOwner === currentUser?.id &&
+    currentProfile?.role !== "admin" && currentProfile?.role !== "caller" ? ownRoleAccess : null;
+  function showAccessVerificationGate(revoked = false) {
+    let gate = document.getElementById("crmAccessVerificationGate");
+    if (!gate) {
+      gate = document.createElement("dialog"); gate.id = "crmAccessVerificationGate";
+      gate.setAttribute("aria-label", "Vérification des accès");
+      gate.style.cssText = "max-width:min(420px,90vw);border:1px solid #a87aa8;border-radius:16px;padding:24px;background:#24152c;color:#fff1f8;font:15px system-ui";
+      const style = document.createElement("style");
+      style.textContent = "#crmAccessVerificationGate::backdrop{background:#171020}";
+      document.head.appendChild(style);
+      const message = document.createElement("p");
+      message.textContent = "Impossible de vérifier tes droits. Tes saisies restent ouvertes. Réessaie lorsque la connexion revient.";
+      const retry = document.createElement("button"); retry.type = "button"; retry.textContent = "Réessayer";
+      retry.addEventListener("click", async () => {
+        if (!currentUser) { if (gate.dataset.reload === "true") location.reload(); else gate.close(); return; }
+        retry.disabled = true; try { await refreshMyAccountAccess(); } finally { retry.disabled = false; }
+      });
+      gate.addEventListener("cancel", event => event.preventDefault());
+      gate.append(message, retry); document.body.appendChild(gate);
+    }
+    if (revoked) {
+      gate.querySelector("p").textContent = "Ton accès a changé. Reconnecte-toi pour appliquer tes nouveaux droits. Les saisies en attente restent conservées.";
+      gate.querySelector("button").textContent = "Se reconnecter";
+      gate.dataset.reload = currentProfile?.role === "caller" ? "true" : "false";
+    } else {
+      gate.querySelector("p").textContent = "Impossible de vérifier tes droits. Tes saisies restent ouvertes. Réessaie lorsque la connexion revient.";
+      gate.querySelector("button").textContent = "Réessayer";
+    }
+    if (!gate.open) gate.showModal();
+  }
+  function closeAccessVerificationGate() {
+    document.getElementById("crmAccessVerificationGate")?.close();
+  }
   async function refreshMyAccountAccess() {
     const userId = currentUser?.id, profile = currentProfile;
-    if (!userId || !profile || !cloudReady) return false;
-    if (accountAccessFlight) return accountAccessFlight;
+    if (!userId || !profile || (!cloudReady && profile.role !== "caller")) return false;
+    if (accountAccessFlight && accountAccessUserId === userId) return accountAccessFlight.catch(() => false);
     const operation = (async () => {
       const { data, error } = await client.from("crm_profiles")
         .select("id,role,is_active,credentials_updated_at").eq("id", userId).maybeSingle();
       if (error) throw error;
-      if (currentUser?.id !== userId) return false;
+      if (currentUser?.id !== userId || currentProfile !== profile) return false;
       if (!data || !data.is_active || data.role !== profile.role ||
           (data.credentials_updated_at || null) !== (profile.credentials_updated_at || null)) {
+        showAccessVerificationGate(true);
+        document.body.classList.remove("crm-caller");
         pauseCloudForSessionIssue("Ton accès a été modifié. Reconnecte-toi pour appliquer les nouveaux paramètres.");
         await client.auth.signOut({ scope:"local" });
         return true;
       }
-      if (profile.role === "admin" || profile.role === "caller") return false;
+      if (profile.role === "admin" || profile.role === "caller") { closeAccessVerificationGate(); return false; }
       const result = await client.rpc("crm_my_role_access");
       if (result.error) throw result.error;
-      if (currentUser?.id !== userId) return false;
-      const access = result.data && typeof result.data === "object" ? result.data : {};
+      if (currentUser?.id !== userId || currentProfile !== profile) return false;
+      const access = result.data;
+      if (!Array.isArray(access?.moduleAccess?.[profile.role])) throw new Error("Autorisations du compte indisponibles.");
       const raw = JSON.stringify(access);
-      if (appliedRoleAccess === raw) return false;
-      appliedRoleAccess = raw;
-      storedOriginal.call(localStorage, "capsule_appPermissions", raw);
+      if (appliedRoleAccess === raw && ownRoleOwner === userId) { closeAccessVerificationGate(); return false; }
+      storeOwnRoleAccess(access, profile.role);
       applyPermissions(profile.role);
+      closeAccessVerificationGate();
       scheduleRemoteStateRefresh("*");
       return true;
     })();
-    accountAccessFlight = operation;
+    accountAccessFlight = operation; accountAccessUserId = userId;
     try { return await operation; }
-    catch (error) { console.warn("CRM account access refresh:", error); return false; }
-    finally { if (accountAccessFlight === operation) accountAccessFlight = null; }
+    catch (error) {
+      console.warn("CRM account access refresh:", error);
+      if (currentUser?.id === userId) showAccessVerificationGate();
+      return false;
+    }
+    finally { if (accountAccessFlight === operation) { accountAccessFlight = null; accountAccessUserId = null; } }
   }
 
   async function pollRemoteCollaboratorChanges(force = false) {
@@ -2753,6 +2814,9 @@ function setupTaskBoardEnhancements() {
     }
     if (!liveCollaboratorWatcherStarted) {
       liveCollaboratorWatcherStarted=true;
+      window.addEventListener("storage", event => {
+        if (event.key === "capsule_appPermissions") void refreshMyAccountAccess();
+      });
       window.setInterval(pollRemoteCollaboratorChanges,120000);
       document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="hidden")void pollRemoteCollaboratorChanges(true)});
       window.addEventListener("focus",()=>void pollRemoteCollaboratorChanges(true));
@@ -2971,6 +3035,7 @@ function setupTaskBoardEnhancements() {
       showMessage("loginMessage", profile?.is_active ? "Ton rôle vient d’être modifié. Reconnecte-toi pour appliquer les nouveaux droits." : "Ce compte est désactivé ou n’a pas de profil actif.");
       return false;
     }
+    if (currentUser?.id !== user.id) { ownRoleAccess = null; ownRoleOwner = null; appliedRoleAccess = null; }
     currentUser = user; currentProfile = profile; pendingSessionUserId = user.id;
     window.CrmLoginCinematic?.identify(profile.display_name || profile.username);
     if (profile.role === "caller") return await activateCaller(profile);
