@@ -1961,7 +1961,10 @@
     if(set.has("qualityHistory")||set.has("coachingHistory")){window.renderQualityModule?.();window.renderCoachingModule?.();window.renderQualityMetrics?.();window.crmRenderSynthesis?.();}
     if(set.has("reports")||set.has("meetings")){window.renderReports?.();window.crmRenderSynthesis?.();if(set.has("meetings"))window.crmRenderFormationAgenda?.();}
     if(set.has("docs"))window.renderDocs?.();
-    if(set.has("controlRules"))window.renderControlModule?.();
+    if(set.has("controlRules")){
+      if(window.ccControlRulesDirty)window.crmToast?.("Les règles ont changé dans une autre session. Ton brouillon est conservé.");
+      else window.renderControlModule?.();
+    }
     if(set.has("trainingAgenda"))window.crmRenderFormationAgenda?.();
     if(set.has("trainingThemes"))window.crmRenderSynthesisThemes?.();
     if(set.has("trainingHistory")){window.crmRefreshTrainingHistoryProfile?.();window.crmRenderFormationAgenda?.();}
