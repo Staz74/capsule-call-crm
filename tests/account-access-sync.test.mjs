@@ -14,6 +14,7 @@ function fixture({ role = "rh", credential = null, serverRole = role, serverCred
       rpc: async () => { events.push("rpc"); return { data: access }; },
       auth: { signOut: async () => events.push("signout") }
     },
+    window: { refreshAppPermissions: () => {} },
     localStorage: { getItem: key => storage.get(key) },
     storedOriginal: { call: (_, key, value) => storage.set(key, value) },
     applyPermissions: role => events.push("apply:" + role),
