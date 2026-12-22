@@ -266,3 +266,72 @@ revoke all on function public.crm_recruitment_edit_campaign(uuid,jsonb),
  public.crm_recruitment_save_interview(uuid,uuid,jsonb),public.crm_recruitment_interview_status(uuid,text) from public,anon;
 grant execute on function public.crm_recruitment_edit_campaign(uuid,jsonb),
  public.crm_recruitment_save_interview(uuid,uuid,jsonb),public.crm_recruitment_interview_status(uuid,text) to authenticated;
+
+-- Transfert atomique vers le parcours existant. Les droits candidats restent requis.
+create function public.crm_recruitment_handoff(p_id uuid)
+returns bigint language plpgsql security definer set search_path='' as $$
+declare c public.crm_recruitment_candidates; active_rows jsonb; archived_rows jsonb;
+ existing jsonb; linked jsonb; row_data jsonb; legacy_id bigint; role_name text;
+begin
+ role_name:=((select auth.jwt())->'app_metadata'->>'role');
+ if not public.crm_recruitment_can_manage()
+   or not coalesce(public.crm_role_can_write_state(role_name,'candidates'),false)
+   or not coalesce(public.crm_role_can_read_state(role_name,'archivedCandidates'),false)
+ then raise exception 'not_allowed'; end if;
+ select * into c from public.crm_recruitment_candidates where id=p_id for update;
+ if not found or c.status<>'retained' then raise exception 'candidate_not_retained'; end if;
+ -- Les deux lignes sont verrouillées avant la vérification des identifiants.
+ perform 1 from public.crm_state where state_key in ('archivedCandidates','candidates')
+   order by state_key for update;
+ select payload into active_rows from public.crm_state where state_key='candidates';
+ select payload into archived_rows from public.crm_state where state_key='archivedCandidates';
+ if jsonb_typeof(active_rows) is distinct from 'array' or jsonb_typeof(archived_rows) is distinct from 'array'
+ then raise exception 'candidate_state_unavailable'; end if;
+ if exists(select 1 from jsonb_array_elements(archived_rows) x
+   where x->>'sourceCandidateId'=p_id::text or (c.legacy_candidate_id is not null and x->>'id'=c.legacy_candidate_id::text))
+ then raise exception 'candidate_archived'; end if;
+ if (select count(*) from jsonb_array_elements(active_rows) x where x->>'sourceCandidateId'=p_id::text)>1
+ then raise exception 'candidate_link_conflict'; end if;
+ select x into existing from jsonb_array_elements(active_rows) x where x->>'sourceCandidateId'=p_id::text;
+ if c.legacy_candidate_id is not null then
+  select x into linked from jsonb_array_elements(active_rows) x where x->>'id'=c.legacy_candidate_id::text;
+  if linked is null or (nullif(linked->>'sourceCandidateId','') is not null and linked->>'sourceCandidateId'<>p_id::text)
+    or (existing is not null and existing->>'id'<>c.legacy_candidate_id::text)
+  then raise exception 'candidate_link_conflict'; end if;
+  existing:=linked;
+ end if;
+ if existing is not null then
+  if coalesce(existing->>'id','') !~ '^[0-9]{1,15}$' then raise exception 'invalid_legacy_id'; end if;
+  legacy_id:=(existing->>'id')::bigint;
+  if (select count(*) from jsonb_array_elements(active_rows) x where x->>'id'=legacy_id::text)<>1
+    or exists(select 1 from jsonb_array_elements(archived_rows) x where x->>'id'=legacy_id::text)
+  then raise exception 'candidate_link_conflict'; end if;
+  row_data:=existing||jsonb_build_object('sourceCandidateId',p_id);
+  if coalesce(existing->>'occupation','')='' and c.occupation is not null then
+   row_data:=row_data||jsonb_build_object('occupation',c.occupation);
+  end if;
+  if row_data is distinct from existing then
+   select jsonb_agg(case when x->>'id'=legacy_id::text then row_data else x end order by n)
+    into active_rows from jsonb_array_elements(active_rows) with ordinality a(x,n);
+  end if;
+ else
+  select greatest(floor(extract(epoch from clock_timestamp())*1000)::bigint,
+    coalesce(max(case when x->>'id' ~ '^[0-9]{1,15}$' then (x->>'id')::bigint end),0)+1)
+   into legacy_id from jsonb_array_elements(active_rows||archived_rows) x;
+  if legacy_id>=9007199254740991 then raise exception 'invalid_legacy_id'; end if;
+  row_data:=jsonb_build_object('id',legacy_id,'sourceCandidateId',p_id,
+   'name',btrim(concat_ws(' ',nullif(c.last_name,''),nullif(c.first_name,''))),
+   'lastName',c.last_name,'firstName',c.first_name,'email',c.email,'phone',c.phone,
+   'whatsapp','','plannedDate',(now() at time zone 'Europe/Zurich')::date,
+   'discordJoined','Non renseigné','manager','À attribuer','status','En attente',
+   'initials',upper(left(coalesce(nullif(c.last_name,''),' '),1)||left(coalesce(nullif(c.first_name,''),' '),1)),
+   'color','#40383A','notes',c.notes,'occupation',c.occupation,'role',c.job_title,'createdAt',now());
+  active_rows:=jsonb_build_array(row_data)||active_rows;
+ end if;
+ update public.crm_state set payload=active_rows,updated_at=now(),updated_by=(select auth.uid())
+ where state_key='candidates';
+ update public.crm_recruitment_candidates set legacy_candidate_id=legacy_id,updated_at=now() where id=p_id;
+ return legacy_id;
+end $$;
+revoke all on function public.crm_recruitment_handoff(uuid) from public,anon;
+grant execute on function public.crm_recruitment_handoff(uuid) to authenticated;
