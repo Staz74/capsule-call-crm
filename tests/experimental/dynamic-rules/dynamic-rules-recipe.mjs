@@ -105,6 +105,7 @@ try{
  const all=structuredClone(restored);
  for(const k of kinds){all.required[k]=true;all.required[k+'Days']=[today.w]}
  await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(all)]);
+ assert.equal((await read('tasks')).filter(t=>kinds.some(k=>t.id==='auto:'+k+':'+today.d)&&t.status==='À faire').length,5);
  let reportsTasks=(await read('tasks',other)).filter(t=>kinds.some(k=>t.id==='auto:'+k+':'+today.d));
  assert.equal(reportsTasks.length,5);
  const off=structuredClone(all);for(const k of kinds)off.required[k]=false;
