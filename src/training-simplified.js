@@ -426,7 +426,7 @@
       let profileId=null,profileTab="info";
       const historyProfile=(id,tab)=>{
         document.querySelector("#ccProfileTrainingHistory")?.remove();
-        if(tab!=="quality")return;
+        if(!allowed()||tab!=="quality")return;
         const host=$("#profileContent");if(!host)return;
         const records=(state().trainingHistory||[]).filter(h=>h.employeeId!=null&&String(h.employeeId)===String(id));
         if(!records.length)return;
