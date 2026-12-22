@@ -73,7 +73,7 @@ language plpgsql security definer set search_path='' as $$
 declare
   today date:=(now() at time zone 'Europe/Zurich')::date;
   employees jsonb; archived jsonb; rules jsonb; tasks jsonb; history jsonb; reports jsonb; evidence jsonb;
-  changes jsonb:='{}'; result jsonb; t jsonb; expected boolean; changed integer:=0; next_task jsonb;
+  task_history jsonb; history_changed boolean:=false; changes jsonb:='{}'; result jsonb; t jsonb; expected boolean; changed integer:=0; next_task jsonb;
 begin
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('capsule_daily_schedule',0));
   select payload into tasks from public.crm_state where state_key='tasks' for update;
@@ -83,7 +83,7 @@ begin
   select payload into history from public.crm_state where state_key='qualityHistory';
   if jsonb_typeof(tasks) is distinct from 'array' or jsonb_typeof(history) is distinct from 'array' then return 0; end if;
   -- Les historiques de coaching sont également nécessaires avant toute annulation.
-  declare coaching jsonb; task_history jsonb;
+  declare coaching jsonb;
   begin
     select payload into coaching from public.crm_state where state_key='coachingHistory';
     select payload into task_history from public.crm_state where state_key='taskHistory';
@@ -93,42 +93,44 @@ begin
     history:=public.crm_schedule_recent(history,today);
     coaching:=public.crm_schedule_recent(coaching,today);
     reports:=public.crm_schedule_recent(reports,today);
-    select coalesce(jsonb_agg(h),'[]'::jsonb) into task_history from jsonb_array_elements(task_history) h
-      where left(h->>'completedOn',10)>=today::text or left(h->>'date',10)>=today::text
-        or substring(h->>'taskId' from '[0-9]{4}-[0-9]{2}-[0-9]{2}')>=today::text
-        or substring(h->>'qualityTaskId' from '[0-9]{4}-[0-9]{2}-[0-9]{2}')>=today::text;
     for t in select value from jsonb_array_elements(tasks)
       where left(value->>'due',10)>=today::text and coalesce(value->>'id','') ~ '^auto:(listen|coach|dailyReport|morning|evening|trainingMeeting|urgentMeeting):' loop
       next_task:=t;
       if (coalesce(t->>'id','') ~ '^auto:(listen|coach):[^:]+:[0-9]{4}-[0-9]{2}-[0-9]{2}:[0-9]{1,2}$'
         or coalesce(t->>'id','') ~ '^auto:(dailyReport|morning|evening|trainingMeeting|urgentMeeting):[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        and left(t->>'due',10)>=today::text and (t->>'assignedRole'='chef_plateau'
-          or (t->>'source'='Contrôle' and t->>'action'=split_part(t->>'id',':',2)
-            and split_part(t->>'id',':',2) in ('dailyReport','morning','evening','trainingMeeting','urgentMeeting')))
-        and (normalize(coalesce(t->>'status',''),NFC) in ('À faire','A faire')
-          or (normalize(coalesce(t->>'status',''),NFC)='Annulée' and t->>'cancelled_reason'='schedule_review_confirmed'))
-        and not exists(select 1 from unnest(array['startedAt','startedOn','startedBy','completedAt','completedOn','completedBy']) k where coalesce(t->>k,'')<>'')
-        and coalesce(t->'qualityObservationIds','[]'::jsonb)='[]'::jsonb
-        and coalesce(t->>'reopenedAt',t->>'reopened_at','')=''
-        and not exists(select 1 from jsonb_array_elements(history||coaching||task_history) h
-          where h->>'taskId'=t->>'id' or h->>'qualityTaskId'=t->>'id' or h->>'id'=t->>'id'
-            or (h->>'employeeId'=t->>'employeeId' and left(h->>'date',10)=left(t->>'due',10))
-            or (nullif(t->>'employee','') is not null and h->>'employee'=t->>'employee' and left(h->>'date',10)=left(t->>'due',10)))
+        and (t->>'assignedRole'='chef_plateau' or (t->>'source'='Contrôle' and t->>'action'=split_part(t->>'id',':',2)))
+        and normalize(coalesce(t->>'status',''),NFC) in ('À faire','A faire','En cours','Annulée')
       then
         expected:=public.crm_daily_schedule_expected(t,employees,archived,rules);
         evidence:=public.crm_daily_source_record(t,employees,archived,history,coaching,reports);
-        if evidence is not null and (normalize(t->>'status',NFC) in ('À faire','A faire')
-          or (t->>'cancelled_reason'='schedule_review_confirmed' and expected is true)) then
-          next_task:=t||jsonb_build_object('status','Terminée','completedOn',left(t->>'due',10),'completionSourceKind','record',
-            'completionSourceId',evidence->'id');
-          if t->>'cancelled_reason'='schedule_review_confirmed' then
-            next_task:=(next_task-'cancelled_reason'-'cancelledAt')||jsonb_build_object(
-              'previous_cancelled_reason',t->'cancelled_reason','previous_cancelled_at',t->'cancelledAt');
+        if evidence is not null and normalize(coalesce(t->>'status',''),NFC) in ('À faire','A faire','En cours') then
+          if split_part(t->>'id',':',2)='listen' and not exists(
+            select 1 from jsonb_array_elements(task_history) h
+            where h->>'taskId'=t->>'id' and coalesce(h->>'completedAt','')<>''
+          ) then
+            next_task:=t||jsonb_build_object('status','En cours','qualityObservationIds',
+              (select coalesce(jsonb_agg(distinct v),'[]'::jsonb) from (
+                select v from jsonb_array_elements(coalesce(t->'qualityObservationIds','[]')) v
+                union all select evidence->'id') ids));
+          else
+            next_task:=t||jsonb_build_object('status','Terminée','completedOn',left(t->>'due',10),'completionSourceKind','record','completionSourceId',evidence->'id');
+            if evidence->>'createdAt' is not null then next_task:=next_task||jsonb_build_object('completedAt',evidence->>'createdAt'); end if;
+            if not exists(select 1 from jsonb_array_elements(task_history) h where h->>'taskId'=t->>'id' and coalesce(h->>'completedAt','')<>'') then
+              task_history:=task_history||jsonb_build_array(jsonb_build_object(
+                'id','auto-completion:'||(t->>'id'),'taskId',t->>'id','title',t->>'title',
+                'owner',t->>'owner','source',t->>'source','employee',t->>'employee','employeeId',t->'employeeId',
+                'completedAt',now(),'completedOn',left(t->>'due',10),'summary','Enregistrement lié réalisé.',
+                'details',jsonb_build_object('sourceId',evidence->'id')));
+              history_changed:=true;
+            end if;
           end if;
-          if evidence->>'createdAt' is not null then next_task:=next_task||jsonb_build_object('completedAt',evidence->'createdAt'); end if;
-        elsif expected is false and normalize(t->>'status',NFC) in ('À faire','A faire') then
+        elsif expected is false and normalize(t->>'status',NFC) in ('À faire','A faire')
+          and coalesce(t->'qualityObservationIds','[]'::jsonb)='[]'::jsonb
+          and not exists(select 1 from unnest(array['startedAt','startedOn','startedBy','completedAt','completedOn','completedBy','reopenedAt']) k where coalesce(t->>k,'')<>'')
+          and not exists(select 1 from jsonb_array_elements(task_history) h where h->>'taskId'=t->>'id')
+        then
           next_task:=t||jsonb_build_object('status','Annulée','cancelled_reason','schedule_review_confirmed','cancelledAt',now());
-        elsif expected is true and t->>'cancelled_reason'='schedule_review_confirmed' then
+        elsif expected is true and t->>'status'='Annulée' and t->>'cancelled_reason'='schedule_review_confirmed' then
           next_task:=(t-'cancelled_reason'-'cancelledAt')||jsonb_build_object(
             'status','À faire','previous_cancelled_reason',t->'cancelled_reason',
             'previous_cancelled_at',t->'cancelledAt','restoredAt',now());
@@ -143,6 +145,9 @@ begin
     select jsonb_agg(coalesce(changes->(value->>'id'),value) order by ordinality) into result
       from jsonb_array_elements(tasks) with ordinality;
     update public.crm_state set payload=result,updated_at=now(),updated_by=null where state_key='tasks';
+  end if;
+  if history_changed then
+    update public.crm_state set payload=task_history,updated_at=now(),updated_by=null where state_key='taskHistory';
   end if;
   return changed;
 end $$;
@@ -241,3 +246,14 @@ execute function public.crm_schedule_source_changed();
 revoke all on function public.crm_daily_schedule_expected(jsonb,jsonb,jsonb,jsonb),
  public.crm_reconcile_daily_schedule(),public.crm_guard_schedule_resurrection(),public.crm_schedule_source_changed(),public.crm_validate_schedule_rules()
  from public,anon,authenticated;
+
+create function public.crm_schedule_journal_changed() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  if old.payload is distinct from new.payload then perform public.crm_generate_daily_tasks(); end if;
+  return new;
+end $$;
+create trigger crm_schedule_journal_changed after update of payload on public.crm_state
+for each row when(new.state_key='taskHistory' and old.payload is distinct from new.payload)
+execute function public.crm_schedule_journal_changed();
+revoke all on function public.crm_schedule_journal_changed() from public,anon,authenticated;
