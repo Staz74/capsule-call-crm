@@ -1,27 +1,28 @@
 # Recette isolée des règles quotidiennes
 
-Branche de revue uniquement. Les fichiers SQL de ce dossier sont des prototypes et ne doivent pas être appliqués automatiquement. Aucun accès Supabase n’est requis par les tests.
+Branche de revue uniquement. Les SQL de ce dossier sont des prototypes, hors migrations automatiques. Ne pas les appliquer en production sans revue et autorisation explicite.
 
-## PostgreSQL
+## PostgreSQL et navigateur
 
-Node.js, PostgreSQL 17 (binaires initdb et pg_ctl) et le module Node pg sont nécessaires. Définir PG_BIN vers le dossier bin et PG_MODULE vers l’URL file: du point d’entrée de pg, puis lancer depuis la racine :
+Node.js, PostgreSQL 17 (initdb et pg_ctl), le module Node pg et Chrome/Chromium sont nécessaires. Définir PG_BIN vers le dossier bin, PG_MODULE vers l’URL file: du point d’entrée de pg, CHROME_BIN vers le navigateur.
 
 ```sh
 node tests/experimental/dynamic-rules/dynamic-rules-recipe.mjs
-```
-
-Le script crée un cluster temporaire sur 127.0.0.1, utilise des données fictives et le ferme à la fin. Il teste la modification du calendrier, les archives, les anciens onglets, les historiques et la récupération réservée.
-
-## Navigateur
-
-Définir CHROME_BIN vers Chrome ou Chromium, puis lancer :
-
-```sh
 node tests/experimental/dynamic-rules/dynamic-rules-browser.mjs
 ```
 
-Le navigateur ouvre deux contextes isolés sur un serveur local simulé et utilise les composants du front de la branche. Cette recette ne valide pas une authentification Supabase réelle ni le déploiement.
+Le navigateur utilise les composants de la branche dans deux contextes isolés et un serveur simulé. Le test SQL utilise un cluster temporaire sur 127.0.0.1 et des données fictives.
 
-## Mise en service
+## API réelle locale
 
-Une revue indépendante et un accord explicite sont nécessaires. Vérifier les définitions et droits actuels, sauvegarder les définitions, préparer un retour ciblé, vérifier le schéma privé et tester les conflits et le coût des déclencheurs avant toute migration. Ne pas modifier les réglages réels ni les historiques pendant la recette.
+Définir aussi POSTGREST_BIN vers PostgREST 14. Sous Windows, ajouter les bibliothèques PostgreSQL au PATH si nécessaire.
+
+```sh
+node tests/experimental/dynamic-rules/dynamic-rules-api.mjs
+```
+
+Le script démarre PostgreSQL et PostgREST sur 127.0.0.1. Il reproduit les politiques et gardes existants avec des identités fictives, teste les refus et les sessions concurrentes, puis ferme les processus. BENCHMARK=1 ajoute 100 collaborateurs, 5 000 tâches historiques et 10 000 observations anciennes. La mesure locale ne prédit pas le coût en production.
+
+## Avant livraison
+
+Comparer les définitions, propriétaires, ACL, politiques et déclencheurs en ligne aux références. Vérifier la compatibilité des anciens clients et l’exposition des schémas privés. Le garde d’archivage existant est conservé avec retrait du verrou partagé sur les archives pour éviter l’inversion tâches/archives. Les sources et tâches restent traitées dans une transaction. Préparer une sauvegarde et un retour ciblé des définitions et du front. Déployer le serveur avant le front uniquement après accord. Aucune réconciliation de données réelles n’est incluse dans cette recette.
