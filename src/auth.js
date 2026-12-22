@@ -1109,9 +1109,7 @@
     if (currentProfile?.role && currentProfile.role !== "admin") {
       const { data: roleAccess, error: roleAccessError } = await client.rpc("crm_my_role_access");
       if (roleAccessError) throw roleAccessError;
-      const safeAccess = roleAccess && typeof roleAccess === "object" ? roleAccess : {};
-      appliedRoleAccess = JSON.stringify(safeAccess);
-      storedOriginal.call(localStorage, "capsule_appPermissions", appliedRoleAccess);
+      storeOwnRoleAccess(roleAccess, currentProfile.role);
     }
     // A cached projection belongs to one account and its current permissions.
     // The shared browser storage may have been used by a different account.
@@ -1191,6 +1189,9 @@
     const linkedBrokerlinkEmails = new Set(crmEmployees.map((employee) => String(employee.brokerlinkEmail || employee.brokerlink_email || "").trim().toLowerCase()).filter(Boolean));
     for (const key of dataKeys) {
       if (key === "kpiRows") continue;
+      // The server projection is account-specific. Never replace it with the
+      // global permissions object retained by an older page instance.
+      if (key === "appPermissions" && currentProfile?.role !== "admin") continue;
       if (remote.has(key)) {
         let localPayload = remote.get(key);
         if (key === "kpiRows" && Array.isArray(localPayload)) {
@@ -2121,6 +2122,14 @@
   }
 
   let accountAccessFlight = null, appliedRoleAccess = null;
+  function storeOwnRoleAccess(access, role) {
+    if (!Array.isArray(access?.moduleAccess?.[role])) throw new Error("Autorisations du compte indisponibles.");
+    const raw = JSON.stringify(access);
+    appliedRoleAccess = raw;
+    storedOriginal.call(localStorage, "capsule_appPermissions", raw);
+    window.refreshAppPermissions?.();
+    return raw;
+  }
   async function refreshMyAccountAccess() {
     const userId = currentUser?.id, profile = currentProfile;
     if (!userId || !profile || !cloudReady) return false;
@@ -2140,11 +2149,10 @@
       const result = await client.rpc("crm_my_role_access");
       if (result.error) throw result.error;
       if (currentUser?.id !== userId) return false;
-      const access = result.data && typeof result.data === "object" ? result.data : {};
+      const access = result.data;
       const raw = JSON.stringify(access);
-      if (appliedRoleAccess === raw) return false;
-      appliedRoleAccess = raw;
-      storedOriginal.call(localStorage, "capsule_appPermissions", raw);
+      if (appliedRoleAccess === raw && localStorage.getItem("capsule_appPermissions") === raw) return false;
+      storeOwnRoleAccess(access, profile.role);
       applyPermissions(profile.role);
       scheduleRemoteStateRefresh("*");
       return true;
@@ -3764,3 +3772,4 @@ function setupTaskBoardEnhancements() {
     } else void checkBootstrapStatus();
   });
 })();
+
