@@ -318,16 +318,66 @@
   const initial = (name) => String(name || "U").trim().split(/\s+/).map((x) => x[0] || "").join("").slice(0,2).toUpperCase();
   const setSync = (label, failed = false) => {
     const el = $("crmSyncStatus"); if (!el) return;
+    if (!failed && label === "Synchronisé" && Object.values(readPendingCloudWrites()).some(entry => entry?.conflict)) {
+      label = "Conflit de modification · sauvegarde en attente"; failed = true;
+    }
     el.textContent = label; el.classList.toggle("sync-error", failed); el.classList.toggle("sync-ok", !failed);
   };
   const pendingWritesStorageKey = "capsule__pendingCloudWrites";
+  const pendingOwner = () => String(currentUser?.id || pendingSessionUserId || "");
+  const pendingAccountKey = owner => pendingWritesStorageKey + ":" + encodeURIComponent(owner);
+  const conflictPrefix = owner => "capsule__cloudConflict:" + encodeURIComponent(owner) + ":";
+  function isBusinessCloudConflict(error) {
+    return error?.code === "PT409" || (error?.code === "40001" &&
+      ["Champ modifié simultanément","Fiche déjà modifiée","Fiche archivée ou supprimée depuis la modification",
+       "Utiliser la transition d’archive","Cette fiche est archivée. Restaurez-la depuis les archives."].includes(error.message));
+  }
+  function recordCloudConflict(key, base, payload, userId, deleted = false, draft = false) {
+    if (!userId) return false;
+    try {
+      const id = globalThis.crypto?.randomUUID?.() || Date.now() + "-" + Math.random().toString(36).slice(2);
+      const entry = { key, base: base ?? null, payload: deleted ? null : payload, deleted, draft, userId: String(userId), updatedAt: new Date().toISOString(), id };
+      storedOriginal.call(localStorage, conflictPrefix(String(userId)) + id, JSON.stringify(entry));
+      return true;
+    } catch (error) { console.error("Conservation du conflit impossible:", error); return false; }
+  }
+  function preserveCloudConflict(key, base, payload, userId, deleted = false) {
+    const pending = readPendingCloudWrites()[key];
+    if (!recordCloudConflict(key, base, payload, userId, deleted)) return false;
+    if (pending?.userId === String(userId) && !pending.conflict &&
+        (!sameCloudPayload(pending.payload, payload) || Boolean(pending.deleted) !== deleted)) {
+      return recordCloudConflict(key, pending.base, pending.payload, userId, Boolean(pending.deleted), true);
+    }
+    return true;
+  }
   const readPendingCloudWrites = () => {
-    try { return JSON.parse(localStorage.getItem(pendingWritesStorageKey) || "{}") || {}; }
-    catch { return {}; }
+    const owner = pendingOwner(); if (!owner) return {};
+    try {
+      const scoped = localStorage.getItem(pendingAccountKey(owner));
+      const raw = JSON.parse(scoped ?? localStorage.getItem(pendingWritesStorageKey) ?? "{}") || {};
+      const writes = Object.fromEntries(Object.entries(raw).filter(([, entry]) => entry?.userId === owner));
+      const prefix = conflictPrefix(owner), conflicts = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key?.startsWith(prefix)) conflicts.push(JSON.parse(localStorage.getItem(key)));
+      }
+      conflicts.sort((a,b) => Number(Boolean(a.draft))-Number(Boolean(b.draft)) || a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
+      const grouped = new Map();
+      for (const entry of conflicts) {
+        if (!grouped.has(entry.key)) grouped.set(entry.key, []);
+        grouped.get(entry.key).push(entry);
+      }
+      for (const [key, entries] of grouped) {
+        const first = entries[0];
+        writes[key] = { ...first, conflict: true, drafts: entries.slice(1) };
+      }
+      return writes;
+    } catch (error) { console.error("Lecture des modifications en attente impossible:", error); throw error; }
   };
   const persistPendingCloudWrites = (writes) => {
     try {
-      storedOriginal.call(localStorage, pendingWritesStorageKey, JSON.stringify(writes));
+      const owner = pendingOwner(); if (!owner) return false;
+      storedOriginal.call(localStorage, pendingAccountKey(owner), JSON.stringify(writes));
       return true;
     } catch (error) {
       console.error("Impossible de préserver les modifications en attente:", error);
@@ -335,8 +385,9 @@
     }
   };
   function rememberPendingCloudWrite(key, base, payload, userId, deleted = false) {
-    if (!userId || key === "kpiRows" || !isCloudStateKey(key)) return false;
+    if (!userId || pendingOwner() !== String(userId) || key === "kpiRows" || !isCloudStateKey(key)) return false;
     const writes = readPendingCloudWrites(), prior = writes[key];
+    if (prior?.conflict) return recordCloudConflict(key, base, payload, userId, deleted);
     writes[key] = {
       userId: String(userId),
       base: prior?.userId === String(userId) ? prior.base : (base ?? null),
@@ -348,7 +399,7 @@
   }
   function clearPendingCloudWrite(key, userId, expectedPayload) {
     const writes = readPendingCloudWrites(), pending = writes[key];
-    if (!pending || (userId && pending.userId !== String(userId))) return;
+    if (!pending || pending.conflict || (userId && pending.userId !== String(userId))) return;
     if (arguments.length > 2 && !sameCloudPayload(pending.payload, expectedPayload)) return;
     delete writes[key];
     persistPendingCloudWrites(writes);
@@ -394,6 +445,7 @@
   });
 
   async function replayPendingCloudWrites(remote) {
+    const owner = pendingOwner();
     const writes = readPendingCloudWrites();
     let allRestored = true;
     for (const [key, entry] of Object.entries(writes)) {
@@ -403,7 +455,9 @@
         if (!persistPendingCloudWrites(writes)) throw new Error("Les anciennes préférences locales ne peuvent pas être nettoyées.");
         continue;
       }
+      if (entry.conflict) { allRestored = false; continue; }
       try {
+        if (pendingOwner() !== owner) throw new Error("Le compte connecté a changé.");
         if (entry.deleted) {
           const { error } = await client.from("crm_state").delete().eq("state_key", key);
           if (error) throw error;
@@ -412,6 +466,7 @@
         } else {
           const { data, error } = await mergeStateRequest(key, entry.base ?? null, entry.payload);
           if (error) throw error;
+          if (pendingOwner() !== owner) throw new Error("Le compte connecté a changé.");
           const merged = data ?? entry.payload;
           remote.set(key, merged);
           cloudBase.set(key, merged);
@@ -421,6 +476,13 @@
       } catch (error) {
         if (Number(error?.status) === 401) throw error;
         allRestored = false;
+        if (isBusinessCloudConflict(error)) {
+          if (!preserveCloudConflict(key, entry.base, entry.payload, entry.userId, entry.deleted)) {
+            writes[key] = { ...entry, conflict: true };
+            persistPendingCloudWrites(writes);
+          }
+          window.toast?.("Une modification en attente est en conflit. Elle est conservée sur cet appareil et nécessite une vérification.");
+        }
         console.error("Une modification reste en attente de synchronisation:", key, error);
       }
     }
@@ -449,9 +511,16 @@
         return;
       }
       const previousPayload = queuedBase === undefined ? cloudBase.get(key) : queuedBase;
+      const blocked = readPendingCloudWrites()[key];
+      if (blocked?.conflict) {
+        recordCloudConflict(key, previousPayload, payload, pendingUserId, false, true);
+        throw { code: "PT409", message: "Une modification précédente nécessite une vérification." };
+      }
       const { data: mergeResult, error } = await mergeStateRequest(key, previousPayload ?? null, payload, true);
       if (error) {
-        pendingSaved = rememberPendingCloudWrite(key, previousPayload, payload, pendingUserId);
+        pendingSaved = isBusinessCloudConflict(error)
+          ? preserveCloudConflict(key, previousPayload, payload, pendingUserId)
+          : rememberPendingCloudWrite(key, previousPayload, payload, pendingUserId);
         throw error;
       }
       const compactAck = mergeResult?.__capsule_crm_merge_ack === "v1";
@@ -499,7 +568,7 @@
     queues.set(key, next);
     next.catch((error) => {
       console.error("CRM cloud save:", key, error);
-      if (error?.code === "40001") {
+      if (isBusinessCloudConflict(error)) {
         setSync("Conflit de modification · sauvegarde en attente", true);
         window.toast?.("Cette fiche a été modifiée ailleurs. Ta modification reste en attente ; vérifie les versions avant de quitter.");
       } else setSync("Erreur de synchronisation", true);
@@ -569,6 +638,11 @@
     const queued = cloudSaveQueued.get(key);
     const pending = readPendingCloudWrites()[key];
     const hasPendingForUser = pending?.userId === userId;
+    if (hasPendingForUser && pending.conflict) {
+      const saved = recordCloudConflict(key, cloudBase.get(key) ?? null, payload, userId, false, true);
+      setSync(saved ? "Conflit de modification · sauvegarde en attente" : "Erreur de conservation", true);
+      return Promise.resolve(false);
+    }
     const latestKnown = queued?.userId === userId ? queued.payload : hasPendingForUser ? pending.payload : cloudBase.get(key);
     if (sameCloudPayload(payload, latestKnown)) return Promise.resolve(true);
     if (!cloudSaveRunning.has(key) && sameCloudPayload(payload, cloudBase.get(key))) {
@@ -595,9 +669,18 @@
       return Promise.resolve(false);
     }
     const pendingUserId = currentUser?.id || pendingSessionUserId || null;
+    if (readPendingCloudWrites()[key]?.conflict) {
+      const saved = recordCloudConflict(key, cloudBase.get(key) ?? null, null, pendingUserId, true, true);
+      setSync(saved ? "Conflit de modification · sauvegarde en attente" : "Erreur de conservation", true);
+      return Promise.resolve(false);
+    }
     let pendingSaved = false;
     const prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(async () => {
+      if (readPendingCloudWrites()[key]?.conflict) {
+        recordCloudConflict(key, cloudBase.get(key) ?? null, null, pendingUserId, true, true);
+        throw { code: "PT409", message: "Une modification précédente nécessite une vérification." };
+      }
       if (!currentUser || !cloudReady) {
         if (pendingUserId) {
           pendingSaved = rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, null, pendingUserId, true);
@@ -1666,7 +1749,7 @@
       if(applied.length){renderRemoteStateChanges(applied);setSync("Synchronisé");}
     } catch (error) {
       console.warn("CRM remote refresh:", error);
-      if (error?.code === "40001") {
+      if (isBusinessCloudConflict(error)) {
         setSync("Conflit de modification · sauvegarde en attente", true);
         for (const key of refreshKeys) liveCollaboratorRefreshKeys.add(key);
         return;
@@ -1686,12 +1769,13 @@
       p_employee_id: String(id), p_action: action, p_related: related
     });
     if (error) throw error;
-    if (!Array.isArray(data?.employees) || !Array.isArray(data?.archivedEmployees)) throw new Error("Réponse de synchronisation invalide.");
+    if (!Array.isArray(data?.employees) || !(data.archivedEmployees === null || Array.isArray(data.archivedEmployees))) throw new Error("Réponse de synchronisation invalide.");
     for (const key of ["employees", "archivedEmployees"]) {
+      if (!Array.isArray(data[key])) continue;
       applyRemotePayloadToMemory(key, data[key]);
       cloudBase.set(key, data[key]);
     }
-    renderRemoteStateChanges(["employees", "archivedEmployees"]);
+    renderRemoteStateChanges(["employees", ...(Array.isArray(data.archivedEmployees) ? ["archivedEmployees"] : [])]);
     setSync("Synchronisé");
     return data;
   };
