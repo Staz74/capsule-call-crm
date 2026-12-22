@@ -24,7 +24,13 @@ create table public.crm_recruitment_campaigns(
  applications_counter_version bigint default 0,applications_last_observed_at timestamptz,applications_last_observed_by uuid
 );
 grant select on public.crm_recruitment_campaigns to authenticated;
-create table public.crm_recruitment_candidates(id uuid primary key default gen_random_uuid(),status text not null,updated_at timestamptz default now());
+create function public.crm_role_can_write_state(r text,k text) returns boolean language sql stable as $fn$select r in ('admin','rh','imperator') and k='candidates'$fn$;
+create function public.crm_role_can_read_state(r text,k text) returns boolean language sql stable as $fn$select r in ('admin','rh','imperator') and k='archivedCandidates'$fn$;
+create table public.crm_state(state_key text primary key,payload jsonb,updated_at timestamptz,updated_by uuid);
+insert into public.crm_state(state_key,payload) values ('candidates','[]'),('archivedCandidates','[]');
+create table public.crm_recruitment_candidates(id uuid primary key default gen_random_uuid(),status text not null,updated_at timestamptz default now(),
+ legacy_candidate_id bigint unique,first_name text default 'Test',last_name text default 'Recette',email text default '',phone text default '',
+ occupation text default 'teleprospection',notes text default '',job_title text default 'Téléprospection');
 create table public.crm_recruitment_interviews(id uuid primary key default gen_random_uuid(),candidate_id uuid references public.crm_recruitment_candidates(id),
  starts_at timestamptz,duration_minutes integer,status text default 'scheduled',meet_url text default '',participants text default '',notes text default '',
  time_zone text default 'UTC',candidate_time_zone text default '',created_by uuid,updated_at timestamptz default now());
@@ -100,6 +106,16 @@ assert.equal((await q("select status from crm_recruitment_candidates where id=$1
 await q("select crm_recruitment_save_interview($1,$2,$3::jsonb)",[interview,candidate,JSON.stringify({starts_at:new Date().toISOString(),duration_minutes:60})]);
 await q("select crm_recruitment_interview_status($1,'completed')",[interview]);
 assert.equal((await q("select status from crm_recruitment_candidates where id=$1",[candidate]))[0].status,"interview_done");
+await exec("reset role");
+await q("update crm_recruitment_candidates set status='retained' where id=$1",[candidate]);
+await exec("set role authenticated");
+const handoff=(await q("select crm_recruitment_handoff($1) id",[candidate]))[0].id;
+assert.equal((await q("select crm_recruitment_handoff($1) id",[candidate]))[0].id,handoff);
+await exec("reset role");
+assert.equal((await q("select jsonb_array_length(payload) n from crm_state where state_key='candidates'"))[0].n,1);
+await q("update crm_state set payload=(select payload from crm_state where state_key='candidates') where state_key='archivedCandidates'");
+await exec("set role authenticated");
+await assert.rejects(()=>q("select crm_recruitment_handoff($1)",[candidate]),/candidate_archived/);
 await exec("select set_config('test.role','employee',false)");
 await assert.rejects(()=>q("select crm_recruitment_interview_status($1,'cancelled')",[interview]),/not_allowed/);
 await assert.rejects(()=>q("select crm_recruitment_edit_campaign($1,'{}')",[activeAd]),/not_allowed/);
