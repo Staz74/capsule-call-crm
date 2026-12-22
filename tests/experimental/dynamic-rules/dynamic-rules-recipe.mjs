@@ -76,6 +76,19 @@ try{
  assert.equal(new Set(reopened.map(t=>t.id)).size,reopened.length);
  await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(restored)]);
  assert.deepEqual(await read('tasks'),reopened);
+ // Archivage : les obligations ouvertes sont annulées dans la même transaction.
+ const departing=Array.from({length:4},(_,i)=>({id:String(101+i),name:'Départ '+i,status:'Autonome',manager:'Fixture'}));
+ const archiveTasks=departing.flatMap(e=>['listen','coach'].map(kind=>({id:'auto:'+kind+':'+e.id+':'+today.d+':1',employeeId:e.id,employee:e.name,due:today.d,status:'À faire',assignedRole:'chef_plateau'})));
+ const beforeArchive=await read('tasks');
+ await q("update crm_state set payload=payload||$1::jsonb where state_key='employees'",[JSON.stringify(departing)]);
+ await q("update crm_state set payload=payload||$1::jsonb where state_key='tasks'",[JSON.stringify(archiveTasks)]);
+ await q("update crm_state set payload=$1 where state_key='archivedEmployees'",[JSON.stringify(departing)]);
+ const afterArchive=await read('tasks',other);
+ for(const t of archiveTasks)assert.equal(afterArchive.find(x=>x.id===t.id).status,'Annulée');
+ for(const t of beforeArchive)assert.deepEqual(afterArchive.find(x=>x.id===t.id),t);
+ const replayArchive=afterArchive.map(t=>archiveTasks.find(x=>x.id===t.id)||t);
+ await assert.rejects(q("update crm_state set payload=$1 where state_key='tasks'",[JSON.stringify(replayArchive)]),e=>e.code==='PT409');
+ assert.deepEqual(await read('tasks',other),afterArchive);
  // Vérifier la compatibilité des deux gardes avec la récupération réservée.
  await q(await readFile(path.join(dir,'anna-recovery-prototype.sql'),'utf8'));
  const beforeRecovery={id:'auto:listen:1:'+today.d+':8',employeeId:'1',due:today.d,status:'À faire',assignedRole:'chef_plateau'};
