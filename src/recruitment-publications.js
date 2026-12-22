@@ -149,7 +149,7 @@
       const b=e.target.closest("[data-pub-action]");if(!b||!root?.contains(b))return;
       e.preventDefault();const id=b.dataset.id;
       ({add:()=>edit(),edit:()=>edit(id),record:()=>record(id),block:()=>record(id,true),attach:()=>attach(id),
-        "new-ad":()=>api.newCampaign?.(job(id),channel(job(id)?.channel_id)),comments})[b.dataset.pubAction]?.();
+        "new-ad":()=>api.newCampaign?.(job(id),channel(job(id)?.channel_id)),comments:()=>comments(id)})[b.dataset.pubAction]?.();
     }
     function handleChange(e){if(e.target.matches("[data-pub-country]")){country=e.target.value;draw();}if(e.target.matches("[data-pub-filter]")){adFilter=e.target.value;draw();}}
     function handleToggle(e){const c=e.target;if(c.matches?.("[data-pub-channel]")){if(c.open)opened.add(c.dataset.pubChannel);else opened.delete(c.dataset.pubChannel);}}
