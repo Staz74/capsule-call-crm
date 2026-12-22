@@ -66,6 +66,9 @@ try{
  const deniedInactive=await merge(inactive,changed,rules);assert.ok([401,403].includes(deniedInactive.status));
  const deniedDot=await merge(token(ids[4],'admin'),changed,rules);assert.ok([401,403].includes(deniedDot.status));
  const noGenerator=await request('/rpc/crm_generate_daily_tasks',chef,{});assert.ok([401,403,404].includes(noGenerator.status));
+ const oldTasks=(await read('tasks',admin)).data[0].payload;
+ const forbiddenReport={id:'auto:dailyReport:'+today.d,due:today.d,status:'À faire',source:'Contrôle',action:'dailyReport'};
+ assert.equal((await merge(admin,oldTasks,[...oldTasks,forbiddenReport],'tasks')).status,409);
  const current=(await read('controlRules',admin)).data[0].payload;
  const a=structuredClone(current),b=structuredClone(current);a.required.morning=true;
  b.quality.beginner={listens:0,coaching:0,listenDays:[],coachingDays:[]};
@@ -102,6 +105,8 @@ try{
    const cohort=Array.from({length:100},(_,i)=>({id:String(1000+i),name:'Fixture '+i,status:'Autonome'}));
    const start=performance.now();
    await q("update crm_state set payload=payload||$1::jsonb where state_key='employees'",[JSON.stringify(cohort)]);
+   const generated=(await q("select count(*)::int n from crm_state cross join lateral jsonb_array_elements(payload) t where state_key='tasks' and t->>'employeeId' in (select n::text from generate_series(1000,1099) n) and t->>'status'='À faire'")).rows[0].n;
+   assert.equal(generated,200);
    console.log('Mesure locale : 100 collaborateurs, 5000 tâches historiques, 10000 observations anciennes, mise à jour '+Math.round(performance.now()-start)+' ms.');
  }
  console.log('PostgREST local : rôles, refus, compteur autre session, conflits, écritures concurrentes et ACL vérifiés.');
