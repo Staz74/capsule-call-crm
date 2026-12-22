@@ -73,6 +73,7 @@ try {
   await assert.rejects(review(b,"2",completed.etag),/absent/);
   const reviewed=await review(b,"1",completed.etag);
   await assert.rejects(a.query("update crm_state set payload='[]' where state_key='qualityHistory'"),e=>e.code==="PT409");
+  await assert.rejects(a.query("delete from crm_state where state_key='qualityHistory'"),e=>e.code==="PT409");
   await assert.rejects(a.query("update crm_manager_tasks set source_key='other' where source_key like 'training-session-review:%'"),e=>e.code==="PT409");
   await assert.rejects(review(a,"1",reviewed.etag),/déjà/);
   await assert.rejects(a.query("update crm_state set payload='[]' where state_key='trainingAgenda'"),e=>e.code==="PT409");

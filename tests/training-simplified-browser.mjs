@@ -109,8 +109,10 @@ try {
   await second.locator('[data-st-open]').filter({hasText:"Séance navigateur"}).click();
   await second.locator('[name="present"][value="2"]').uncheck();
   await second.locator('[data-st-complete] button[type="submit"]').click();
-  await second.locator('[data-st-tab="review"]').click();
-  await second.locator(".st-card").filter({hasText:"Séance navigateur"}).locator('[data-st-review]').first().click();
+  await second.locator('[data-st-tab="history"]').click();
+  await second.locator('[data-st-open]').filter({hasText:"Séance navigateur"}).click();
+  await second.locator('dialog[open] [data-st-review]').first().click();
+  assert.equal(await second.locator('dialog.st-dialog[open]').count(),0);
   await second.locator('#modalForm [name="notes"]').fill("Comportement observé");
   await screenshot(second,"ecoute-locale");
   assert.equal(await second.locator('#modalForm').evaluate(f=>f.checkValidity()),true,
@@ -120,7 +122,7 @@ try {
   await second.locator('#modalForm button[type="submit"]').click();
   const response=await reviewResponse;
   assert.equal(response.status(),200,await response.text());
-  await second.locator('.st-card').filter({hasText:"Séance navigateur"}).waitFor({state:"detached"});
+  await second.locator('#nativeModal').waitFor({state:"hidden"});
   await second.locator('[data-st-tab="history"]').click();
   await second.locator('[data-st-open]').filter({hasText:"Séance navigateur"}).click();
   await second.locator('[data-st-evidence]').waitFor();

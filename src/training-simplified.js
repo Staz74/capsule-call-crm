@@ -266,6 +266,7 @@
     const r=entry(id);if(!r||!pending(r.session)||r.session.followup?.[employee])return;
     const keys=r.session.taxonomyKeys||[], tax=keys.length?options.taxonomy.filter(x=>keys.includes(x.key)):options.taxonomy;
     if(typeof window.openModal==="function") {
+      if(dialog?.open)dialog.close();
       window.openModal("quality");
       const form=$("#modalForm");
       if(!form)throw Error("Formulaire qualité indisponible.");

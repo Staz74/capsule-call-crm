@@ -364,6 +364,13 @@ grant execute on function public.crm_training_review(text,text,text,text,text,te
 create function public.crm_training_observation_guard()
 returns trigger language plpgsql set search_path = '' as $$
 begin
+ if tg_op='DELETE' then
+   if old.state_key='qualityHistory' and exists(
+     select 1 from jsonb_array_elements(case when jsonb_typeof(old.payload)='array' then old.payload else '[]'::jsonb end) o
+     where nullif(o->>'trainingSessionId','') is not null
+   ) then raise exception 'Écoute de suivi protégée. Rechargez Capsule Call.' using errcode='PT409'; end if;
+   return old;
+ end if;
  if new.state_key<>'qualityHistory' then return new; end if;
  if jsonb_typeof(new.payload) is distinct from 'array' or exists(
    select 1 from jsonb_array_elements(case when jsonb_typeof(old.payload)='array' then old.payload else '[]'::jsonb end) o
@@ -375,6 +382,8 @@ begin
 end $$;
 create trigger crm_training_observation_guard before update of payload on public.crm_state
  for each row when (new.state_key='qualityHistory') execute function public.crm_training_observation_guard();
+create trigger crm_training_observation_delete_guard before delete on public.crm_state
+ for each row when (old.state_key='qualityHistory') execute function public.crm_training_observation_guard();
 
 create function public.crm_training_review_task_guard()
 returns trigger language plpgsql set search_path = '' as $$
