@@ -24,6 +24,8 @@
     const legacyId=Number(already?.id)||nextId;
     if(already){
       const occupation=globalThis.ccOccupationalTrack?.valid(candidate.occupation)||null;
+      if(already.occupation && already.occupation!==occupation)
+        throw new Error("Le métier du candidat est en conflit. Vérifie les fiches avant le transfert.");
       if((!already.occupation&&occupation)||!already.sourceCandidateId){
         const updated={...already,sourceCandidateId:sourceId,...(!already.occupation&&occupation?{occupation}:{})};
         return {legacyId,candidates:current.map(x=>x===already?updated:x),created:false,updated:true,candidate:updated};
