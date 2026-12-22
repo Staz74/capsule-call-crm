@@ -65,7 +65,7 @@ export async function browserRecipe(req,root,channelId){
   await evaluate(b,`(()=>{const f=document.querySelector('dialog form');f.elements.country.value='Pays recette';f.elements.name.value='Site recette navigateur';f.elements.url.value='https://example.org/emploi';f.elements.job.value='Conseiller';f.elements.occupation.value='conseiller';f.requestSubmit()})()`);
   await wait(b,"!document.querySelector('dialog[open]')");
   const saved=await req("rh","/crm_recruitment_channels?name=eq.Site%20recette%20navigateur");assert.equal(saved.data.length,1,JSON.stringify(saved));
-  assert.ok(await evaluate(b,"Array.from(document.querySelector('[data-pub-country]').options).some(o=>o.value==='Pays recette')"),"Pays absent du filtre après enregistrement");
+  await wait(b,"Array.from(document.querySelector('[data-pub-country]').options).some(o=>o.value==='Pays recette')");
   await evaluate(b,"document.querySelector('[data-pub-country]').value='Pays recette';document.querySelector('[data-pub-country]').dispatchEvent(new Event('change',{bubbles:true}))");
   await wait(b,"document.querySelectorAll('[data-pub-channel]').length===1 && document.querySelector('[data-pub-channel] summary').textContent.includes('Site recette navigateur')");
   const events=await req("rh","/crm_recruitment_publication_events?job_id=eq."+jobs.data[0].id);assert.equal(events.data.length,2);

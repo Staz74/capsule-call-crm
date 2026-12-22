@@ -1,4 +1,16 @@
 -- Confirmation d'arrivée : une seule transaction pour les trois états existants.
+-- Contrat partagé par l’interface et la transition, sans élargir les droits.
+create or replace function public.crm_candidate_arrival_allowed()
+returns boolean language sql stable security definer set search_path='' as $guard$
+ select coalesce(public.crm_role_can_write_state((select auth.jwt())->'app_metadata'->>'role','candidates')
+   and public.crm_role_can_write_state((select auth.jwt())->'app_metadata'->>'role','employees')
+   and public.crm_role_can_write_state((select auth.jwt())->'app_metadata'->>'role','onboardingHistory')
+   and public.crm_role_can_read_state((select auth.jwt())->'app_metadata'->>'role','archivedCandidates')
+   and exists(select 1 from public.crm_state_secure where state_key='candidates'),false)
+$guard$;
+revoke all on function public.crm_candidate_arrival_allowed() from public,anon;
+grant execute on function public.crm_candidate_arrival_allowed() to authenticated;
+
 create or replace function public.crm_candidate_confirm_arrival(p_id text)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
@@ -8,12 +20,7 @@ declare
   candidate_name text; selected_role text; today date := (now() at time zone 'Europe/Zurich')::date;
   result jsonb;
 begin
-  if p_id is null or p_id='' or
-    not coalesce(public.crm_role_can_write_state(role_name,'candidates'),false) or
-    not coalesce(public.crm_role_can_write_state(role_name,'employees'),false) or
-    not coalesce(public.crm_role_can_write_state(role_name,'onboardingHistory'),false) or
-    not coalesce(public.crm_role_can_read_state(role_name,'archivedCandidates'),false) or
-    not exists(select 1 from public.crm_state_secure where state_key='candidates')
+  if p_id is null or p_id='' or not public.crm_candidate_arrival_allowed()
   then raise exception 'Transition non autorisée' using errcode='42501'; end if;
   -- Même ordre que les transitions d'archives et de transmission.
   perform 1 from public.crm_state where state_key in

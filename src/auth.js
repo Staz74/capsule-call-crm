@@ -2036,22 +2036,59 @@
     }
   }
 
+  // Une réponse d’arrivée ne doit jamais remplacer une édition locale ou changer de compte.
+  const arrivalKeys=["employees","candidates","onboardingHistory"];
+  const arrivalIdentity=()=>JSON.stringify([currentUser?.id||"",currentProfile?.role||""]);
+  const arrivalSnapshot=()=>{const state=window.crmGetLocalState?.()||{};return JSON.stringify(arrivalKeys.map(k=>state[k]));};
+  const arrivalBusy=()=>arrivalKeys.some(k=>cloudSaveQueued.has(k)||cloudSaveRunning.has(k)||queues.has(k)
+    ||readPendingCloudWrites()[k]?.userId===String(currentUser?.id||""));
+  function applyArrivalRows(rows){
+    for(const row of rows){
+      applyRemotePayloadToMemory(row.state_key,row.payload);
+      cloudBase.set(row.state_key,row.payload);
+      if(row.updated_at!==undefined)liveStateVersions.set(row.state_key,row.updated_at||null);
+    }
+    renderRemoteStateChanges(rows.map(r=>r.state_key));setSync("Synchronisé");
+  }
+  async function refreshArrivalSafely(identity,session,attempt=0){
+    if(identity!==arrivalIdentity()||session!==currentUser||!cloudReady)return;
+    try{
+      if(!arrivalBusy()){
+        const before=arrivalSnapshot();
+        const {data,error}=await client.from("crm_state_secure").select("state_key,payload,updated_at").in("state_key",arrivalKeys);
+        if(!error&&identity===arrivalIdentity()&&session===currentUser&&!arrivalBusy()&&before===arrivalSnapshot()
+          &&Array.isArray(data)&&data.length===arrivalKeys.length
+          &&arrivalKeys.every(k=>data.some(r=>r.state_key===k&&arrivalShape(k,r.payload)))){
+          applyArrivalRows(data);return;
+        }
+      }
+    }catch(error){console.warn("Actualisation arrivée :",error);}
+    if(identity===arrivalIdentity()&&session===currentUser&&attempt<5)window.setTimeout(()=>void refreshArrivalSafely(identity,session,attempt+1),2000);
+  }
+  function arrivalShape(key,value){return key==="onboardingHistory"?Boolean(value&&typeof value==="object"&&!Array.isArray(value)):Array.isArray(value);}
+  window.crmCanConfirmCandidateArrival=async()=>{
+    if(!currentUser||!cloudReady)return false;
+    const identity=arrivalIdentity(),session=currentUser;
+    const {data,error}=await client.rpc("crm_candidate_arrival_allowed");
+    return !error&&data===true&&identity===arrivalIdentity()&&session===currentUser;
+  };
   window.crmConfirmCandidateArrival = async id => {
     if (!currentUser || !cloudReady) throw new Error("Connexion à la base requise.");
+    const identity=arrivalIdentity(),session=currentUser;
     for (const key of ["employees","archivedEmployees","candidates","archivedCandidates","onboardingHistory"]) {
-      if (!await window.crmFlushState(key)) throw new Error("Une modification reste à synchroniser.");
+      if (!await window.crmFlushState(key)||identity!==arrivalIdentity()||session!==currentUser)
+        throw new Error("Une modification reste à synchroniser ou la session a changé.");
     }
-    const { data, error } = await client.rpc("crm_candidate_confirm_arrival", {p_id:String(id)});
-    if (error) throw new Error(error.message || "Arrivée non confirmée.");
-    if (!Array.isArray(data?.employees) || !Array.isArray(data?.candidates) ||
-        !data.onboardingHistory || Array.isArray(data.onboardingHistory)) throw new Error("Réponse de synchronisation invalide.");
-    const keys=["employees","candidates","onboardingHistory"];
-    for (const key of keys) {
-      applyRemotePayloadToMemory(key,data[key]);
-      cloudBase.set(key,data[key]);
+    const before=arrivalSnapshot();
+    const {data,error}=await client.rpc("crm_candidate_confirm_arrival",{p_id:String(id)});
+    if(error)throw new Error(error.message||"Arrivée non confirmée.");
+    if(identity!==arrivalIdentity()||session!==currentUser||!cloudReady)return {committed:true,refreshPending:true,sessionChanged:true};
+    if(!arrivalKeys.every(k=>arrivalShape(k,data?.[k]))||arrivalBusy()||before!==arrivalSnapshot()){
+      setSync("Arrivée confirmée · actualisation en attente",true);
+      window.setTimeout(()=>void refreshArrivalSafely(identity,session),1000);
+      return {committed:true,refreshPending:true};
     }
-    renderRemoteStateChanges(keys);
-    setSync("Synchronisé");
+    applyArrivalRows(arrivalKeys.map(state_key=>({state_key,payload:data[state_key]})));
     return data;
   };
 

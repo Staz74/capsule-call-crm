@@ -892,12 +892,21 @@ function renderDash(){
  const todo=open.sort((a,b)=>String(a.due||"").localeCompare(String(b.due||""))).slice(0,8);
  $("#dashTasks").innerHTML=todo.length?todo.map(t=>`<div class="dashboard-task dashboard-task-clickable" data-task-open="${esc(t.id)}" role="button" tabindex="0"><div><b>${esc(t.title)}</b><small>${esc(t.desc||"")}</small></div><div class="dashboard-task-meta"><span>${esc(t.owner||"Non attribuée")}</span><span>${dfr(t.due)}</span><span>${esc(t.priority||"Normale")}</span></div></div>`).join(""):`<div class="empty">Aucune tâche à réaliser. L’équipe est à jour.</div>`;
 }
+function voidArrivalPermission(body){
+ const buttons=[...body.querySelectorAll("[data-candidate-arrive]")];if(!buttons.length)return;
+ void Promise.resolve(window.crmCanConfirmCandidateArrival?.()).then(allowed=>{
+  for(const button of buttons)if(button.isConnected&&body.contains(button)){
+   button.disabled=!allowed;button.title=allowed?"":"Droits insuffisants pour confirmer l’arrivée";
+  }
+ }).catch(()=>{for(const button of buttons)button.title="Vérification des droits indisponible";});
+}
 function renderCandidates(){
  const filter=$("#candidateStatusFilter")?.value||"";
  const occupation=$("#candidateOccupationFilter")?.value||"";
  const rows=candidates.filter(c=>(!occupation||(occupation==="unknown"?!window.ccOccupationalTrack.valid(c.occupation):c.occupation===occupation))&&(c.status!=="Arrivé"||filter==="Arrivé")&&(!filter||c.status===filter)).slice().sort((a,b)=>(a.plannedDate||"").localeCompare(b.plannedDate||""));
  const body=$("#candidatesTable");if(!body)return;
- body.innerHTML=rows.length?rows.map(c=>`<tr><td><b>${esc(c.lastName||c.name.split(" ").slice(-1)[0])} ${esc(c.firstName||c.name.split(" ").slice(0,-1).join(" "))}</b></td><td>${dfr(c.plannedDate)}<div class="sub">${c.occupation==="teleprospection"?"Téléprospection":c.occupation==="conseiller"?"Conseiller":"À préciser"}</div></td><td>${esc(c.email||"—")}<div class="sub">${esc(c.phone||"—")} · WhatsApp : ${esc(c.whatsapp||"—")}</div></td><td>${pill(c.discordJoined||"Non renseigné")}</td><td>${pill(c.status)}</td><td><div style="display:flex;gap:5px;flex-wrap:wrap">${c.status==="En attente"||c.status==="Reporté"?`<button class="btn primary" data-candidate-arrive="${c.id}">Confirmer arrivée</button><button class="btn" data-candidate-status="Reporté:${c.id}">Reporter</button><button class="btn" data-candidate-status="Absent:${c.id}">Absent</button><button class="btn" data-candidate-status="Désisté:${c.id}">Désisté</button>`:`${c.status==="Absent"?`<button class="btn" data-candidate-status="Reporté:${c.id}">Reprogrammer</button><button class="btn" data-candidate-status="Désisté:${c.id}">Désisté</button><button class="btn" data-candidate-delete="${c.id}" title="Archiver dans l’historique" aria-label="Archiver dans l’historique" style="padding:6px 10px;color:#a33;border-color:#e7caca">✕</button>`:""}${c.status==="Désisté"?`<button class="btn" data-candidate-status="En attente:${c.id}">Remettre en candidat</button><button class="btn" data-candidate-delete="${c.id}" title="Archiver dans l’historique" aria-label="Archiver dans l’historique" style="padding:6px 10px;color:#a33;border-color:#e7caca">✕</button>`:`<button class="btn" data-candidate-view="${c.id}">Voir</button>`}`}</div></td></tr>`).join(""):`<tr><td colspan="6"><div class="empty"><b>Aucun candidat dans cette vue</b>Ajoute les personnes validées par la RH pour préparer leur arrivée.</div></td></tr>`;
+ body.innerHTML=rows.length?rows.map(c=>`<tr><td><b>${esc(c.lastName||c.name.split(" ").slice(-1)[0])} ${esc(c.firstName||c.name.split(" ").slice(0,-1).join(" "))}</b></td><td>${dfr(c.plannedDate)}<div class="sub">${c.occupation==="teleprospection"?"Téléprospection":c.occupation==="conseiller"?"Conseiller":"À préciser"}</div></td><td>${esc(c.email||"—")}<div class="sub">${esc(c.phone||"—")} · WhatsApp : ${esc(c.whatsapp||"—")}</div></td><td>${pill(c.discordJoined||"Non renseigné")}</td><td>${pill(c.status)}</td><td><div style="display:flex;gap:5px;flex-wrap:wrap">${c.status==="En attente"||c.status==="Reporté"?`<button class="btn primary" data-candidate-arrive="${c.id}" disabled title="Vérification des droits en cours">Confirmer arrivée</button><button class="btn" data-candidate-status="Reporté:${c.id}">Reporter</button><button class="btn" data-candidate-status="Absent:${c.id}">Absent</button><button class="btn" data-candidate-status="Désisté:${c.id}">Désisté</button>`:`${c.status==="Absent"?`<button class="btn" data-candidate-status="Reporté:${c.id}">Reprogrammer</button><button class="btn" data-candidate-status="Désisté:${c.id}">Désisté</button><button class="btn" data-candidate-delete="${c.id}" title="Archiver dans l’historique" aria-label="Archiver dans l’historique" style="padding:6px 10px;color:#a33;border-color:#e7caca">✕</button>`:""}${c.status==="Désisté"?`<button class="btn" data-candidate-status="En attente:${c.id}">Remettre en candidat</button><button class="btn" data-candidate-delete="${c.id}" title="Archiver dans l’historique" aria-label="Archiver dans l’historique" style="padding:6px 10px;color:#a33;border-color:#e7caca">✕</button>`:`<button class="btn" data-candidate-view="${c.id}">Voir</button>`}`}</div></td></tr>`).join(""):`<tr><td colspan="6"><div class="empty"><b>Aucun candidat dans cette vue</b>Ajoute les personnes validées par la RH pour préparer leur arrivée.</div></td></tr>`;
+ voidArrivalPermission(body);
  $("#candidatePendingCount").textContent=candidates.filter(c=>["En attente","Reporté"].includes(c.status)).length;
  $("#candidateArrivedCount").textContent=candidates.filter(c=>c.status==="Arrivé").length;
  $("#candidateClosedCount").textContent=candidates.filter(c=>["Absent","Désisté"].includes(c.status)).length;
@@ -934,6 +943,8 @@ async function confirmCandidateArrival(id){
  try{
   if(!window.crmConfirmCandidateArrival)throw new Error("Synchronisation indisponible.");
   const data=await window.crmConfirmCandidateArrival(id);
+  if(data.sessionChanged)return;
+  if(data.refreshPending){toast("Arrivée confirmée · actualisation en attente.");return;}
   const updated=data.candidates.find(x=>String(x.id)===String(id));
   if(!updated?.convertedEmployeeId)throw new Error("Lien collaborateur indisponible.");
   renderCandidates();renderEmployees();renderOnboarding();renderDash();renderTasks();
