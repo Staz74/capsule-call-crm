@@ -51,10 +51,15 @@ const today=(await scalar("select ((now() at time zone 'Europe/Zurich')::date)::
 await db.exec(`update crm_state set payload='[]' where state_key='tasks'`);
 await assert.rejects(db.query(`update crm_state set payload=$1 where state_key='tasks'`,[JSON.stringify([{id:'auto:listen:2:'+today+':1',employeeId:2,status:'À faire',due:today}])]),e=>e.code==='PT409');
 const sample=[
- {id:'auto:listen:2:'+today+':1',employeeId:2,status:'À faire',due:today},
+ {id:'auto:listen:2:'+today+':1',employeeId:2,status:'\u00c0 faire',due:today},
  {id:'manual-1',employeeId:2,status:'À faire',due:today},
  {id:'auto:coach:2:'+today+':1',employeeId:2,status:'Terminée',due:today},
- {id:'auto:coach:2:'+today+':2',employeeId:2,status:'À faire',due:today}
+ {id:'auto:coach:2:'+today+':2',employeeId:2,status:'\u00c0 faire',due:today},
+ ...['A faire',' \u00e0 faire ','A\u0300 faire','a FAIRE'].map((status,i)=>({
+   id:'auto:listen:2:'+today+':'+(i+2),employeeId:2,status,due:today
+ })),
+ {id:'auto:listen:2:'+today+':9',employeeId:2,status:'En cours',due:today},
+ {id:'auto:listen:2:'+today+':10',employeeId:2,status:'Annulée',due:today}
 ];
 // Seed historical tasks as if they predated the new guard.
 await db.exec("alter table crm_state disable trigger crm_guard_archived_daily_task_insert");
@@ -62,7 +67,7 @@ await db.query("update crm_state set payload=$1 where state_key='tasks'",[JSON.s
 await db.exec("alter table crm_state enable trigger crm_guard_archived_daily_task_insert");
 await db.query("insert into crm_state(state_key,payload) values ('qualityHistory',$1)",[JSON.stringify([{taskId:sample[3].id}])]);
 const preview=(await scalar("select crm_review_archived_daily_tasks() as r")).r;
-assert.deepEqual(preview.candidates.map(x=>x.id),[sample[0].id]);
+assert.deepEqual(preview.candidates.map(x=>x.id),[sample[0].id,...sample.slice(4,8).map(x=>x.id)]);
 assert.equal(preview.changed,0);
 const applied=(await scalar(`select crm_review_archived_daily_tasks(array['${sample[0].id}','manual-1','${sample[2].id}','${sample[3].id}'],true) as r`)).r;
 assert.equal(applied.changed,1);

@@ -19,7 +19,7 @@ begin
   end if;
   for t in select value from jsonb_array_elements(tasks) loop
     eligible := coalesce(t->>'id','') ~ '^auto:(listen|coach):[^:]+:[0-9]{4}-[0-9]{2}-[0-9]{2}:[0-9]+$'
-      and t->>'status' = 'À faire'
+      and lower(translate(normalize(btrim(coalesce(t->>'status','')), NFC), U&'\00C0\00E0', 'Aa')) = 'a faire'
       and coalesce(t->>'completedAt','') = '' and coalesce(t->>'completedOn','') = ''
       and coalesce(t->>'due','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
       and left(t->>'due',10) <= today::text

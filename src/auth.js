@@ -322,6 +322,7 @@
       label = "Conflit de modification · sauvegarde en attente"; failed = true;
     }
     el.textContent = label; el.classList.toggle("sync-error", failed); el.classList.toggle("sync-ok", !failed);
+    if (typeof document !== "undefined") updateCloudConflictButton(el);
   };
   const pendingWritesStorageKey = "capsule__pendingCloudWrites";
   const pendingOwner = () => String(currentUser?.id || pendingSessionUserId || "");
@@ -403,6 +404,122 @@
     if (arguments.length > 2 && !sameCloudPayload(pending.payload, expectedPayload)) return;
     delete writes[key];
     persistPendingCloudWrites(writes);
+  }
+  function captureCloudConflict(key) {
+    const owner = pendingOwner(), entry = readPendingCloudWrites()[key], journal = [];
+    if (!owner || !entry?.conflict) throw new Error("Conflit introuvable pour ce compte.");
+    const prefix = conflictPrefix(owner);
+    for (let i=0; i<localStorage.length; i++) {
+      const storageKey=localStorage.key(i);
+      if (!storageKey?.startsWith(prefix)) continue;
+      const raw=localStorage.getItem(storageKey);
+      if (JSON.parse(raw)?.key===key) journal.push([storageKey,raw]);
+    }
+    entry.key=key;
+    return {owner,entry,journal,token:JSON.stringify([entry,journal.slice().sort(([a],[b])=>a.localeCompare(b))])};
+  }
+  function archiveCloudConflict(snapshot) {
+    if (pendingOwner() !== snapshot.owner) throw new Error("Le compte connecté a changé.");
+    if (snapshot.archived) return;
+    const archiveId=globalThis.crypto?.randomUUID?.() || Date.now()+"-"+Math.random().toString(36).slice(2);
+    storedOriginal.call(localStorage,"capsule__reviewedCloudConflict:"+encodeURIComponent(snapshot.owner)+":"+archiveId,
+      JSON.stringify({entry:snapshot.entry,journal:snapshot.journal,reviewedAt:new Date().toISOString()}));
+    snapshot.archived=true;
+  }
+  function acknowledgeCloudConflict(snapshot) {
+    archiveCloudConflict(snapshot);
+    const key=snapshot.entry.key, storageKey=pendingAccountKey(snapshot.owner);
+    // Preserve other pending entries, including a newer draft from another tab.
+    const raw=localStorage.getItem(storageKey) ?? localStorage.getItem(pendingWritesStorageKey) ?? "{}";
+    const writes=Object.fromEntries(Object.entries(JSON.parse(raw)).filter(([,e])=>e?.userId===snapshot.owner));
+    const old=writes[key];
+    if (old && (sameCloudPayload(old.payload,snapshot.entry.payload) ||
+        snapshot.journal.some(([,v])=>sameCloudPayload(JSON.parse(v).payload,old.payload)))) delete writes[key];
+    if (!persistPendingCloudWrites(writes)) throw new Error("Impossible de conserver la file restante.");
+    for (const [k,v] of snapshot.journal) if (localStorage.getItem(k)===v) removedOriginal.call(localStorage,k);
+  }
+  function updateCloudConflictButton(el) {
+    if (!el?.parentNode || typeof document.createElement !== "function") return;
+    let button=document.getElementById("crmReviewCloudConflicts");
+    const any=Boolean(currentUser && Object.values(readPendingCloudWrites()).some(e=>e?.conflict));
+    if (!button && any) {
+      button=document.createElement("button"); button.id="crmReviewCloudConflicts";
+      button.type="button"; button.className="btn small"; button.textContent="Examiner les modifications";
+      button.addEventListener("click",()=>void openCloudConflictReview().catch(e=>window.toast?.(e.message||"Revue indisponible.")));
+      el.insertAdjacentElement("afterend",button);
+    }
+    if (button) button.hidden=!any;
+  }
+  async function openCloudConflictReview() {
+    const owner=pendingOwner(), entries=Object.entries(readPendingCloudWrites()).filter(([,e])=>e?.conflict);
+    if (!currentUser || !entries.length) return;
+    const {planCloudReview,equalCloudValues}=await import("./cloud-conflict-review.mjs");
+    const dialog=document.createElement("dialog"); dialog.className="crm-conflict-review";
+    dialog.style.cssText="max-width:min(720px,94vw);max-height:85vh;overflow:auto;padding:20px;border-radius:16px";
+    const element=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n};
+    const title=element("h2","Modifications en attente"); dialog.append(title);
+    const select=element("select"), body=element("section"), close=element("button","Fermer");
+    close.type="button"; close.onclick=()=>dialog.close();
+    for (const [key] of entries) {const option=element("option",key);option.value=key;select.append(option)}
+    dialog.append(select,body,close);document.body.append(dialog);
+    dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+    let generation=0;
+    const preview=v=>v===undefined?"Absent":JSON.stringify(v).slice(0,600);
+    async function load() {
+      const n=++generation,key=select.value;body.replaceChildren(element("p","Vérification des droits…"));
+      try {
+        const role=currentProfile?.role;
+        const {data:allowed,error:permissionError}=await client.rpc("crm_role_can_write_state",{p_role:role,p_state_key:key});
+        if (permissionError || allowed!==true || pendingOwner()!==owner) throw new Error("Accès en écriture non autorisé.");
+        const {data:row,error}=await client.from("crm_state_secure").select("payload,updated_at").eq("state_key",key).maybeSingle();
+        if (error || !row || pendingOwner()!==owner) throw new Error("Données autorisées indisponibles.");
+        const snapshot=captureCloudConflict(key), drafts=[snapshot.entry,...(snapshot.entry.drafts||[])], choices={};
+        const remote=row.payload;
+        function render() {
+          if (n!==generation) return;
+          const plan=planCloudReview(remote,drafts,choices);
+          body.replaceChildren(element("p","Examine les changements avant de les enregistrer. Les suppressions et fiches disparues doivent passer par leur module d’origine."));
+          const list=element("div");list.style.cssText="max-height:48vh;overflow:auto";
+          for (const c of plan.changes) {
+            const line=element("p");line.append(element("strong",c.path.join(" · ")));
+            if (c.locked) line.append(element("span"," — conservé côté serveur, à traiter dans le module d’origine."));
+            else {
+              line.append(element("br"),element("span","Modification : "+preview(c.local)),element("br"),element("span","Serveur : "+preview(c.server)));
+              if (c.conflict) {
+                const pick=element("select");
+                for (const [v,label] of [["","Choisir"],["server","Garder le serveur"],["local","Appliquer ma modification"]]) {
+                  const o=element("option",label);o.value=v;pick.append(o);
+                }
+                pick.value=choices[c.id]||"";pick.onchange=()=>{choices[c.id]=pick.value;render()};line.append(element("br"),pick);
+              }
+            }
+            list.append(line);
+          }
+          const save=element("button","Valider les choix");save.type="button";save.disabled=!plan.ready;
+          save.onclick=async()=>{
+            save.disabled=true;
+            try {
+              if (pendingOwner()!==owner || captureCloudConflict(key).token!==snapshot.token) throw new Error("De nouveaux brouillons sont arrivés. Rouvre la revue.");
+              const {data:latest,error:readError}=await client.from("crm_state_secure").select("payload").eq("state_key",key).maybeSingle();
+              if (readError || !latest || !equalCloudValues(latest.payload,remote)) throw new Error("La version serveur a changé. Rouvre la revue.");
+              const {data:identity,error:identityError}=await client.auth.getUser();
+              if (identityError || identity?.user?.id!==owner || pendingOwner()!==owner) throw new Error("Le compte connecté a changé.");
+              archiveCloudConflict(snapshot);
+              if (!equalCloudValues(plan.result,remote)) {
+                const {error:writeError}=await mergeStateRequest(key,remote,plan.result);
+                if (writeError) throw writeError;
+              }
+              acknowledgeCloudConflict(snapshot);
+              if (!readPendingCloudWrites()[key]) scheduleRemoteStateRefresh(key);
+              setSync("Synchronisé");dialog.close();window.toast?.("Choix enregistrés.");
+            } catch (e) {body.append(element("p",e.message||"Enregistrement refusé. Les brouillons sont conservés."));}
+          };
+          body.append(list,save);
+        }
+        render();
+      } catch(e) {if(n===generation)body.replaceChildren(element("p",e.message||"Revue indisponible."));}
+    }
+    select.onchange=()=>void load();dialog.showModal();await load();
   }
   function isCloudAuthorizationError(error) {
     return Number(error?.status) === 401;
@@ -566,6 +683,7 @@
       setSync("Synchronisé");
     });
     queues.set(key, next);
+    next.then(()=>{if(queues.get(key)===next)queues.delete(key)},()=>{if(queues.get(key)===next)queues.delete(key)});
     next.catch((error) => {
       console.error("CRM cloud save:", key, error);
       if (isBusinessCloudConflict(error)) {
@@ -698,6 +816,7 @@
       setSync("Synchronisé");
     });
     queues.set(key, next);
+    next.then(()=>{if(queues.get(key)===next)queues.delete(key)},()=>{if(queues.get(key)===next)queues.delete(key)});
     next.catch((error) => {
       console.error("CRM cloud delete:", key, error);
       setSync("Erreur de synchronisation", true);

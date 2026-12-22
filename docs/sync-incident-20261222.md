@@ -2,12 +2,13 @@
 
 ## Périmètre et état
 
-Brouillon local. Aucune migration appliquée en production. La file de conflits est conservée sur l’appareil, par compte. Une résolution humaine reste nécessaire avant de reprendre les écritures concernées. Prévoir un écran de revue des brouillons avant mise en service générale.
+Brouillon en recette. Aucune migration appliquée en production. La file de conflits est conservée sur l’appareil, par compte. Le bouton « Examiner les modifications » compare les intentions avec la version serveur après vérification des droits. Les conflits de champs exigent un choix. Les suppressions, nouvelles fiches et champs absents de la projection doivent être traités dans leur module d’origine. Les intentions originales restent archivées localement avant validation. Une résolution humaine reste nécessaire. La revue graphique sur un navigateur réel reste à effectuer.
 
 ## Anciens navigateurs
 
 - Les erreurs métier utilisent `PT409`. Les anciens clients peuvent afficher une erreur générique ou retenter à la connexion, mais le serveur ne reçoit plus un `40001` métier susceptible de provoquer les retries PostgREST.
 - Le déclencheur interdit les nouvelles tâches automatiques d’écoute/coaching pour une fiche archivée, même si un ancien navigateur possède encore la fiche active. Une écriture refusée doit rester visible comme non synchronisée.
+- Le filtre des tâches à revoir normalise les espaces, la casse et les formes Unicode de « À faire » et accepte aussi « A faire ». Les tâches en cours, annulées et terminées restent inchangées.
 - Les tâches déjà présentes ne sont pas supprimées. Examiner les candidats de `crm_review_archived_daily_tasks()` avec un compte de service et vérifier les fiches contradictoires. L’application exige une liste explicite d’identifiants et `p_apply=true`. Elle exclut les tâches manuelles, commencées, terminées et celles avec un historique correspondant. Une restauration permet de réouvrir une tâche annulée par cette procédure pour le jour courant.
 - Vérifier aussi une ancienne version avec un onglet réellement ouvert avant déploiement. La protection serveur ne répare pas les brouillons locaux des anciennes versions. Ne pas effacer leur stockage.
 
