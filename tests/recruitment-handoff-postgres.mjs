@@ -61,7 +61,7 @@ try{
  create or replace function public.crm_role_can_write_state(r text,k text) returns boolean language sql stable as $fn$
    select r='admin' or (r='rh' and k in ('candidates','employees','onboardingHistory')) $fn$;
  create or replace function public.crm_role_can_read_state(r text,k text) returns boolean language sql stable as $fn$
-   select r='admin' or (r='rh' and k in ('archivedCandidates','archivedEmployees')) $fn$;
+   select r='admin' or (r='rh' and k='archivedCandidates') $fn$;
  create view public.crm_state_secure as select * from public.crm_state;
  insert into crm_state(state_key,payload) values ('employees','[]'),('archivedEmployees','[]'),('onboardingHistory','{}');
  update crm_state set payload=payload||'[{"id":9001,"name":"Recette A","occupation":"teleprospection","status":"En attente"},{"id":9002,"name":"Recette B","occupation":"conseiller","status":"En attente"}]'::jsonb where state_key='candidates';
@@ -83,6 +83,12 @@ try{
  assert.equal(second.employees.filter(x=>x.sourceCandidateId==='9001').length,1);
  assert.equal(second.onboardingHistory[String(first)].length,1);
  const transition=(c,id,action)=>query(c,"select crm_employee_archive_transition($1,$2,'{}') data",[String(id),action]).then(r=>r.rows[0].data);
+ await query(b,"select set_config('test.role','rh',false)");
+ const thirdId=(await query(admin,"update crm_state set payload=payload||'[ {\"id\":9003,\"name\":\"Recette C\",\"occupation\":\"conseiller\",\"status\":\"En attente\"} ]'::jsonb where state_key='candidates' returning state_key")).rows[0].state_key;
+ const third=await arrive(b,9003);
+ assert.ok(third.candidates.find(x=>x.id===9003).convertedEmployeeId);
+ assert.equal(Object.hasOwn(third,'archivedEmployees'),false);
+ await query(b,"select set_config('test.role','admin',false)");
  const archived=await transition(a,first,'archive');
  assert.equal(archived.employees.some(x=>x.id===first),false);
  assert.equal(archived.archivedEmployees.filter(x=>x.id===first).length,1);
