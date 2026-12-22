@@ -925,57 +925,24 @@ function renderCandidateDuplicateWarning(){
  if(!matches.length){host.hidden=true;host.innerHTML="";return}
  host.hidden=false;host.innerHTML='<b>Attention, ce nom est déjà connu dans le CRM.</b><ul>'+matches.map(({kind,record})=>'<li>'+kind+' déjà ajouté le '+esc(dfr(String(record.createdAt||record.date||record.plannedDate||"").slice(0,10)))+' · statut : '+esc(record.previousStatus||record.status||"—")+' · archivé le '+esc(dfr(String(record.archivedAt||"").slice(0,10)))+'</li>').join("")+'</ul><span>Tu peux continuer si cette personne revient pour une nouvelle candidature.</span>';
 }
-function confirmCandidateArrival(id){
+const candidateArrivalsInFlight=new Set();
+async function confirmCandidateArrival(id){
  const c=candidates.find(x=>String(x.id)===String(id));
- if(!c){toast("Candidat introuvable. Actualise la liste.");return}
- if(!["En attente","Reporté"].includes(c.status)){
-  if(c.convertedEmployeeId){go("employees");openEmployeeProfile(Number(c.convertedEmployeeId));}
-  else toast("Ce candidat n’est plus en attente d’arrivée.");
-  return;
- }
+ if(!c||candidateArrivalsInFlight.has(String(id)))return;
+ if(c.status==="Arrivé"&&c.convertedEmployeeId){go("employees");openEmployeeProfile(c.convertedEmployeeId);return;}
+ if(!["En attente","Reporté"].includes(c.status)){toast("Ce candidat n’est plus en attente d’arrivée.");return;}
+ candidateArrivalsInFlight.add(String(id));
  try{
-  const candidateName=String(c.name||[c.firstName,c.lastName].filter(Boolean).join(" ")).trim();
-  if(!candidateName){toast("Le nom du candidat est incomplet.");return}
-  let employee=employees.find(x=>String(x.sourceCandidateId||"")===String(c.id))
-    || employees.find(x=>String(x.id)===String(c.convertedEmployeeId||""));
-  if(!employee){
-   const validRoles=["Appointment setter LPP","Chef de plateau","Appointment setter maladie","Appointment setter 3P"];
-   const selectedRole=validRoles.includes(c.role)?c.role:c.occupation==="conseiller"?"Conseiller LPP":c.occupation==="teleprospection"?"Appointment setter LPP":"";
-   const actualDate=new Date().toISOString().slice(0,10);
-   const nextId=employees.reduce((m,x)=>Math.max(m,Number(x.id)||0),0)+1;
-   employee={
-    id:nextId,name:candidateName,email:c.email||"",phone:c.phone||"",whatsapp:c.whatsapp||"",
-    discordJoined:c.discordJoined||"Non",occupation:window.ccOccupationalTrack.valid(c.occupation),role:selectedRole,status:"En onboarding",date:actualDate,
-    plannedStart:c.plannedDate||"",actualStart:actualDate,progress:0,step:steps[0],
-    manager:c.manager||"À attribuer",initials:ini(candidateName),color:"#40383A",
-    notes:c.notes||"",sourceCandidateId:c.id
-   };
-   employees.unshift(employee);
-  }else{
-   employee.sourceCandidateId=c.id;
-   if(!employee.occupation&&window.ccOccupationalTrack.valid(c.occupation))employee.occupation=c.occupation;
-   if(!employee.status)employee.status="En onboarding";
-  }
-  c.status="Arrivé";
-  c.convertedEmployeeId=employee.id;
-  c.convertedAt=c.convertedAt||new Date().toISOString();
-  onboardingHistory[employee.id]=onboardingHistory[employee.id]||[[new Date().toISOString().slice(0,10),"Arrivée confirmée","Présence confirmée ; fiche collaborateur créée automatiquement."]];
-  set("employees",employees);
-  set("candidates",candidates);
-  set("onboardingHistory",onboardingHistory);
-  renderCandidates();
-  renderEmployees();
-  renderOnboarding();
-  renderDash();
-  renderTasks();
-  employeeOccupationTab=window.ccOccupationalTrack.valid(c.occupation)||"unknown";
-  go("employees");
-  openEmployeeProfile(employee.id);
-  toast(candidateName+" a bien été ajouté aux collaborateurs.");
- }catch(err){
-  console.error("Erreur confirmation arrivée candidat",err);
-  toast("La création a échoué : "+(err&&err.message?err.message:"erreur inconnue"));
- }
+  if(!window.crmConfirmCandidateArrival)throw new Error("Synchronisation indisponible.");
+  const data=await window.crmConfirmCandidateArrival(id);
+  const updated=data.candidates.find(x=>String(x.id)===String(id));
+  if(!updated?.convertedEmployeeId)throw new Error("Lien collaborateur indisponible.");
+  renderCandidates();renderEmployees();renderOnboarding();renderDash();renderTasks();
+  employeeOccupationTab=window.ccOccupationalTrack.valid(updated.occupation)||"unknown";
+  go("employees");openEmployeeProfile(updated.convertedEmployeeId);
+  toast((updated.name||"Le candidat")+" a bien été ajouté aux collaborateurs.");
+ }catch(error){toast("Arrivée non confirmée : "+(error.message||"vérifie la synchronisation."));}
+ finally{candidateArrivalsInFlight.delete(String(id));}
 }
 let employeeOccupationTab="teleprospection";
 function renderEmployees(){
