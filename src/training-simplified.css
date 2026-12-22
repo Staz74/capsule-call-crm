@@ -15,7 +15,7 @@
 .st-stats strong{display:block;font-size:26px;margin-top:4px;color:var(--purple,#e9c4ca)}
 .st-content,.st-quality-history{display:grid;gap:12px}
 .st-card,.st-dialog,.st-quality-history{border:1px solid var(--st-line);background:var(--st-bg);border-radius:14px;padding:15px;min-width:0}
-.st-card{display:grid;gap:8px;text-align:left}.st-card strong{font-size:16px}.st-card small,.st-dialog small{color:var(--st-muted)}
+.st-card{display:grid;gap:8px;text-align:left;color:var(--st-text);font:inherit}.st-card strong{font-size:16px}.st-card small,.st-dialog small{color:var(--st-muted)}
 .st-card i{font-style:normal;color:var(--purple,#e9c4ca)}
 .st-person{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--st-line);padding:10px 0}
 .st-person button{margin-left:auto}
@@ -30,6 +30,7 @@
 .st-field select[multiple]{min-height:100px}.st-check{display:flex;gap:8px;align-items:center}
 .st-dialog [data-st-busy]{border-top:1px solid var(--st-line);font-size:.85rem}.st-error{color:var(--red,#e59aa3)}
 .st-calendar{display:grid;grid-template-columns:60px repeat(7,minmax(0,1fr));overflow:auto;border:1px solid var(--st-line);border-radius:12px}
+.st-calendar *{box-sizing:border-box}
 .st-calendar.st-day{grid-template-columns:60px minmax(0,1fr)}
 .st-calendar header{height:42px;padding:8px;font-size:11px;border-bottom:1px solid var(--st-line);overflow:hidden}
 .st-column,.st-hours{border-right:1px solid var(--st-line);min-width:0}
