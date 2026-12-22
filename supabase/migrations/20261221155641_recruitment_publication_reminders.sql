@@ -71,7 +71,7 @@ with channels(country,name,kind,url,note,state,job) as (values
  select country,name,kind,url,note,state from channels returning id,country,name,kind
 )
 insert into public.crm_recruitment_channel_jobs(channel_id,job,occupation,cadence_days,next_due_on)
-select i.id,c.job,case when c.job='Conseiller' then 'conseiller' else 'teleprospection' end,7,current_date
+select i.id,c.job,case when c.job='Conseiller' then 'conseiller' else 'teleprospection' end,7,(now() at time zone 'Europe/Zurich')::date
 from inserted i join channels c using(country,name,kind);
 
 create function public.crm_publication_save_channel(p_id uuid,p_data jsonb)
@@ -93,14 +93,14 @@ begin
   jid := nullif(j->>'id','')::uuid;
   if jid is null then
    insert into public.crm_recruitment_channel_jobs(channel_id,job,occupation,cadence_days,enabled,next_due_on)
-   values(cid,btrim(j->>'job'),nullif(j->>'occupation',''),(j->>'cadence_days')::integer,coalesce((j->>'enabled')::boolean,true),current_date) returning id into jid;
+   values(cid,btrim(j->>'job'),nullif(j->>'occupation',''),(j->>'cadence_days')::integer,coalesce((j->>'enabled')::boolean,true),(now() at time zone 'Europe/Zurich')::date) returning id into jid;
   else
    update public.crm_recruitment_channel_jobs set job=btrim(j->>'job'),occupation=nullif(j->>'occupation',''),cadence_days=(j->>'cadence_days')::integer,
     enabled=coalesce((j->>'enabled')::boolean,true),
     next_due_on=case
       when progress='review' then next_due_on
       when progress in ('done','blocked') and last_event_on is not null and cadence_days is distinct from (j->>'cadence_days')::integer then last_event_on+(j->>'cadence_days')::integer
-      when next_due_on is null and coalesce((j->>'enabled')::boolean,true) then current_date
+      when next_due_on is null and coalesce((j->>'enabled')::boolean,true) then (now() at time zone 'Europe/Zurich')::date
       else next_due_on end
    where id=jid and channel_id=cid;
    if not found then raise exception 'job_not_found'; end if;
@@ -128,7 +128,7 @@ begin
  end if;
  select * into c from public.crm_recruitment_channels where id=j.channel_id;
  typ:=p_data->>'type'; d:=(p_data->>'date')::date;
- if d is null or d>current_date or typ not in ('review','new','renewed','blocked') then raise exception 'invalid_event'; end if;
+ if d is null or d>(now() at time zone 'Europe/Zurich')::date or typ not in ('review','new','renewed','blocked') then raise exception 'invalid_event'; end if;
  if coalesce(p_data->>'url','')<>'' and (p_data->>'url') !~ '^https://[^/@?#[:space:]]+([/?#][^[:space:]]*)?$' then raise exception 'invalid_url'; end if;
  if typ='blocked' then
   if coalesce(btrim(p_data->>'reason'),'')='' then raise exception 'reason_required'; end if;
