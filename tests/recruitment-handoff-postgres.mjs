@@ -40,6 +40,20 @@ try{
  create trigger fail_link before update on crm_recruitment_candidates for each row execute function fail_link();`);
  await assert.rejects(()=>transfer(a,ids[3]),/panne simulée/);
  assert.deepEqual((await query(admin,"select payload from crm_state where state_key='candidates'")).rows[0].payload,before);
+ // Un métier contradictoire ne doit ni modifier la fiche liée ni marquer le transfert.
+ const conflict=(await query(admin,"insert into crm_recruitment_candidates(status,occupation) values('retained','teleprospection') returning id")).rows[0].id;
+ const current=(await query(admin,"select payload from crm_state where state_key='candidates'")).rows[0].payload;
+ const conflicting=[{id:42,sourceCandidateId:conflict,occupation:"conseiller"},...current];
+ await query(admin,"update crm_state set payload=$1 where state_key='candidates'",[JSON.stringify(conflicting)]);
+ await assert.rejects(()=>transfer(a,conflict),/candidate_occupation_conflict/);
+ assert.deepEqual((await query(admin,"select payload from crm_state where state_key='candidates'")).rows[0].payload,conflicting);
+ assert.equal((await query(admin,"select legacy_candidate_id from crm_recruitment_candidates where id=$1",[conflict])).rows[0].legacy_candidate_id,null);
+ const campaign=(await query(admin,"insert into crm_recruitment_campaigns(title,occupation) values('Recette','conseiller') returning id")).rows[0].id;
+ const mismatch=(await query(admin,"insert into crm_recruitment_candidates(status,occupation,campaign_id) values('retained','teleprospection',$1) returning id",[campaign])).rows[0].id;
+ await assert.rejects(()=>transfer(a,mismatch),/campaign_occupation_conflict/);
+ assert.deepEqual((await query(admin,"select payload from crm_state where state_key='candidates'")).rows[0].payload,conflicting);
+ const unknown=(await query(admin,"insert into crm_recruitment_candidates(status,occupation) values('retained',null) returning id")).rows[0].id;
+ await assert.rejects(()=>transfer(a,unknown),/candidate_occupation_review/);
  await query(b,"select set_config('test.role','employee',false)");
  await assert.rejects(()=>transfer(b,ids[0]),/not_allowed/);
  console.log("PostgreSQL local : transfert concurrent, identifiants uniques, rollback et refus vérifiés.");
