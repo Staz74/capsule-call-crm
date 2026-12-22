@@ -308,6 +308,7 @@
     await handoffHelper.transfer({
       candidate,
       legacyCandidates:state.candidates||[],
+      archivedCandidates:state.archivedCandidates||[],
       now:Date.now(),
       persistCandidates:async nextCandidates=>{
         window.crmSetSharedState("candidates",nextCandidates);
