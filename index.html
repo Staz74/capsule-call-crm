@@ -1310,6 +1310,9 @@ async function saveControlModule(scheduleDraft=null){
  persistControlRules();
  try{
   if(window.crmFlushState && !await window.crmFlushState("controlRules")){toast("Règles non confirmées dans Supabase. Vérifie la synchronisation avant de réessayer.");return false;}
+  if(window.ccDailySchedulesServer && !await window.crmRefreshScheduleTasks?.()){
+   toast("Règles enregistrées. Actualisation des tâches en attente.");
+  }
  }catch(error){console.error("Enregistrement des règles de salaire:",error);toast("Échec de l’enregistrement dans Supabase. Les valeurs n’ont pas été confirmées.");return}
  renderControlModule();ensureMandatoryTasks();renderTasks();renderDash();if(currentProfileId)renderProfile(currentProfileId,currentProfileTab);toast("Règles enregistrées et synchronisées.");return true;
 }
