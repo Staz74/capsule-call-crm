@@ -1311,7 +1311,7 @@ async function saveControlModule(scheduleDraft=null){
  try{
   if(window.crmFlushState && !await window.crmFlushState("controlRules")){toast("Règles non confirmées dans Supabase. Vérifie la synchronisation avant de réessayer.");return false;}
   if(window.ccDailySchedulesServer && !await window.crmRefreshScheduleTasks?.()){
-   toast("Règles enregistrées. Actualisation des tâches en attente.");
+   renderControlModule();toast("Règles enregistrées. Actualisation des tâches en attente.");return false;
   }
  }catch(error){console.error("Enregistrement des règles de salaire:",error);toast("Échec de l’enregistrement dans Supabase. Les valeurs n’ont pas été confirmées.");return}
  renderControlModule();ensureMandatoryTasks();renderTasks();renderDash();if(currentProfileId)renderProfile(currentProfileId,currentProfileTab);toast("Règles enregistrées et synchronisées.");return true;
@@ -1628,6 +1628,7 @@ function saveModalForm(){
    const score=Number(v.score);
    if(!Number.isFinite(score)||score<0||score>100){toast("Le score doit être compris entre 0 et 100.");return}
    const matchedEmployee=employees.find(e=>e.name===v.employee),record={id:Date.now(),date:v.date||new Date().toISOString().slice(0,10),observedAt:new Date().toISOString(),employee:v.employee,employeeId:matchedEmployee?.id||null,listenType:v.listenType==="appointment_validation"?"appointment_validation":"progression",category:v.category||"Autre",score,coach:v.coaching==="Oui"?"À suivre":"Effectué",evaluator:v.evaluator||"Administrateur",notes:String(v.notes||"").trim(),positives:String(v.positives||"").trim(),corrections:String(v.corrections||"").trim(),followup:String(v.followup||"").trim()};
+   if(taskContextTaskId!==null&&String(taskContextTaskId).startsWith("auto:listen:"))record.qualityTaskId=String(taskContextTaskId);
    qualityHistory.unshift(record);
    set("qualityHistory",qualityHistory);
    void window.ccQuestJournalObservationSaved?.(record);
@@ -1644,6 +1645,7 @@ function saveModalForm(){
    if(!v.employee||!String(v.objective||"").trim()){toast("Le collaborateur et l’objectif du coaching sont obligatoires.");return}
    if(v.createEffectivenessFollowup==="on"&&!/^\d{4}-\d{2}-\d{2}$/.test(String(v.followupDate||""))){toast("Choisis la date de vérification ultérieure.");return}
    const record={id:Date.now(),date:v.date||new Date().toISOString().slice(0,10),employee:v.employee,coach:v.coach||"Chef de plateau",category:v.category||"Autre",objective:String(v.objective).trim(),content:String(v.content||"").trim(),result:String(v.result||"").trim()};
+   if(taskContextTaskId!==null&&String(taskContextTaskId).startsWith("auto:coach:"))record.coachingTaskId=String(taskContextTaskId);
    coachingHistory.unshift(record);
    set("coachingHistory",coachingHistory);
    renderCoachingModule();if(currentProfileId)renderProfile(currentProfileId,currentProfileTab);
