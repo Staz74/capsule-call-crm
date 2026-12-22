@@ -206,6 +206,21 @@
   }
   function detail(id) {
     const r=entry(id);if(!r)return;const s=r.session;
+    if(!s.managedSchedule){
+      const history=(state().trainingHistory||[]).filter(h=>String(h.eventId)===String(id));
+      const focus=(s.focusObservations||[]).map(x=>x.category||x.title||x.notes).filter(Boolean);
+      const snapshot=s.librarySnapshot||{};
+      modal(s.title||"Formation historique",`<p>Archive de la séance · lecture seule</p>
+        <p>${esc(String(s.date||"").slice(0,10))} · ${esc(s.time||"")} · ${esc(s.duration||"")} min</p>
+        <p>Participants : ${esc((s.employeeNames||[]).join(", ")||(s.employeeIds||[]).map(person).join(", "))}</p>
+        <p>Présents : ${esc((s.presentEmployeeIds||[]).map(person).join(", ")||"Non renseignés")}</p>
+        <p>${esc(s.location)} · ${esc(s.status)}</p><p>${esc(s.details)}</p>
+        <p>${esc(snapshot.title)} · ${esc(snapshot.description)}</p>
+        <p>Points observés : ${esc(focus.join(" · "))}</p>
+        <p>${esc(s.coveredContent)} · ${esc(s.completionObservations)} · ${esc(s.completionNotes)}</p>
+        ${history.map(h=>`<article><b>${esc(h.employee)} · ${esc(h.status)}</b><p>${esc(h.coveredContent)} · ${esc(h.observations)} · ${esc(h.notes)}</p></article>`).join("")}
+        <button data-st-session-preview="${esc(id)}">Supports de la séance</button>`);return;
+    }
     if(s.status==="completed"&&s.managedSchedule){
       modal(s.title,`<p>${esc(labelDate(s.actualDate||s.date))} · Réalisée</p>
         <button data-st-session-preview="${esc(id)}">Supports et vocaux de la séance</button>
@@ -231,11 +246,11 @@
   async function sessionPreview(id) {
     const s=entry(id)?.session;if(!s)return;
     const resources=await call("crm_training_session_resources",{p_session:id});
-    const snapshot=resources.librarySnapshot,c=snapshot?.content||{};
+    const snapshot=resources.librarySnapshot||s.librarySnapshot,c=snapshot?.content||{};
     const p=document.createElement("dialog");p.className="st-dialog";document.body.append(p);
     p.innerHTML='<header><h2>Supports de la séance</h2><button type="button" aria-label="Fermer">×</button></header><div></div>';
     $("button",p).onclick=()=>p.close();p.addEventListener("close",()=>p.remove(),{once:true});p.showModal();
-    const host=$("div",p);host.textContent=[snapshot?.title||s.title,c.explanations,c.examples,c.exercises].filter(Boolean).join(" · ");
+    const host=$("div",p);host.textContent=[snapshot?.title||s.title,snapshot?.description,...(snapshot?.objectives||[]),c.explanations,c.examples,c.exercises].filter(Boolean).join(" · ");
     const open=async(bucket,path,name,audio=false)=>{
       const {data,error}=await db().storage.from(bucket).createSignedUrl(path,300);
       if(error){const msg=document.createElement("p");msg.textContent=name+" · accès indisponible";host.append(msg);return}
@@ -246,6 +261,7 @@
     const selected=(s.recordingIds||[]).map(String);
     for(const f of snapshot?.materials||[]) {
       if(f.mime_type?.startsWith("audio/")&&!selected.includes(String(f.id)))continue;
+      if(!f.storage_path)continue;
       await open("crm-training-files",f.storage_path,f.name,f.mime_type?.startsWith("audio/"));
     }
     for(const recording of resources.recordings||[])
@@ -405,6 +421,29 @@
     finally{busy=false}
   }
   function mount() {
+    if(typeof window.renderProfile==="function"&&!window.ccSimpleTrainingProfileWrapped){
+      const original=window.renderProfile;
+      let profileId=null,profileTab="info";
+      const historyProfile=(id,tab)=>{
+        document.querySelector("#ccProfileTrainingHistory")?.remove();
+        if(tab!=="quality")return;
+        const host=$("#profileContent");if(!host)return;
+        const records=(state().trainingHistory||[]).filter(h=>h.employeeId!=null&&String(h.employeeId)===String(id));
+        if(!records.length)return;
+        const section=document.createElement("section");section.id="ccProfileTrainingHistory";section.className="panel";
+        section.innerHTML=`<div class="panel-head"><div class="panel-title">Historique des formations</div></div>
+          ${records.map(h=>`<article class="st-card"><b>${esc(h.title||h.topic||"Formation")}</b>
+            <small>${esc(h.date)} · ${esc(h.status)} · ${esc(h.trainer)}</small>
+            <p>${esc(h.details)} · ${esc(h.coveredContent)} · ${esc(h.observations)} · ${esc(h.notes)}</p>
+            <p>${esc(h.librarySnapshot?.title)} · ${esc(h.librarySnapshot?.description)}</p>
+          </article>`).join("")}`;
+        host.after(section);
+      };
+      window.renderProfile=function(id,tab="info"){const result=original.apply(this,arguments);profileId=id;profileTab=tab;historyProfile(id,tab);return result};
+      window.ccSimpleTrainingProfileWrapped=true;
+      window.crmRefreshTrainingHistoryProfile=()=>{const content=$("#ccProfileTrainingHistory");if(content)content.remove();
+        if(profileId!=null)historyProfile(profileId,profileTab)};
+    }
     if(!$("#ccSimpleTrainingCss")){
       const link=document.createElement("link");link.id="ccSimpleTrainingCss";link.rel="stylesheet";
       link.href="./src/training-simplified.css?v=20261222";document.head.append(link);

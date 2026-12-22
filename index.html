@@ -726,7 +726,7 @@ const defaultControlRules={
  required:{dailyReport:false,morning:false,evening:false,trainingMeeting:false,urgentMeeting:false},
  salary:{base:2000000,rdvTarget:3,rdv2:0,rdv1:0,rdv0:0,rdvBonusPerExtra:10000,lateGreen:0,lateOrange:0,lateRed:0,absenceHalf:0,absenceFull:0}
 };
-let controlRules=get("controlRules",defaultControlRules);window.crmToast=toast;window.crmGetLocalState=()=>({employees,candidates,archivedEmployees,archivedCandidates,appPermissions,tasks,taskHistory,qualityHistory,coachingHistory,onboardingHistory,attendanceHistory,reports,meetings,synthesisActions,docs,kpiRows,controlRules});
+let controlRules=get("controlRules",defaultControlRules);window.crmToast=toast;window.crmGetLocalState=()=>({employees,candidates,archivedEmployees,archivedCandidates,appPermissions,tasks,taskHistory,qualityHistory,coachingHistory,onboardingHistory,attendanceHistory,reports,meetings,synthesisActions,docs,kpiRows,controlRules,trainingHistory:get("trainingHistory",[]),trainingAgenda:get("trainingAgenda",[])});
 window.crmSetSharedState=(key,value)=>{if(key==="candidates")candidates=value;else if(key==="meetings")meetings=value;else if(key==="synthesisActions")synthesisActions=value;else throw new Error("Clé d’état partagé non autorisée");set(key,value);return true};
 controlRules.quality=controlRules.quality||{};
 controlRules.quality.beginner=controlRules.quality.beginner||controlRules.quality.production||{listens:2,coaching:2};
@@ -1654,10 +1654,7 @@ const qualityFormObserver=new MutationObserver(ensureQualityListenFields);qualit
 $("#modalForm").addEventListener("input",e=>{if(mode==="candidate"&&(e.target.name==="firstName"||e.target.name==="lastName"))renderCandidateDuplicateWarning()});
 $("#permissionRole")?.addEventListener("change",renderRolePermissionEditor);
 $("#modalForm").addEventListener("submit",e=>{e.preventDefault();saveModalForm()});
-const modalSaveButton=$("#modalForm").querySelector('button[type="submit"]');
-modalSaveButton.type="button";
-modalSaveButton.addEventListener("click",saveModalForm);
-$("#modalForm").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.tagName!=="TEXTAREA"){e.preventDefault();saveModalForm()}});
+$("#modalForm").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.matches("input,select")){e.preventDefault();e.currentTarget.requestSubmit()}});
 
 $("#empSearch").addEventListener("input",renderEmployees);$("#statusFilter").addEventListener("change",renderEmployees);$("#roleFilter").addEventListener("change",renderEmployees);$("#globalSearch").addEventListener("input",()=>{const value=$("#globalSearch").value.trim();if(value){go("employees");$("#empSearch").value=value;renderEmployees()}else{$("#empSearch").value="";if($("#screen-employees").classList.contains("active"))renderEmployees()}});
 $("#menu").onclick=()=>$("#sidebar").classList.toggle("open");if(innerWidth<700)$("#menu").style.display="block";window.addEventListener("resize",()=>$("#menu").style.display=innerWidth<700?"block":"none");

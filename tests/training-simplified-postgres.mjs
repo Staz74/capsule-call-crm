@@ -18,6 +18,13 @@ try {
   const config={connectionString:"postgres://postgres@127.0.0.1:"+port+"/postgres"};
   a=new pg.Client(config);b=new pg.Client(config);await a.connect();await b.connect();
   await a.query(await readFile(path.join(here,"training-simplified-fixture.sql"),"utf8"));
+  const legacy={id:"legacy-training",title:"Ancienne séance",status:"planned",date:"2026-12-20",
+    librarySnapshot:{title:"Version historique",description:"Support conservé"},caseIds:["case-1"],
+    questId:"quest-1",focusObservations:[{id:"listen-old",notes:"Observation"}],details:"Préparation",location:"Salle"};
+  const legacyDone={...legacy,id:"legacy-done",status:"completed",presentEmployeeIds:["1"]};
+  const legacyHistory=[{id:"history-1",eventId:"legacy-done",employeeId:"1",status:"completed",notes:"Bilan ancien"}];
+  await a.query("insert into crm_state(state_key,payload) values ('trainingAgenda',$1),('trainingHistory',$2)",
+    [JSON.stringify([legacy,legacyDone]),JSON.stringify(legacyHistory)]);
   const migration=path.join(here,"../supabase/migrations/20261222134653_simplified_training_schedule.sql");
   await a.query(await readFile(migration,"utf8"));
   const ids=[1,2,3,4].map(n=>"00000000-0000-0000-0000-00000000000"+n);
@@ -28,6 +35,16 @@ try {
   const input=(time,employees=["1"],extra={})=>({action:"schedule",requestId:crypto.randomUUID(),title:"Exercice",trainerId:ids[0],
     date:day,time,duration:60,employeeIds:employees,taxonomyKeys:["quality:objection"],...extra});
   const schedule=async(c,v,etag=null)=>call(c,"crm_training_schedule",[JSON.stringify(v),etag]);
+  const oldRows=await call(a,"crm_training_schedule_read");
+  const old=oldRows.find(x=>x.session.id===legacy.id);
+  assert.deepEqual(old.session,legacy);
+  await assert.rejects(schedule(a,input("10:00",["1"],{id:legacy.id}),old.etag),e=>e.code==="PT409");
+  await assert.rejects(schedule(a,{action:"cancel",id:legacy.id},old.etag),e=>e.code==="PT409");
+  await a.query("reset role");
+  const preserved=(await a.query("select state_key,payload from crm_state where state_key in ('trainingAgenda','trainingHistory')")).rows;
+  assert.deepEqual(preserved.find(x=>x.state_key==="trainingAgenda").payload,[legacy,legacyDone]);
+  assert.deepEqual(preserved.find(x=>x.state_key==="trainingHistory").payload,legacyHistory);
+  await login(a,ids[0],"responsable_formation");
   // Only a verified private PDF or actual teaching content makes a support available.
   await a.query("reset role");
   const support=(await a.query("insert into crm_training_library(title,taxonomy_keys,content) values ('Support privé',array['quality:objection'],'{\"document_path\":\"private.pdf\"}') returning id")).rows[0].id;

@@ -93,6 +93,8 @@ begin
    if old_item is null then raise exception 'Séance introuvable' using errcode='PT404'; end if;
    if p_expected is null or md5(old_item::text)<>p_expected then
      raise exception 'Séance modifiée par un autre utilisateur' using errcode='PT409'; end if;
+   if coalesce(old_item->>'managedSchedule','false')<>'true' then
+     raise exception 'Séance historique accessible en lecture seule' using errcode='PT409'; end if;
  else
    if action<>'schedule' then raise exception 'Séance requise'; end if;
    if coalesce(p_input->>'requestId','') !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
