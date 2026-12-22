@@ -21,14 +21,25 @@ let rules={quality:{beginner:{listens:5,coaching:5,listenDays:[1,2,3,4,5],coachi
  required:{dailyReport:false,morning:false,evening:false,trainingMeeting:false,urgentMeeting:false,
  dailyReportDays:[4],morningDays:[1],eveningDays:[],trainingMeetingDays:[],urgentMeetingDays:[]},
  salary,occupationAlerts:{teleprospection:{},conseiller:{}}};
+// Option de recette intégrée : les lectures et écritures passent par PostgREST local.
+const api=process.env.RECIPE_API_URL,token=process.env.RECIPE_API_TOKEN;
+async function apiRequest(route,body){
+ if(!api||!token)throw Error('API de recette absente');
+ const r=await fetch(api+route,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ if(!r.ok)throw Error('PostgREST '+r.status);return r.json();
+}
+async function readRules(){return (await apiRequest('/crm_state?state_key=eq.controlRules&select=payload'))[0].payload}
+async function writeRules(next){const base=await readRules();await apiRequest('/rpc/crm_merge_state',{p_state_key:'controlRules',p_base:base,p_next:next});return readRules()}
+if(api){const base=await readRules();await apiRequest('/rpc/crm_merge_state',{p_state_key:'controlRules',p_base:base,p_next:rules});}
 let fail=false;
 const server=createServer(async(req,res)=>{
  if(req.url==='/rules'&&req.method==='POST'){
    let body='';for await(const chunk of req)body+=chunk;
    if(fail){res.writeHead(503);res.end('indisponible');return}
-   rules=JSON.parse(body);res.end('ok');return;
+   try{const next=JSON.parse(body);rules=api?await writeRules(next):next;res.end('ok')}catch{res.writeHead(409);res.end('conflit')}return;
  }
  if(req.url==='/failure'){fail=true;res.end('ok');return}
+ if(api)rules=await readRules();
  const json=JSON.stringify(rules).replace(/</g,'\\u003c');
  res.setHeader('content-type','text/html; charset=utf-8');
  res.end(`<!doctype html><meta charset="utf-8"><div id="qualityRules"></div><div id="meetingRules"></div><div id="salaryRules"></div>
@@ -109,7 +120,7 @@ try{
  assert.equal(await evaluate(a,"(async()=>{document.querySelector('#save').click();return await window.lastSave})()"),false);
  assert.match(await evaluate(a,'window.lastToast'),/non confirmées/);
  assert.equal(rules.required.dailyReport,true);
- console.log('Chromium : enregistrement, quitter/rouvrir, rechargement, deux sessions, jeudi, jours débutants et échec de sauvegarde vérifiés.');
+ console.log('Chromium'+(api?' + PostgREST réel':'')+' : enregistrement, quitter/rouvrir, rechargement, deux sessions, jeudi, jours débutants et échec de sauvegarde vérifiés.');
 }finally{
  ws?.close();chrome.kill();server.close();await new Promise(r=>setTimeout(r,500));
  if(path.dirname(profile)===tmpdir()&&path.basename(profile).startsWith('capsule-browser-recipe-'))await rm(profile,{recursive:true,force:true,maxRetries:5}).catch(()=>{});
