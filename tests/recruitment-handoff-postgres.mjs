@@ -1,0 +1,50 @@
+// PostgreSQL temporaire, deux connexions et données entièrement fictives.
+import {readFile,mkdtemp,rm} from "node:fs/promises";
+import {existsSync} from "node:fs";
+import {spawnSync} from "node:child_process";
+import {createServer} from "node:net";
+import {tmpdir} from "node:os";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+import assert from "node:assert/strict";
+if(!process.env.PG_BIN||!process.env.PG_MODULE)throw Error("PG_BIN et PG_MODULE requis");
+const {default:pg}=await import(process.env.PG_MODULE);
+const dir=path.dirname(fileURLToPath(import.meta.url));
+const temp=await mkdtemp(path.join(tmpdir(),"capsule-handoff-recipe-")),data=path.join(temp,"data");
+const run=(exe,args)=>{const r=spawnSync(path.join(process.env.PG_BIN,exe+(process.platform==="win32"?".exe":"")),args,{windowsHide:true,stdio:"ignore",timeout:60000});if(r.status!==0)throw Error(exe+" a échoué");};
+const server=createServer();await new Promise(r=>server.listen(0,"127.0.0.1",r));const port=server.address().port;await new Promise(r=>server.close(r));
+let admin,a,b;
+try{
+ run("initdb",["-D",data,"-U","postgres","-A","trust","--no-locale","-E","UTF8"]);
+ run("pg_ctl",["-D",data,"-l",path.join(temp,"postgres.log"),"-o","-h 127.0.0.1 -p "+port,"-w","start"]);
+ const connect=async()=>{const c=new pg.Client({connectionString:"postgres://postgres@127.0.0.1:"+port+"/postgres"});await c.connect();return c;};
+ admin=await connect();a=await connect();b=await connect();
+ const query=(c,s,p=[])=>c.query(s,p);
+ const fixture=await readFile(path.join(dir,"recruitment-publications-postgres.mjs"),"utf8");
+ const start=fixture.indexOf("await exec(`")+12,end=fixture.indexOf("`);",start);
+ if(start<12||end<0)throw Error("Fixture absente");
+ await query(admin,fixture.slice(start,end));
+ const previous=await readFile(path.join(dir,"../supabase/migrations/20261214160000_phase12_recruitment_announcements_calendar.sql"),"utf8");
+ const at=previous.indexOf("create or replace function public.crm_recruitment_record_application_total");
+ await query(admin,previous.slice(at,previous.indexOf("$$;",at)+3));
+ await query(admin,await readFile(path.join(dir,"../supabase/migrations/20261221155641_recruitment_publication_reminders.sql"),"utf8"));
+ for(const c of [a,b])await query(c,"select set_config('test.uid','a3013e8a-506d-4dc8-9a32-25dd3ef5ecfa',false),set_config('test.role','rh',false);set role authenticated");
+ const ids=(await query(admin,"insert into crm_recruitment_candidates(status) values('retained'),('retained'),('retained'),('retained') returning id")).rows.map(r=>r.id);
+ const transfer=(c,id)=>query(c,"select crm_recruitment_handoff($1) id",[id]).then(r=>r.rows[0].id);
+ const same=await Promise.all([transfer(a,ids[0]),transfer(b,ids[0])]);assert.equal(same[0],same[1]);
+ const different=await Promise.all([transfer(a,ids[1]),transfer(b,ids[2])]);assert.notEqual(different[0],different[1]);
+ const before=(await query(admin,"select payload from crm_state where state_key='candidates'")).rows[0].payload;
+ assert.equal(before.length,3);assert.equal(new Set(before.map(x=>x.id)).size,3);
+ await query(admin,`create function fail_link() returns trigger language plpgsql as $$
+ begin if new.id='${ids[3]}'::uuid then raise exception 'panne simulée';end if;return new;end $$;
+ create trigger fail_link before update on crm_recruitment_candidates for each row execute function fail_link();`);
+ await assert.rejects(()=>transfer(a,ids[3]),/panne simulée/);
+ assert.deepEqual((await query(admin,"select payload from crm_state where state_key='candidates'")).rows[0].payload,before);
+ await query(b,"select set_config('test.role','employee',false)");
+ await assert.rejects(()=>transfer(b,ids[0]),/not_allowed/);
+ console.log("PostgreSQL local : transfert concurrent, identifiants uniques, rollback et refus vérifiés.");
+}finally{
+ for(const c of [a,b,admin])if(c)await c.end().catch(()=>{});
+ if(existsSync(path.join(data,"postmaster.pid")))run("pg_ctl",["-D",data,"-m","fast","-w","stop"]);
+ if(path.dirname(temp)===tmpdir()&&path.basename(temp).startsWith("capsule-handoff-recipe-"))await rm(temp,{recursive:true,force:true,maxRetries:3});
+}
