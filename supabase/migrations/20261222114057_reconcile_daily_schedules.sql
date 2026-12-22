@@ -603,7 +603,7 @@ language plpgsql security definer set search_path='' as $$
 declare
   today date:=(now() at time zone 'Europe/Zurich')::date;
   employees jsonb; archived jsonb; rules jsonb; tasks jsonb; history jsonb; reports jsonb; evidence jsonb;
-  task_history jsonb; history_changed boolean:=false; changes jsonb:='{}'; result jsonb; t jsonb; expected boolean; changed integer:=0; next_task jsonb;
+  task_history jsonb; history_changed boolean:=false; changes jsonb:='{}'; result jsonb; t jsonb; expected boolean; changed integer:=0; next_task jsonb; base_task jsonb;
 begin
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('capsule_daily_schedule',0));
   select payload into tasks from public.crm_state where state_key='tasks' for update;
@@ -633,17 +633,21 @@ begin
       then
         expected:=public.crm_daily_schedule_expected(t,employees,archived,rules);
         evidence:=public.crm_daily_source_record(t,employees,archived,history,coaching,reports);
-        if evidence is not null and normalize(coalesce(t->>'status',''),NFC) in ('À faire','A faire','En cours') then
+        if evidence is not null and (normalize(coalesce(t->>'status',''),NFC) in ('À faire','A faire','En cours')
+          or (expected is true and t->>'status'='Annulée' and t->>'cancelled_reason'='schedule_review_confirmed')) then
+          base_task:=case when t->>'status'='Annulée' then
+            (t-'cancelled_reason'-'cancelledAt')||jsonb_build_object('previous_cancelled_reason',t->'cancelled_reason',
+              'previous_cancelled_at',t->'cancelledAt','restoredAt',now()) else t end;
           if split_part(t->>'id',':',2)='listen' and not exists(
             select 1 from jsonb_array_elements(task_history) h
             where h->>'taskId'=t->>'id' and coalesce(h->>'completedAt','')<>''
           ) then
-            next_task:=t||jsonb_build_object('status','En cours','qualityObservationIds',
+            next_task:=base_task||jsonb_build_object('status','En cours','qualityObservationIds',
               (select coalesce(jsonb_agg(distinct v),'[]'::jsonb) from (
                 select v from jsonb_array_elements(coalesce(t->'qualityObservationIds','[]')) v
                 union all select evidence->'id') ids));
           else
-            next_task:=t||jsonb_build_object('status','Terminée','completedOn',left(t->>'due',10),'completionSourceKind','record','completionSourceId',evidence->'id');
+            next_task:=base_task||jsonb_build_object('status','Terminée','completedOn',left(t->>'due',10),'completionSourceKind','record','completionSourceId',evidence->'id');
             if evidence->>'createdAt' is not null then next_task:=next_task||jsonb_build_object('completedAt',evidence->>'createdAt'); end if;
             if not exists(select 1 from jsonb_array_elements(task_history) h where h->>'taskId'=t->>'id' and coalesce(h->>'completedAt','')<>'') then
               task_history:=task_history||jsonb_build_array(jsonb_build_object(
@@ -735,6 +739,8 @@ begin
       and (
         o->>'cancelled_reason'='schedule_review_confirmed'
         and (normalize(coalesce(x.n->>'status',''),NFC)='À faire'
+          or (x.n->>'status'='En cours' and split_part(o->>'id',':',2)='listen'
+            and public.crm_daily_source_record(o,employees,archived,quality,coaching,reports) is not null)
           or (x.n->>'status'='Terminée' and x.n->>'completionSourceKind'='record'
             and public.crm_daily_source_record(o,employees,archived,quality,coaching,reports) is not null))
         and (x.n->>'employeeId') is not distinct from (o->>'employeeId')
@@ -778,6 +784,11 @@ revoke all on function public.crm_daily_schedule_expected(jsonb,jsonb,jsonb,json
 create function public.crm_schedule_journal_changed() returns trigger
 language plpgsql security definer set search_path='' as $$
 begin
+  -- Le journal est déjà verrouillé par cette écriture. Ne pas attendre
+  -- un générateur qui pourrait lui-même attendre ce journal.
+  if not pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('capsule_daily_schedule',0)) then
+    return new;
+  end if;
   if old.payload is distinct from new.payload then perform public.crm_generate_daily_tasks(); end if;
   return new;
 end $$;

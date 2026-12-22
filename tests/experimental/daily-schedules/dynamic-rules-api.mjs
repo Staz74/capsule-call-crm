@@ -129,6 +129,28 @@ try{
  assert.equal(afterSource.find(t=>t.id===listen).status,'Terminée');
  journal=(await read('taskHistory',admin)).data[0].payload;
  assert.equal(journal.filter(h=>h.taskId===listen).length,1);
+ // Annulation par règle, preuves saisies pendant la désactivation, puis réactivation.
+ await q("update crm_state set payload=payload||$1::jsonb where state_key='employees'",[JSON.stringify([{id:'4',name:'Réactivation',status:'Autonome'}])]);
+ const enabledRules=(await q("select payload from crm_state where state_key='controlRules'")).rows[0].payload;
+ const disabledRules=structuredClone(enabledRules);
+ Object.assign(disabledRules.quality.autonomy,{listens:0,coaching:0,listenDays:[],coachingDays:[]});
+ await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(disabledRules)]);
+ const l4='auto:listen:4:'+today.d+':1',c4='auto:coach:4:'+today.d+':1';
+ await sourceWrite('qualityHistory',{id:'quality-4',employeeId:'4',date:today.d,qualityTaskId:l4});
+ await sourceWrite('coachingHistory',{id:'coach-4',employeeId:'4',date:today.d,coachingTaskId:c4});
+ await q("update crm_state set payload=$1 where state_key='controlRules'",[JSON.stringify(enabledRules)]);
+ let restored=(await read('tasks',admin)).data[0].payload;
+ assert.equal(restored.find(t=>t.id===l4).status,'En cours');
+ assert.equal(restored.find(t=>t.id===c4).status,'Terminée');
+ assert.equal(restored.find(t=>t.id===l4).previous_cancelled_reason,'schedule_review_confirmed');
+ // Une écriture de journal déjà verrouillée ne doit pas attendre le générateur
+ // qui détient le verrou de planification et peut avoir besoin du journal.
+ await q("begin;set local lock_timeout='3s';select pg_advisory_xact_lock(hashtextextended('capsule_daily_schedule',0))");
+ await other.query("begin;set local lock_timeout='2s';set local statement_timeout='3s'");
+ await other.query("update crm_state set payload=payload||$1::jsonb where state_key='taskHistory'",[JSON.stringify([{id:'concurrent-journal',taskId:'other',completedAt:new Date().toISOString()}])]);
+ await other.query('commit');
+ await q("update crm_state set payload=payload where state_key='taskHistory'");
+ await q('commit');
  // Reproduction du réglage autonome jeudi uniquement, sur quatorze profils fictifs.
  const cohort=Array.from({length:14},(_,i)=>({id:String(101+i),name:'Recette '+i,status:i<5?'Autonome':'Débutant',manager:'Fixture'}));
  const week=[today.w,...[1,2,3,4,5,6,7].filter(d=>d!==today.w).slice(0,4)].sort();
