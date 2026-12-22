@@ -733,13 +733,12 @@ controlRules.quality.beginner=controlRules.quality.beginner||controlRules.qualit
 controlRules.quality.autonomy=controlRules.quality.autonomy||{listens:2,coaching:1};
 delete controlRules.quality.production;
 delete controlRules.quality.training;
-set("controlRules",controlRules);
 controlRules.occupationAlerts=controlRules.occupationAlerts||{};
 for(const key of ["teleprospection","conseiller"]){
  controlRules.occupationAlerts[key]={minEligible:0,minWorkedDays:0,minDropPoints:0,approved:false,...(controlRules.occupationAlerts[key]||{})};
 }
 controlRules.required=controlRules.required||defaultControlRules.required;
-controlRules.salary={...defaultControlRules.salary,...(controlRules.salary||{})};set("controlRules",controlRules);
+controlRules.salary={...defaultControlRules.salary,...(controlRules.salary||{})};
 function persistControlRules(){set("controlRules",controlRules)}
 function stageKeyForEmployee(e){const s=collaboratorStage(e.id);return s.stage==="training"?null:s.stage}
 function salaryBreakdown(e){
@@ -1286,7 +1285,7 @@ function renderControlModule(){
  const fields=[["base","Salaire de base (Ar)",sal.base],["rdvTarget","Objectif RDV / jour",sal.rdvTarget],["rdv2","Malus si 2 RDV (Ar)",sal.rdv2],["rdv1","Malus si 1 RDV (Ar)",sal.rdv1],["rdv0","Malus si 0 RDV (Ar)",sal.rdv0],["rdvBonusPerExtra","Bonus par RDV supplémentaire (Ar)",sal.rdvBonusPerExtra],["lateGreen","Malus retard vert (Ar)",sal.lateGreen],["lateOrange","Malus retard orange (Ar)",sal.lateOrange],["lateRed","Malus retard rouge (Ar)",sal.lateRed],["absenceHalf","Malus absence demi-journée (Ar)",sal.absenceHalf],["absenceFull","Malus absence journée (Ar)",sal.absenceFull]];
  s.innerHTML=`<div class="control-row"><div><b>Objectif de rendez-vous</b><small>À partir de cet objectif, aucun malus RDV n’est appliqué.</small></div><div><label>RDV / jour</label><input type="text" inputmode="numeric" data-salary="rdvTarget" value="${sal.rdvTarget}"></div><div><label>Salaire de base (Ar)</label><input type="text" inputmode="numeric" data-salary="base" value="${sal.base}"></div></div><div class="control-row salary-rdv-row"><div><b>Malus selon les rendez-vous</b><small>Montant déduit pour chaque journée sous l’objectif.</small></div><div class="salary-rdv-fields">${[["rdv2","2 RDV"],["rdv1","1 RDV"],["rdv0","0 RDV"]].map(([k,l])=>`<div><label>${l} · Ar</label><input type="text" inputmode="numeric" data-salary="${k}" value="${sal[k]}"></div>`).join("")}</div></div><div class="control-row salary-bonus-row"><div><b>Bonus par rendez-vous supplémentaire</b><small>Au-delà de l’objectif quotidien : avec un objectif de 3, 4 RDV donnent 10 000 Ar et 5 RDV donnent 20 000 Ar.</small></div><div><label>Montant par RDV au-delà de l’objectif · Ar</label><input type="text" inputmode="numeric" data-salary="rdvBonusPerExtra" value="${sal.rdvBonusPerExtra}"></div></div><div class="control-row salary-late-row"><div><b>Malus selon le retard</b><small>Montant appliqué à chaque événement de retard enregistré.</small></div><div class="salary-late-fields">${[["lateGreen","Vert · Ar"],["lateOrange","Orange · Ar"],["lateRed","Rouge · Ar"]].map(([k,l])=>`<div><label>${l}</label><input type="text" inputmode="numeric" data-salary="${k}" value="${sal[k]}"></div>`).join("")}</div></div><div class="control-row"><div><b>Malus selon les absences</b><small>Montant appliqué à chaque absence enregistrée.</small></div>${[["absenceHalf","Demi-journée · Ar"],["absenceFull","Journée · Ar"]].map(([k,l])=>`<div><label>${l}</label><input type="text" inputmode="numeric" data-salary="${k}" value="${sal[k]}"></div>`).join("")}</div><p class="hint">Les montants sont à saisir par toi. Aucun barème n’est prérempli. Le calcul reste une estimation tant que les imports KPI et les règles de paie ne sont pas validés.</p>`;
 }
-async function saveControlModule(){
+async function saveControlModule(scheduleDraft=null){
  for(const key of ["teleprospection","conseiller"]){
   const approved=document.querySelector(`[data-rule="occupationAlerts.${key}.approved"]`);
   if(approved?.checked&&["minEligible","minWorkedDays","minDropPoints"].some(field=>!(Number(document.querySelector(`[data-rule="occupationAlerts.${key}.${field}"]`)?.value)>0))){
@@ -1305,13 +1304,14 @@ async function saveControlModule(){
   if(!Number.isFinite(amount)){toast("Montant invalide. Utilise uniquement des chiffres.");el.focus();return}
   parsedSalary.push([el.dataset.salary,Math.max(0,amount)]);
  }
+ if(scheduleDraft){for(const [stage,values] of Object.entries(scheduleDraft.quality)){Object.assign(controlRules.quality[stage],values)} Object.assign(controlRules.required,scheduleDraft.required);}
  document.querySelectorAll("[data-rule]").forEach(el=>{const path=el.dataset.rule.split(".");let obj=controlRules;for(let i=0;i<path.length-1;i++)obj=obj[path[i]];obj[path[path.length-1]]=el.type==="checkbox"?el.checked:Math.max(0,Number(el.value)||0)});
  parsedSalary.forEach(([key,value])=>controlRules.salary[key]=value);
  persistControlRules();
  try{
-  if(window.crmFlushState)await window.crmFlushState("controlRules");
+  if(window.crmFlushState && !await window.crmFlushState("controlRules")){toast("Règles non confirmées dans Supabase. Vérifie la synchronisation avant de réessayer.");return false;}
  }catch(error){console.error("Enregistrement des règles de salaire:",error);toast("Échec de l’enregistrement dans Supabase. Les valeurs n’ont pas été confirmées.");return}
- renderControlModule();ensureMandatoryTasks();renderTasks();renderDash();if(currentProfileId)renderProfile(currentProfileId,currentProfileTab);toast("Règles enregistrées et synchronisées.");
+ renderControlModule();ensureMandatoryTasks();renderTasks();renderDash();if(currentProfileId)renderProfile(currentProfileId,currentProfileTab);toast("Règles enregistrées et synchronisées.");return true;
 }
 function pruneCompletedTasks(){
  const now=new Date(),todayKey=taskDateKey(now);let changed=false;
@@ -1338,12 +1338,7 @@ function ensureMandatoryTasks(){
   const task={id:uid,title,desc,owner,due,status,priority:"Normale",source:"Contrôle",action};
   if(found){const previousStatus=found.status;Object.assign(found,task);if(["En cours","Terminée"].includes(previousStatus))found.status=previousStatus}else tasks.push(task);
  };
-  Object.entries(controlRules.required).forEach(([k,on])=>{if(on){const labels={dailyReport:"Valider le rapport journalier",morning:"Préparer la réunion du matin",evening:"Préparer la réunion du soir",trainingMeeting:"Préparer la réunion formation",urgentMeeting:"Préparer la réunion urgence"};const reportKinds={dailyReport:"Rapport journalier",morning:"Réunion du matin",evening:"Réunion du soir",trainingMeeting:"Réunion formation",urgentMeeting:"Réunion urgence"};const label=labels[k];const alreadyRecorded=reports.some(r=>r.date===dateKey(today)&&r.kind===reportKinds[k]);if(!alreadyRecorded)add(`${k}:${dateKey(today)}`,label,"Ouvrir le formulaire et enregistrer le compte rendu.","Responsable",dateKey(today),"À faire",k)}});
-  tasks=tasks.filter(t=>{
-   const daily=String(t.id).match(/^auto:(dailyReport|morning|evening|trainingMeeting|urgentMeeting):(\d{4}-\d{2}-\d{2})$/);
-   if(daily&&daily[2]===dateKey(today)){const kinds={dailyReport:"Rapport journalier",morning:"Réunion du matin",evening:"Réunion du soir",trainingMeeting:"Réunion formation",urgentMeeting:"Réunion urgence"};return !!controlRules.required[daily[1]]&&!reports.some(r=>r.date===daily[2]&&r.kind===kinds[daily[1]]);}
-   return true;
-  });
+  Object.entries(controlRules.required).forEach(([k,on])=>{if(on===true&&["dailyReport","morning","evening","trainingMeeting","urgentMeeting"].includes(k)&&Array.isArray(controlRules.required[k+"Days"])&&controlRules.required[k+"Days"].includes(today.getUTCDay()||7)){const labels={dailyReport:"Valider le rapport journalier",morning:"Préparer la réunion du matin",evening:"Préparer la réunion du soir",trainingMeeting:"Préparer la réunion formation",urgentMeeting:"Préparer la réunion urgence"};const reportKinds={dailyReport:"Rapport journalier",morning:"Réunion du matin",evening:"Réunion du soir",trainingMeeting:"Réunion formation",urgentMeeting:"Réunion urgence"};const label=labels[k];const alreadyRecorded=reports.some(r=>r.date===dateKey(today)&&r.kind===reportKinds[k]);if(!alreadyRecorded)add(`${k}:${dateKey(today)}`,label,"Ouvrir le formulaire et enregistrer le compte rendu.","Responsable",dateKey(today),"À faire",k)}});
  set("tasks",tasks);
 }
 function openQualityDetail(x){
