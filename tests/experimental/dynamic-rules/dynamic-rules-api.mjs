@@ -122,6 +122,10 @@ try{
  assert.equal(afterSource.find(t=>t.id===listen).status,'Terminée');
  journal=(await read('taskHistory',admin)).data[0].payload;
  assert.equal(journal.filter(h=>h.taskId===listen).length,1);
+ if(process.env.CHROME_BIN){
+   const browser=spawn(process.execPath,[path.join(dir,'dynamic-rules-browser.mjs')],{windowsHide:true,env:{...process.env,RECIPE_API_URL:'http://127.0.0.1:'+apiPort,RECIPE_API_TOKEN:admin},stdio:'inherit'});
+   const exit=await new Promise(r=>browser.once('exit',r));if(exit!==0)throw Error('Recette navigateur/API échouée : '+exit);
+ }
  if(process.env.BENCHMARK==='1'){
    await q("update crm_state set payload=payload||(select jsonb_agg(jsonb_build_object('id','history:'||n,'status','Terminée','due','2025-01-01')) from generate_series(1,5000) n) where state_key='tasks'");
    await q("update crm_state set payload=(select jsonb_agg(jsonb_build_object('id',n,'date','2025-01-01')) from generate_series(1,10000) n) where state_key='qualityHistory'");
