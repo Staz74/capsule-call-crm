@@ -17,7 +17,11 @@ window.crmCloudIsReady=()=>false;
 window.crmCanPage=()=>true;
 document.querySelector("#authGate").hidden=true;
 const dirty=new Set(),setItem=Storage.prototype.setItem;
-Storage.prototype.setItem=function(key,value){if(key.startsWith("capsule_"))dirty.add(key.slice(8));return setItem.call(this,key,value)};
+Storage.prototype.setItem=function(key,value){
+ if(window.failLocalKey===key)throw new DOMException("Stockage saturé","QuotaExceededError");
+ if(key.startsWith("capsule_"))dirty.add(key.slice(8));return setItem.call(this,key,value)
+};
+window.crmCloudSave=async()=>true;
 window.crmFlushState=async key=>{
  if(!dirty.has(key))return true;
  const r=await fetch("/flush",{method:"POST",body:JSON.stringify({key,payload:crmGetLocalState()[key]})});
@@ -260,6 +264,24 @@ try{
  failKey="";await page.locator("[data-quality-finish]").click();
  await page.waitForFunction(()=>document.querySelector("#ccTaskManagerModal")?.style.display==="none");
  assert.equal(histories.taskHistory.filter(h=>h.taskId.includes(":3")).length,1);
+ for(const key of ["tasks","taskHistory"]){
+  const id="quota-"+key;
+  await page.evaluate(async id=>{
+   const s=crmGetLocalState();s.tasks.push({id,title:"Recette stockage",status:"À faire"});
+   set("tasks",s.tasks);await crmFlushState("tasks");openTaskAction(id);
+  },id);
+  await page.locator('#modalForm [name="summary"]').fill("Compte rendu unique");
+  await page.evaluate(key=>window.failLocalKey="capsule_"+key,key);
+  await page.locator('#modalForm button[type="submit"]').click();
+  await page.waitForFunction(()=>document.querySelector("#toast")?.textContent.includes("Stockage saturé"));
+  const localId=await page.evaluate(id=>crmGetLocalState().taskHistory.find(h=>h.taskId===id)?.id,id);
+  assert.ok(localId);
+  await page.evaluate(()=>window.failLocalKey="");
+  await page.locator('#modalForm button[type="submit"]').click();
+  await page.waitForFunction(()=>!document.querySelector("#modalbg").classList.contains("open"));
+  assert.equal(histories.taskHistory.filter(h=>h.taskId===id).length,1);
+  assert.equal(histories.taskHistory.find(h=>h.taskId===id).id,localId);
+ }
  console.log("Index réel : écoute et coaching séparés, trois échecs de sauvegarde/reprises, historique unique, statut terminal et deux contextes ; API simulée.");
 }finally{await browser?.close();server.close()}
 
