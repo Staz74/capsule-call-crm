@@ -9,8 +9,8 @@
     // Search, filters and period selectors only change the current view.
     if (field.matches("input[type=search],[role=searchbox],[data-ui-only],#globalSearch,#empSearch,#statusFilter,#roleFilter,#candidateOccupationFilter,#candidateStatusFilter,#qualityEmployeeFilter,#ccTaskSearch,#ccTaskManagerFilter,#ccTaskCategoryFilter,#ccTaskAssigneeFilter,#synthesisColorFilter,#payrollMonth,#profileAppointmentsMonth,#ccProfileMonth")||
       /(?:Search|Filter|Sort)$/.test(field.id||"")||field.closest("[data-filter-toolbar]")) return;
-    owners.set(field,{form:field.form?.id||"",id:field.id||"",name:field.name||"",
-      modal:field.closest("#modalForm")?document.querySelector("#modalTitle")?.textContent||"":"",
+    owners.set(field,{context:field.closest("[data-draft-context]")?.dataset.draftContext||"",
+      form:field.form?.id||"",id:field.id||"",name:field.name||"",
       account:window.crmCurrentProfile?.()?.id||""});
     dirty.add(field);editVersion++;
   }
@@ -40,10 +40,13 @@
     for(const old of [...dirty]){
       if(old.isConnected)continue;
       const owner=owners.get(old);
-      if(!owner||owner.account!==(window.crmCurrentProfile?.()?.id||""))continue;
+      // Un titre ou un nom de formulaire ne désigne pas une fiche.
+      // Sans contexte métier stable, conserver la saisie détachée sans la réinjecter.
+      if(!owner?.context||owner.account!==(window.crmCurrentProfile?.()?.id||""))continue;
       const matches=[...document.querySelectorAll(fieldSelector)].filter(f=>
+        f.closest("[data-draft-context]")?.dataset.draftContext===owner.context&&
         (owner.id?f.id===owner.id:owner.form&&owner.name&&f.form?.id===owner.form&&f.name===owner.name)&&
-        (!owner.modal||document.querySelector("#modalTitle")?.textContent===owner.modal));
+        !f.closest("#loginForm"));
       if(matches.length!==1||dirty.has(matches[0]))continue;
       const target=matches[0];
       if(old.type==="file"){try{target.files=old.files}catch{continue}}
@@ -66,16 +69,28 @@
       notice = document.createElement("div");
       notice.setAttribute("role","status");
       notice.style.cssText="position:fixed;top:16px;right:16px;z-index:2147483000;max-width:90vw;padding:14px;background:#24152c;color:white;border:1px solid #bc77a4;border-radius:12px;font:14px system-ui";
-      const label=document.createElement("span"), button=document.createElement("button"), discard=document.createElement("button"),restore=document.createElement("button");
+      const label=document.createElement("span"), button=document.createElement("button"), discard=document.createElement("button"),restore=document.createElement("button"),copy=document.createElement("button");
       restoreButton=restore;
-      button.type=discard.type=restore.type="button"; button.textContent="Recharger"; discard.textContent="Abandonner les saisies locales";
+      button.type=discard.type=restore.type=copy.type="button"; button.textContent="Recharger"; discard.textContent="Abandonner les saisies locales";
       restore.textContent="Restaurer les saisies";
       restore.onclick=()=>{const count=restoreDetached();display();if(!count)notice.querySelector("span").textContent="Rouvre le formulaire d’origine pour restaurer la saisie."};
+      copy.textContent="Copier les saisies détachées";
+      copy.onclick=async()=>{
+        const account=window.crmCurrentProfile?.()?.id||"";
+        if(!account)return;
+        const fields=[...dirty].filter(f=>!f.isConnected&&owners.get(f)?.account===account&&f.type!=="file");
+        if(!fields.length)return;
+        try{
+          await navigator.clipboard.writeText(fields.map(f=>(f.name||f.id||"Champ")+" : "+(
+            /^(checkbox|radio)$/.test(f.type)?String(f.checked):f.isContentEditable?f.textContent:f.value)).join("\n"));
+          notice.querySelector("span").textContent="Saisies copiées. Vérifie la fiche avant de les reporter.";
+        }catch{notice.querySelector("span").textContent="Copie indisponible. Garde cet onglet ouvert."}
+      };
       button.onclick=()=>{sessionStorage.removeItem("ccReleaseReloadAttempt");void reload()};
       discard.onclick=()=>{if(confirm("Abandonner les saisies locales non enregistrées et recharger ?")) {
         dirty.clear(); editVersion++; window.dispatchEvent(new Event("cc:local-drafts-cleared")); void reload();
       }};
-      notice.append(label,button,restore,discard);document.body.append(notice);
+      notice.append(label,button,restore,copy,discard);document.body.append(notice);
     }
     notice.querySelector("span").textContent=hasDraft()?"Saisies en cours. Termine ou annule avant la mise à jour.":"Mise à jour disponible.";
     if(restoreButton)restoreButton.hidden=![...dirty].some(f=>!f.isConnected);
@@ -129,3 +144,4 @@
   document.addEventListener("reset",()=>setTimeout(check,0),true);
   window.setInterval(check,60000);void check();
 })();
+
