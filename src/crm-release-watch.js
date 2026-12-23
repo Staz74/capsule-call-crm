@@ -1,7 +1,7 @@
 (() => {
   const build = new URL(document.currentScript.src).searchParams.get("v") || "legacy";
   const dirty = new Set(), owners=new WeakMap();
-  let notice, restoreButton, latest = "", flight, reloading = false, remote = false, beforeRemote, editVersion=0;
+  let notice, restoreButton, latest = "", flight, reloading = false, remote = false, beforeRemote, editVersion=0, fileIndex=0;
   const fieldSelector = "input,textarea,select,[contenteditable=true]";
   function remember(e) {
     const field = e.target;
@@ -96,7 +96,7 @@
         const selected=[...dirty].filter(f=>!f.isConnected&&f.type==="file"&&owners.get(f)?.account===account)
           .flatMap(f=>[...f.files]);
         if(!selected.length)return;
-        const file=selected[0],url=URL.createObjectURL(file),link=document.createElement("a");
+        const file=selected[fileIndex++%selected.length],url=URL.createObjectURL(file),link=document.createElement("a");
         link.href=url;link.download=file.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
         notice.querySelector("span").textContent="Fichier récupéré. Garde cet onglet ouvert pour les autres fichiers.";
       };
