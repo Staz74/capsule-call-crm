@@ -892,6 +892,13 @@
     const userId = String(pendingUserId);
     const queued = cloudSaveQueued.get(key);
     const pending = readPendingCloudWrites()[key];
+    const failed=failedCloudSaves.get(key);
+    if(failed?.userId===userId && (failed.conflict||!sameCloudPayload(failed.payload,payload))){
+      const versions=[...(failed.versions||[failed.payload]),payload];
+      failedCloudSaves.set(key,{...failed,conflict:true,versions});
+      for(const version of versions)recordCloudConflict(key,cloudBase.get(key)??null,version,userId,false,true);
+      setSync("Conflit local · vérification nécessaire",true);return Promise.resolve(false);
+    }
     const hasPendingForUser = pending?.userId === userId;
     if (hasPendingForUser && pending.conflict) {
       const saved = recordCloudConflict(key, cloudBase.get(key) ?? null, payload, userId, false, true);
@@ -996,7 +1003,7 @@
   window.crmFlushState = async (key) => {
     const owner=String(currentUser?.id||"");
     const failed=failedCloudSaves.get(key), pendingBefore=readPendingCloudWrites()[key];
-    if(failed && failed.userId!==owner)return false;
+    if(failed && (failed.userId!==owner||failed.conflict))return false;
     if(failed || (pendingBefore?.userId===owner && !pendingBefore.conflict &&
         !cloudSaveQueued.has(key) && !cloudSaveRunning.has(key))) {
       if(!await window.crmCloudSave(key,failed?failed.payload:pendingBefore.payload))return false;
