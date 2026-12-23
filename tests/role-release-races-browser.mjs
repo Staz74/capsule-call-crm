@@ -107,6 +107,22 @@ try{
  await page.evaluate(()=>{openModal("coaching");crmNotifyDraftBlocked()});
  await page.getByRole("button",{name:"Restaurer les saisies"}).click();
  assert.equal(await page.locator('#modalForm [name="objective"]').inputValue(),"");
+ const guard=await browser.newPage();
+ let build="test";
+ await guard.route("**/release.json?*",route=>route.fulfill({json:{build}}));
+ await guard.goto("http://127.0.0.1:"+server.address().port);
+ await guard.evaluate(()=>{window.crmFlushAllPending=async()=>false;window.reloadCallback=false});
+ assert.equal(await guard.evaluate(()=>crmRequestSafeReload("remote-state",()=>window.reloadCallback=true)),false);
+ assert.equal(await guard.evaluate(()=>window.reloadCallback),false);
+ build="new";
+ assert.equal(await guard.evaluate(()=>crmEnsureCurrentRelease()),false);
+ await guard.waitForTimeout(100);
+ assert.equal(await guard.evaluate(()=>window.reloadCallback),false);
+ assert.equal(await guard.evaluate(()=>location.search.includes("_ccv")),false);
+ await guard.evaluate(()=>{document.querySelector("#loginForm").dataset.submitting="true";window.crmFlushAllPending=async()=>true});
+ assert.equal(await guard.evaluate(()=>crmRequestSafeReload("initial-hydration",()=>window.reloadCallback=true)),false);
+ assert.equal(await guard.evaluate(()=>window.reloadCallback),false);
+ await guard.close();
  console.log("Index réel : recherche, brouillon pendant lecture, annulation/reprise, session, écriture concurrente et restauration vérifiés sur API simulée.");
 }finally{await browser?.close();server.close()}
 
