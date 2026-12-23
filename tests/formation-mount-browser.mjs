@@ -16,6 +16,7 @@ const role=new URL(location.href).searchParams.get("role")||"chef_plateau";
 const user={id:role==="admin"?"test-admin":"test-user",app_metadata:{role}},session={user};
 const profile={id:user.id,username:"test",display_name:"Test",role,is_active:true};
 const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich"}).format(new Date());
+const prior=new Date(today+"T12:00:00Z");prior.setUTCDate(prior.getUTCDate()-1);const yesterday=prior.toISOString().slice(0,10);
 const tasks=[{id:"old",status:"Terminée",completedOn:"2026-12-22",completionSourceKind:"record"},
   {id:"auto:listen:1:2026-12-22:1",status:"Annulée",cancelled_reason:"daily_reset_confirmed"}];
 const permissions={admin:["formationAgenda","quality"],chef_plateau:["dashboard","tasks","quality","formationAgenda"],responsable_formation:["dashboard","quality","formationAgenda"],rh:["dashboard","formationAgenda"],caller:[]};
@@ -27,7 +28,7 @@ const client={
  signOut:async()=>{sessionStorage.removeItem("testSession");return {}}},
  rpc:async(name,args)=>{
    if(name==="crm_my_role_access")return {data:{moduleAccess:permissions}};
-   if(name==="crm_training_schedule_read")return {data:[{etag:"v1",session:{id:"s1",title:"Séance test",date:today,time:"09:00",duration:60,trainerId:"t1",employeeIds:["e1","e2"],presentEmployeeIds:["e1"],recordingIds:["a1"],status:"completed",managedSchedule:true,followup:{}}},{etag:"v2",session:{id:"s2",title:"Créneau occupé",date:today,time:"10:00",duration:90,trainerId:"t1",employeeIds:["e1"],status:"planned",managedSchedule:true}}]};
+   if(name==="crm_training_schedule_read")return {data:[{etag:"v1",session:{id:"s1",title:"Séance test",date:today,time:"09:00",duration:60,trainerId:"t1",employeeIds:["e1","e2"],presentEmployeeIds:["e1"],recordingIds:["a1"],status:"completed",managedSchedule:true,followup:{}}},{etag:"v2",session:{id:"s2",title:"Créneau occupé",date:today,time:"10:00",duration:90,trainerId:"t1",employeeIds:["e1"],status:"planned",managedSchedule:true}},{etag:"v0",session:{id:"s0",title:"Séance passée",date:yesterday,time:"08:00",duration:30,trainerId:"t1",employeeIds:["e2"],status:"planned",managedSchedule:true}}]};
    if(name==="crm_training_schedule_options")return {data:{employees:[{id:"e1",name:"Test A"},{id:"e2",name:"Test B"}],trainers:[{id:"t1",name:"Formatrice"}],taxonomy:[{key:"k1",label:"Sujet test"}]}};
    if(name==="crm_training_recording_options")return {data:[]};
    if(name==="crm_training_session_resources")return {data:{librarySnapshot:{title:"Support historique",materials:[{id:"a1",name:"Vocal test",mime_type:"audio/wav",storage_path:"test/audio.wav"}]},recordings:[]}};
@@ -35,8 +36,9 @@ const client={
    return {data:true};
  },
  functions:{invoke:async()=>({data:{},error:null})},
- storage:{from:()=>({createSignedUrl:async()=>({data:{signedUrl:"https://example.invalid/audio.wav"}})})},
- channel:()=>({on(){return this},subscribe(){return this}}),
+ storage:{from:()=>({createSignedUrl:async()=>{if(window.holdSigned)await new Promise(r=>window.releaseSigned=r);return {data:{signedUrl:"https://example.invalid/audio.wav"}}}})},
+ channel:name=>({name,on(){return this},subscribe(){if(name.startsWith("simplified-training-"))window.testChannels=(window.testChannels||0)+1;return this}}),
+ removeChannel:c=>{if(c.name.startsWith("simplified-training-"))window.testChannels=(window.testChannels||0)-1;return Promise.resolve()},
  from:table=>{
    let cols="",filter="",value="",mode="";
    if(table==="crm_training_library"||table==="crm_training_materials")return {select(){return this},order(){return this},limit(){return this},eq(){return this},then(resolve,reject){return Promise.resolve({data:[],error:null}).then(resolve,reject)}};
@@ -85,17 +87,56 @@ try{
   await nav.waitFor({state:"visible"});assert.match(await nav.innerText(),/Formations/);
   assert.match(await page.locator('#nav [data-page="quality"]').innerText(),/Écoutes qualité/);
   await nav.click();await page.locator('#screen-formationAgenda.active').waitFor();
+  await page.getByText("À traiter · séance passée").waitFor();
   if(process.env.SCREENSHOT_DIR&&role==="responsable_formation")await page.screenshot({path:join(process.env.SCREENSHOT_DIR,"formations-recette.png")});
   await page.getByRole("button",{name:"Programmer une formation"}).click();
   await page.locator('[data-st-schedule]').waitFor();await page.locator('[data-st-schedule] [name="employeeIds"]').selectOption("e1");
   if(process.env.SCREENSHOT_DIR&&role==="responsable_formation")await page.screenshot({path:join(process.env.SCREENSHOT_DIR,"programmation-recette.png")});
   await page.waitForFunction(()=>document.querySelector('[data-st-schedule] [name="time"] option[value="10:00"]')?.disabled===true);
   await page.locator('[data-st-schedule] [data-st-close]').click();
+  await page.getByRole("button",{name:"Programmer une formation"}).click();
+  const title=page.locator('[data-st-schedule] [name="title"]');
+  await title.fill("Brouillon privé");
+  await page.evaluate(()=>crmApplyPermissions("caller"));
+  assert.equal(await page.locator('dialog.st-dialog[open]').count(),0);
+  assert.equal(await page.locator('input[value="Brouillon privé"]').count(),0);
+  assert.equal(await page.evaluate(()=>window.testChannels),0);
+  assert.equal(await page.evaluate(async()=>{try{await ccOpenTrainingReview("s1","e1");return false}catch{return true}}),true);
+  await page.evaluate(r=>{window.savedProfileReader=window.crmCurrentProfile;window.crmCurrentProfile=()=>({id:"other-account"});crmApplyPermissions(r)},role);
+  assert.equal(await page.getByRole("button",{name:"Reprendre ma saisie de formation"}).count(),0);
+  await page.evaluate(r=>{window.crmCurrentProfile=window.savedProfileReader;crmApplyPermissions(r)},role);
+  await nav.click();
+  await page.getByRole("button",{name:"Reprendre ma saisie de formation"}).click();
+  assert.equal(await title.inputValue(),"Brouillon privé");
+  await page.locator('[data-st-schedule] [data-st-close]').click();
   await page.locator('[data-st-tab="review"]').click();
   if(process.env.SCREENSHOT_DIR&&role==="responsable_formation")await page.screenshot({path:join(process.env.SCREENSHOT_DIR,"suivi-recette.png")});
   await page.getByRole("button",{name:"Documenter l’écoute"}).click();
-  await page.locator('#modalForm[data-st-review]').waitFor();await page.evaluate(()=>closeModal());
+  await page.locator('#modalForm[data-st-review]').waitFor();
+  await page.locator('#modalForm [name="notes"]').fill("Observation privée");
+  await page.evaluate(()=>crmApplyPermissions("caller"));
+  assert.equal(await page.locator('#modalbg.open').count(),0);
+  assert.equal(await page.locator('#modalForm [name="notes"]').count(),0);
+  await page.evaluate(r=>crmApplyPermissions(r),role);await nav.click();
+  await page.getByRole("button",{name:"Reprendre ma saisie de formation"}).click();
+  assert.equal(await page.locator('#modalForm [name="notes"]').inputValue(),"Observation privée");
+  await page.evaluate(()=>closeModal());
   await page.locator('[data-st-tab="history"]').click();await page.locator('[data-st-open="s1"]').click();
+  await page.evaluate(()=>window.holdSigned=true);
+  await page.locator('[data-st-session-preview="s1"]').click();
+  await page.waitForFunction(()=>typeof window.releaseSigned==="function");
+  await page.evaluate(()=>{crmApplyPermissions("caller");window.releaseSigned();window.holdSigned=false});
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('dialog.st-dialog,audio').count(),0);
+  await page.evaluate(r=>crmApplyPermissions(r),role);await nav.click();
+  await page.locator('[data-st-tab="history"]').click();await page.locator('[data-st-open="s1"]').click();
+  await page.locator('[data-st-session-preview="s1"]').click();await page.locator('audio').waitFor();
+  await page.evaluate(()=>crmApplyPermissions("caller"));
+  assert.equal(await page.locator('dialog.st-dialog,audio').count(),0);
+  await page.evaluate(r=>crmApplyPermissions(r),role);
+  await nav.click();
+  await page.locator('[data-st-tab="history"]').click();
+  await page.locator('[data-st-open="s1"]').click();
   await page.locator('[data-st-session-preview="s1"]').click();await page.locator('audio').waitFor();
   await page.locator('dialog[open] button[aria-label="Fermer"]').last().click();
   await page.locator('dialog[open] [data-st-close]').click();

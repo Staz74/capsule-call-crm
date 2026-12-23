@@ -671,6 +671,7 @@
     pendingSessionUserId = currentUser?.id || pendingSessionUserId;
     currentUser = currentProfile = null;
     cloudReady = false;
+    window.crmRenderFormationAgenda?.();
     setSync("Reconnexion requise", true);
     showMessage("loginMessage", message, true);
     const gate = $("authGate");
@@ -3918,7 +3919,7 @@ function setupTaskBoardEnhancements() {
         window.toast?.("Déconnexion suspendue : des modifications ne sont pas synchronisées. Réessaie avant de quitter.");
         return;
       }
-      cloudReady = false; await client.auth.signOut({ scope: "local" }); currentUser = currentProfile = null; location.reload();
+      cloudReady = false; await client.auth.signOut({ scope: "local" }); currentUser = currentProfile = null; window.crmRenderFormationAgenda?.(); location.reload();
     };
     $("logoutBtn")?.addEventListener("click", logout);
     $("headerLogoutBtn")?.addEventListener("click", logout);
