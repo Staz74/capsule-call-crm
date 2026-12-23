@@ -861,36 +861,55 @@ async function saveDailyQualityRecord(kind,record,taskId){
  const same=(a,b)=>a===b||(a!==null&&b!==null&&typeof a==="object"&&typeof b==="object"&&
    Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&
    Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k])));
+ const read=async name=>{
+   if(!window.crmSupabase)throw Error("Confirmation serveur indisponible. Réessaie.");
+   const {data,error}=await window.crmSupabase.from("crm_state_secure").select("payload").eq("state_key",name).maybeSingle();
+   if(error||!Array.isArray(data?.payload))
+     throw Error("Confirmation serveur incomplète. Conserve ce compte rendu et réessaie.");
+   return data.payload;
+ };
  const flush=async (name,verify)=>{
    if(!window.crmFlushState||!await window.crmFlushState(name))
      throw Error("Synchronisation incomplète. Le compte rendu reste sur cet appareil ; réessaie sans modifier son contenu.");
-   if(!window.crmSupabase)throw Error("Confirmation serveur indisponible. Réessaie.");
-   const {data,error}=await window.crmSupabase.from("crm_state_secure").select("payload").eq("state_key",name).maybeSingle();
-   if(error||!Array.isArray(data?.payload)||!verify(data.payload))
-     throw Error("Confirmation serveur incomplète. Conserve ce compte rendu et réessaie.");
+   if(!verify(await read(name)))throw Error("Confirmation serveur incomplète. Conserve ce compte rendu et réessaie.");
  };
  // Confirmer les preuves avant de publier le statut terminé.
  await flush(key,rows=>rows.some(r=>String(r.id)===String(record.id)&&
    Object.entries(record).every(([k,v])=>same(r[k],v))));
+ const serverHistory=(await read("taskHistory")).filter(h=>String(h.taskId)===String(taskId));
  const old=taskHistory.filter(h=>String(h.taskId)===String(taskId));
+ if(serverHistory.length>1)throw Error("Historique serveur ambigu. Une vérification est nécessaire.");
  if(old.length>1)throw Error("Historique ambigu. Une vérification est nécessaire.");
  const now=new Date().toISOString(),owner=kind==="quality"?(record.evaluator||task.owner):(record.coach||task.owner);
- if(!old.length){
+ const validHistory=h=>String(h?.details?.[kind==="quality"?"quality":"coaching"]?.id??h?.details?.sourceId??"")===String(record.id);
+ if(serverHistory.length){
+   if(!validHistory(serverHistory[0])||(old.length&&String(old[0].id)!==String(serverHistory[0].id)))
+     throw Error("Historique incompatible avec ce compte rendu. Une vérification est nécessaire.");
+   if(!old.length)taskHistory.unshift(serverHistory[0]);
+ }else if(!old.length){
    taskHistory.unshift({id:"daily-history:"+String(taskId),taskId:task.id,title:task.title,owner,source:"Contrôle quotidien",
      completedAt:now,completedOn:ref.day,employee:employee.name,employeeId:employee.id,
      details:kind==="quality"?{quality:record}:{coaching:record},
      summary:kind==="quality"?"Écoute de progression enregistrée.":"Coaching enregistré."});
    set("taskHistory",taskHistory);
- }else{
-   const proof=old[0].details?.[kind==="quality"?"quality":"coaching"];
-   if(!proof||String(proof.id)!==String(record.id))throw Error("Historique incompatible avec ce compte rendu.");
- }
+ }else if(!validHistory(old[0]))throw Error("Historique incompatible avec ce compte rendu.");
  await flush("taskHistory",rows=>rows.filter(h=>String(h.taskId)===String(taskId)).length===1&&
-   rows.some(h=>String(h.taskId)===String(taskId)&&
-     String(h.details?.[kind==="quality"?"quality":"coaching"]?.id)===String(record.id)));
- task.status="Terminée";task.completedAt=old[0]?.completedAt||now;task.completedOn=ref.day;task.completedBy=owner;
- task.completionSourceKind="record";task.completionSourceId=record.id;
- set("tasks",tasks);
+   rows.some(h=>String(h.taskId)===String(taskId)&&validHistory(h)));
+ const remoteTask=(await read("tasks")).find(t=>String(t.id)===String(taskId));
+ if(!remoteTask||/annul|cancel/i.test(String(remoteTask.status||"")))throw Error("Tâche absente ou annulée. Vérifie son état.");
+ if(remoteTask.status==="Terminée"){
+   if(String(remoteTask.completionSourceId)!==String(record.id))throw Error("La tâche a été terminée avec une autre preuve.");
+   Object.assign(task,remoteTask);
+ }else{
+   // Le générateur peut avoir modifié la tâche après l’enregistrement de la preuve.
+   if(window.crmRefreshScheduleTasks&&!await window.crmRefreshScheduleTasks())
+     throw Error("Actualisation de la tâche en attente. Réessaie.");
+   const current=tasks.find(t=>String(t.id)===String(taskId));
+   if(!current||/annul|cancel/i.test(String(current.status||"")))throw Error("Tâche absente ou annulée.");
+   current.status="Terminée";current.completedAt=now;current.completedOn=ref.day;current.completedBy=owner;
+   current.completionSourceKind="record";current.completionSourceId=record.id;
+   set("tasks",tasks);
+ }
  await flush("tasks",rows=>rows.some(t=>String(t.id)===String(taskId)&&t.status==="Terminée"&&
    String(t.completionSourceId)===String(record.id)));
  renderTasks();renderTaskHistory();renderDash();

@@ -6,15 +6,21 @@ const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href)
 const original=(await readFile(new URL("../index.html",import.meta.url),"utf8"))
   .replace(/<script\b[^>]*\bsrc=["'][^"']+["'][^>]*><\/script>/gi,"");
 const manager=await readFile(new URL("../src/task-manager.js",import.meta.url),"utf8");
-const histories={},tasks=[];let failKey="";
+const day=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich"}).format(new Date());
+const initial=(slot=1)=>["listen","coach"].map((kind,i)=>({id:"auto:"+kind+":1:"+day+":"+slot,title:(i?"Coaching":"Écoute")+" · Camille Exemple",action:i?"coaching":"quality",status:"À faire",due:day,employeeId:1,employee:"Camille Exemple"}));
+const histories={tasks:initial(),taskHistory:[]},tasks=[];let failKey="",auto=false;
 const setup=`<script>
 window.crmCurrentRole=()=>"chef_plateau";
 window.crmCurrentProfile=()=>({id:"chef",role:"chef_plateau"});
 window.crmCloudIsReady=()=>false;
 window.crmCanPage=()=>true;
 document.querySelector("#authGate").hidden=true;
+const dirty=new Set(),setItem=Storage.prototype.setItem;
+Storage.prototype.setItem=function(key,value){if(key.startsWith("capsule_"))dirty.add(key.slice(8));return setItem.call(this,key,value)};
 window.crmFlushState=async key=>{
+ if(!dirty.has(key))return true;
  const r=await fetch("/flush",{method:"POST",body:JSON.stringify({key,payload:crmGetLocalState()[key]})});
+ if(r.ok)dirty.delete(key);
  return r.ok;
 };
 window.crmSupabase={from(table){
@@ -32,6 +38,7 @@ const server=createServer(async(req,res)=>{
  if(u.pathname==="/"){res.writeHead(200,{"content-type":"text/html"}).end(html);return}
  if(u.pathname==="/manager.js"){res.writeHead(200,{"content-type":"text/javascript"}).end(manager);return}
  if(u.pathname==="/snapshot"){res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(histories));return}
+ if(u.pathname==="/auto"){auto=true;histories.tasks.push(...initial(2));res.writeHead(200).end();return}
  if(/^\/src\/[a-zA-Z0-9._-]+\.css$/.test(u.pathname)){
   try{const css=await readFile(new URL(".."+u.pathname,import.meta.url));res.writeHead(200,{"content-type":"text/css"}).end(css)}
   catch{res.writeHead(404).end()}return;
@@ -42,6 +49,19 @@ const server=createServer(async(req,res)=>{
  if(u.pathname==="/flush"){
   if(body.key===failKey){res.writeHead(503).end();return}
   histories[body.key]=body.payload;result={};
+  if(auto){
+   for(const kind of ["quality","coaching"]){
+    const records=histories[kind+"History"]||[];
+    for(const record of records){
+     const id=record[kind==="quality"?"qualityTaskId":"coachingTaskId"];
+     const task=histories.tasks.find(t=>t.id===id);if(!task||task.status==="Terminée")continue;
+     const prior=histories.taskHistory.find(h=>h.taskId===id);
+     if(kind==="quality"&&!prior){task.status="En cours";continue}
+     task.status="Terminée";task.completionSourceId=record.id;task.completionSourceKind="record";
+     if(!prior)histories.taskHistory.push({id:"auto-completion:"+id,taskId:id,completedAt:new Date().toISOString(),details:{sourceId:record.id}});
+    }
+   }
+  }
  }else if(u.pathname==="/read"){
   const key=u.searchParams.get("key");
   result={data:u.searchParams.get("table")==="crm_state_secure"?{payload:histories[key]??[]}:tasks.find(t=>t.source_key===key)??null,error:null};
@@ -57,7 +77,6 @@ let browser;
 try{
  browser=await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true});
  const a=await browser.newContext({viewport:{width:1600,height:1200}}),b=await browser.newContext({viewport:{width:1600,height:1200}});
- const day=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich"}).format(new Date());
  for(const ctx of [a,b])await ctx.addInitScript(day=>{
   if(!localStorage.getItem("capsule_employees"))localStorage.setItem("capsule_employees",JSON.stringify([{id:1,name:"Camille Exemple",status:"Autonome",occupation:"Appointment setter LPP"}]));
   if(!localStorage.getItem("capsule_tasks"))localStorage.setItem("capsule_tasks",JSON.stringify(
@@ -101,12 +120,27 @@ try{
    try{await saveDailyQualityRecord("quality",{date:day,employee:"Camille Exemple",listenType:"appointment_validation"},"auto:listen:1:"+day+":1");return false}
    catch{return true}
  },day),true);
- const id=histories.coachingHistory[0].id;
+ await fetch(url+"/auto");
+ await page.evaluate(day=>crmGetLocalState().tasks.push(...["listen","coach"].map((kind,i)=>({
+   id:"auto:"+kind+":1:"+day+":2",title:(i?"Coaching":"Écoute")+" · Camille Exemple",action:i?"coaching":"quality",status:"À faire",due:day,employeeId:1,employee:"Camille Exemple"
+ }))),day);
+ await page.evaluate(day=>openTaskAction("auto:listen:1:"+day+":2"),day);
+ await page.locator('#modalForm [name="employee"]').selectOption("Camille Exemple");
+ await page.locator('#modalForm button[type="submit"]').click();
+ await page.waitForFunction(()=>!document.querySelector("#modalbg")?.classList.contains("open"));
+ await page.evaluate(day=>openTaskAction("auto:coach:1:"+day+":2"),day);
+ await page.locator('#modalForm [name="objective"]').fill("Deuxième créneau");
+ await page.locator('#modalForm button[type="submit"]').click();
+ await page.waitForFunction(()=>!document.querySelector("#modalbg")?.classList.contains("open"));
+ assert.equal(histories.tasks.filter(t=>t.status==="Terminée").length,4);
+ assert.equal(histories.taskHistory.length,4);
+ assert.equal(new Set(histories.taskHistory.map(h=>h.taskId)).size,4);
+ const id=histories.coachingHistory.find(r=>r.coachingTaskId.endsWith(":1")).id;
  assert.equal(await page.evaluate(async id=>ccCreateCoachingFollowup(crmGetLocalState().coachingHistory.find(r=>r.id===id),"2026-12-30"),id),tasks[0].id);
  assert.equal(tasks.length,1);
  await other.evaluate(async()=>{window.crmFlushState=async()=>false});
  assert.equal(await other.evaluate(async()=>{try{await ccCreateCoachingFollowup({id:42,employee:"Autre"},"2026-12-30");return false}catch{return true}}),true);
  assert.equal(tasks.length,1);
- await page.reload();assert.equal(await page.evaluate(()=>crmGetLocalState().coachingHistory.length),1);
+ await page.reload();assert.equal(await page.evaluate(()=>crmGetLocalState().coachingHistory.length),2);
  console.log("Index réel : écoute et coaching séparés, trois échecs de sauvegarde/reprises, historique unique, statut terminal et deux contextes ; API simulée.");
 }finally{await browser?.close();server.close()}
