@@ -1,29 +1,61 @@
 (() => {
   const build = new URL(document.currentScript.src).searchParams.get("v") || "legacy";
-  const dirty = new Set();
-  let notice, latest = "", flight, reloading = false, remote = false, beforeRemote;
+  const dirty = new Set(), owners=new WeakMap();
+  let notice, restoreButton, latest = "", flight, reloading = false, remote = false, beforeRemote, editVersion=0;
   const fieldSelector = "input,textarea,select,[contenteditable=true]";
   function remember(e) {
     const field = e.target;
     if (!field?.matches?.(fieldSelector) || field.closest("#loginForm")) return;
     // Search, filters and period selectors only change the current view.
-    if (field.matches("#globalSearch,#empSearch,#statusFilter,#roleFilter,#candidateOccupationFilter,#candidateStatusFilter,#qualityEmployeeFilter,#ccTaskSearch,#ccTaskManagerFilter,#ccTaskCategoryFilter,#ccTaskAssigneeFilter,#synthesisColorFilter,#payrollMonth,#profileAppointmentsMonth,#ccProfileMonth")) return;
-    dirty.add(field);
+    if (field.matches("input[type=search],[role=searchbox],[data-ui-only],#globalSearch,#empSearch,#statusFilter,#roleFilter,#candidateOccupationFilter,#candidateStatusFilter,#qualityEmployeeFilter,#ccTaskSearch,#ccTaskManagerFilter,#ccTaskCategoryFilter,#ccTaskAssigneeFilter,#synthesisColorFilter,#payrollMonth,#profileAppointmentsMonth,#ccProfileMonth")||
+      /(?:Search|Filter|Sort)$/.test(field.id||"")||field.closest("[data-filter-toolbar]")) return;
+    owners.set(field,{form:field.form?.id||"",id:field.id||"",name:field.name||"",
+      modal:field.closest("#modalForm")?document.querySelector("#modalTitle")?.textContent||"":"",
+      account:window.crmCurrentProfile?.()?.id||""});
+    dirty.add(field);editVersion++;
   }
   document.addEventListener("input", remember, true);
   document.addEventListener("change", remember, true);
   document.addEventListener("reset", e => {
-    queueMicrotask(() => { for (const f of dirty) if (e.target.contains(f)) dirty.delete(f); });
+    queueMicrotask(() => {
+      if(e.defaultPrevented)return;
+      for (const f of dirty) if (f.form===e.target||e.target.contains(f)) dirty.delete(f);
+      editVersion++;
+      if(!dirty.size)window.dispatchEvent(new Event("cc:local-drafts-cleared"));
+    });
   }, true);
   // Only successful, verified saves may acknowledge specific fields.
   window.crmAcknowledgeSavedFields = fields => {
-    for (const f of fields || []) dirty.delete(f);
-    if (!dirty.size) window.dispatchEvent(new Event("cc:local-drafts-cleared"));
+    let changed=false;
+    for (const f of fields || []) if(dirty.delete(f)){editVersion++;changed=true}
+    if (changed&&!dirty.size) window.dispatchEvent(new Event("cc:local-drafts-cleared"));
   };
   function hasDraft() {
     return dirty.size > 0;
   }
   window.crmHasLocalDraft = hasDraft;
+  window.crmLocalEditVersion = () => editVersion;
+  function restoreDetached(){
+    let restored=0;
+    for(const old of [...dirty]){
+      if(old.isConnected)continue;
+      const owner=owners.get(old);
+      if(!owner||owner.account!==(window.crmCurrentProfile?.()?.id||""))continue;
+      const matches=[...document.querySelectorAll(fieldSelector)].filter(f=>
+        (owner.id?f.id===owner.id:owner.form&&owner.name&&f.form?.id===owner.form&&f.name===owner.name)&&
+        (!owner.modal||document.querySelector("#modalTitle")?.textContent===owner.modal));
+      if(matches.length!==1||dirty.has(matches[0]))continue;
+      const target=matches[0];
+      if(old.type==="file"){try{target.files=old.files}catch{continue}}
+      else if(old.type==="checkbox"||old.type==="radio")target.checked=old.checked;
+      else if(old.isContentEditable)target.textContent=old.textContent;
+      else if(old.multiple&&target.options)for(const option of target.options)
+        option.selected=[...old.options].some(o=>o.value===option.value&&o.selected);
+      else target.value=old.value;
+      dirty.delete(old);target.dispatchEvent(new Event("input",{bubbles:true}));restored++;
+    }
+    return restored;
+  }
   function safe(initial=false) {
     return !hasDraft() && !document.querySelector("#modalbg.open,dialog[open]") &&
       (initial || !document.querySelector("#loginForm[data-submitting=true],#loginForm:focus-within")) &&
@@ -34,15 +66,19 @@
       notice = document.createElement("div");
       notice.setAttribute("role","status");
       notice.style.cssText="position:fixed;top:16px;right:16px;z-index:2147483000;max-width:90vw;padding:14px;background:#24152c;color:white;border:1px solid #bc77a4;border-radius:12px;font:14px system-ui";
-      const label=document.createElement("span"), button=document.createElement("button"), discard=document.createElement("button");
-      button.type=discard.type="button"; button.textContent="Recharger"; discard.textContent="Abandonner les saisies locales";
+      const label=document.createElement("span"), button=document.createElement("button"), discard=document.createElement("button"),restore=document.createElement("button");
+      restoreButton=restore;
+      button.type=discard.type=restore.type="button"; button.textContent="Recharger"; discard.textContent="Abandonner les saisies locales";
+      restore.textContent="Restaurer les saisies";
+      restore.onclick=()=>{const count=restoreDetached();display();if(!count)notice.querySelector("span").textContent="Rouvre le formulaire d’origine pour restaurer la saisie."};
       button.onclick=()=>{sessionStorage.removeItem("ccReleaseReloadAttempt");void reload()};
       discard.onclick=()=>{if(confirm("Abandonner les saisies locales non enregistrées et recharger ?")) {
-        dirty.clear(); window.dispatchEvent(new Event("cc:local-drafts-cleared")); void reload();
+        dirty.clear(); editVersion++; window.dispatchEvent(new Event("cc:local-drafts-cleared")); void reload();
       }};
-      notice.append(label,button,discard);document.body.append(notice);
+      notice.append(label,button,restore,discard);document.body.append(notice);
     }
     notice.querySelector("span").textContent=hasDraft()?"Saisies en cours. Termine ou annule avant la mise à jour.":"Mise à jour disponible.";
+    if(restoreButton)restoreButton.hidden=![...dirty].some(f=>!f.isConnected);
   }
   window.crmNotifyDraftBlocked=display;
   async function reload(initial=false) {

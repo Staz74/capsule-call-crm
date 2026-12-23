@@ -1,0 +1,100 @@
+import {readFile} from "node:fs/promises";
+import {createServer} from "node:http";
+import {pathToFileURL} from "node:url";
+import assert from "node:assert/strict";
+const root=new URL("../",import.meta.url);
+const read=p=>readFile(new URL(p,root),"utf8");
+const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+const auth=await read("src/auth.js"),watch=await read("src/crm-release-watch.js");
+function section(a,b){const x=auth.indexOf(a),y=auth.indexOf(b,x);assert.ok(x>=0&&y>x);return auth.slice(x,y)}
+const refresh=section("  async function applyRemoteCollaboratorRefresh()","  // Une réponse d’arrivée");
+const setup=`(()=>{
+let currentUser={id:"A"},currentProfile={role:"chef_plateau"},cloudReady=true,localWriteVersion=0,remoteRefreshGeneration=0;
+let liveCollaboratorRefreshPending=false,liveCollaboratorRefreshTimer=null;
+const liveCollaboratorRefreshKeys=new Set(),cloudSaveQueued=new Map(),cloudSaveRunning=new Map(),queues=new Map();
+const cloudBase=new Map(),liveStateVersions=new Map(),waiting=[],applied=[];
+const $=id=>document.getElementById(id);
+const readPendingCloudWrites=()=>({});
+const isBusinessCloudConflict=()=>false;
+const setSync=()=>{};
+const flushCloudSave=async()=>true;
+const renderRemoteStateChanges=()=>{};
+const applyRemotePayloadToMemory=(key,payload)=>{applied.push([key,payload]);crmGetLocalState()[key].splice(0,Infinity,...payload)};
+const client={from:()=>({select(){return this},in(){return new Promise(resolve=>waiting.push(resolve))}})};
+window.crmFlushAllPending=async()=>true;
+window.crmCurrentProfile=()=>currentUser;
+window.testRace={
+ start(keys){remoteRefreshGeneration++;liveCollaboratorRefreshPending=true;for(const k of keys)liveCollaboratorRefreshKeys.add(k);void applyRemoteCollaboratorRefresh()},
+ resolve(value){waiting.shift()?.({data:[{state_key:"qualityHistory",payload:[value],updated_at:value}],error:null})},
+ resolveAt(index,value){waiting.splice(index,1)[0]?.({data:[{state_key:"qualityHistory",payload:[value],updated_at:value}],error:null})},
+ change(){currentUser={id:"B"}},
+ write(){localWriteVersion++},
+ state(){return {waiting:waiting.length,applied:[...applied],pending:liveCollaboratorRefreshPending,keys:[...liveCollaboratorRefreshKeys]}}
+};
+${refresh}
+})();
+`;
+let html=(await read("index.html")).replace(/<script\b[^>]*\bsrc=["'][^"']+["'][^>]*><\/script>/gi,"");
+html=html.replace("</body>",`<script>document.getElementById("authGate").hidden=true;</script>
+<script src="/watch.js?v=test"></script><script src="/race.js"></script></body>`);
+const server=createServer((req,res)=>{
+ const path=new URL(req.url,"http://localhost").pathname;
+ if(path==="/")res.writeHead(200,{"content-type":"text/html"}).end(html);
+ else if(path==="/watch.js"||path==="/race.js")res.writeHead(200,{"content-type":"text/javascript"}).end(path==="/watch.js"?watch:setup);
+ else if(path==="/release.json")res.writeHead(200,{"content-type":"application/json"}).end('{"build":"test"}');
+ else res.writeHead(404).end();
+});
+await new Promise(r=>server.listen(0,"127.0.0.1",r));
+let browser;
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true});
+ const page=await browser.newPage({viewport:{width:1600,height:1200}});
+ await page.goto("http://127.0.0.1:"+server.address().port);
+ await page.locator("#globalSearch").fill("recherche");
+ assert.equal(await page.evaluate(()=>crmHasLocalDraft()),false);
+ await page.evaluate(()=>testRace.start(["qualityHistory"]));
+ await page.waitForFunction(()=>testRace.state().waiting===1);
+ await page.evaluate(()=>openModal("coaching"));
+ await page.locator('#modalForm [name="objective"]').fill("Brouillon à conserver");
+ await page.evaluate(()=>testRace.resolve("ancien"));
+ await page.waitForFunction(()=>testRace.state().pending);
+ assert.deepEqual(await page.evaluate(()=>testRace.state().applied),[]);
+ assert.equal(await page.locator('#modalForm [name="objective"]').inputValue(),"Brouillon à conserver");
+ await page.locator("#cancel").click();
+ await page.waitForFunction(()=>!crmHasLocalDraft());
+ await page.evaluate(()=>testRace.start(["qualityHistory"]));
+ await page.waitForFunction(()=>testRace.state().waiting===1);
+ await page.evaluate(()=>testRace.resolve("nouveau"));
+ await page.waitForFunction(()=>testRace.state().applied.length===1);
+ await page.evaluate(()=>testRace.start(["qualityHistory"]));
+ await page.waitForFunction(()=>testRace.state().waiting===1);
+ await page.evaluate(()=>{testRace.change();testRace.resolve("autre compte")});
+ await page.waitForTimeout(100);
+ assert.equal(await page.evaluate(()=>testRace.state().applied.length),1);
+ await page.evaluate(()=>testRace.start(["qualityHistory"]));
+ await page.waitForFunction(()=>testRace.state().waiting===1);
+ await page.evaluate(()=>{testRace.write();testRace.resolve("écriture concurrente")});
+ await page.waitForFunction(()=>testRace.state().pending);
+ assert.equal(await page.evaluate(()=>testRace.state().applied.length),1);
+ await page.evaluate(()=>testRace.start(["qualityHistory"]));
+ await page.waitForFunction(()=>testRace.state().waiting===1);
+ await page.evaluate(()=>testRace.start(["qualityHistory"]));
+ await page.waitForFunction(()=>testRace.state().waiting===2);
+ await page.evaluate(()=>testRace.resolveAt(1,"réponse récente"));
+ await page.waitForFunction(()=>testRace.state().applied.length===2);
+ await page.evaluate(()=>testRace.resolveAt(0,"réponse périmée"));
+ await page.waitForTimeout(100);
+ assert.deepEqual(await page.evaluate(()=>testRace.state().applied.map(x=>x[1][0])),["nouveau","réponse récente"]);
+ await page.evaluate(()=>{
+   const f=document.createElement("form");f.id="editorFixture";f.innerHTML='<input name="note">';document.body.append(f);
+ });
+ await page.locator("#editorFixture input").fill("Saisie détachée");
+ await page.evaluate(()=>{
+   const old=document.querySelector("#editorFixture");const next=old.cloneNode(false);next.innerHTML='<input name="note">';old.replaceWith(next);crmNotifyDraftBlocked();
+ });
+ await page.getByRole("button",{name:"Restaurer les saisies"}).click();
+ assert.equal(await page.locator("#editorFixture input").inputValue(),"Saisie détachée");
+ await page.locator("#editorFixture").evaluate(f=>f.reset());
+ await page.waitForFunction(()=>!crmHasLocalDraft());
+ console.log("Index réel : recherche, brouillon pendant lecture, annulation/reprise, session, écriture concurrente et restauration vérifiés sur API simulée.");
+}finally{await browser?.close();server.close()}

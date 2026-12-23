@@ -61,3 +61,9 @@ jobs:
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/cc12_recruitment_calendar.sql
       - name: Check security boundaries and module wiring
         run: node scripts/check-security-boundaries.mjs
+      - name: Test release and remote-state races in Chromium
+        run: |
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/release-browser" playwright@1.55.0
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/release-browser/node_modules/playwright/index.mjs"
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
+          node tests/role-release-races-browser.mjs

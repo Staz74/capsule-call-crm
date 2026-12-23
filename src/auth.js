@@ -55,6 +55,7 @@
   let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
   let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false, liveCollaboratorPollRunning = false, liveRealtimeConnected = false, liveCollaboratorLastPollAt = 0;
   const liveCollaboratorRefreshKeys = new Set();
+  let remoteRefreshGeneration=0;
   const liveStateVersions = new Map();
   // Keep the server baseline independent from mutable UI records.
   class CloudSnapshotMap extends Map {
@@ -242,6 +243,7 @@
   const dataKeys = ["employees","candidates","archivedEmployees","archivedCandidates","appPermissions","tasks","taskHistory","qualityHistory","coachingHistory","synthesisActions","onboardingHistory","attendanceHistory","reports","meetings","docs","kpiRows","controlRules","trainingThemes","trainingAgenda","trainingHistory","trainingObservationArchive","trainingObservationArchiveInitialized","appointmentReviewHistory"];
   const storedOriginal = Storage.prototype.setItem;
   const removedOriginal = Storage.prototype.removeItem;
+  let localWriteVersion=0;
   const cloudStateKeys = new Set([...dataKeys, "salaryAdjustments"]);
   const isCloudStateKey = (key) => cloudStateKeys.has(String(key)) || /^local:cc_(?:onboarding_steps|attendance)_/.test(String(key));
   const scopedKey = (key) => {
@@ -277,6 +279,7 @@
       } catch {}
     }
     const unchangedCloudValue = Boolean(syncKey && this === localStorage && this.getItem(String(key)) === value);
+    if(syncKey&&!unchangedCloudValue)localWriteVersion++;
     storedOriginal.call(this, key, value);
     if (["employees","tasks","kpiRows","appointmentReviewHistory"].includes(syncKey) || String(syncKey || "").startsWith("local:cc_attendance_")) {
       window.dispatchEvent(new Event("cc:dashboard-data-updated"));
@@ -2011,37 +2014,53 @@
   };
 
   window.addEventListener("cc:local-drafts-cleared", () => {
-    if (liveCollaboratorRefreshPending) scheduleRemoteStateRefresh("*");
+    if (liveCollaboratorRefreshPending) {
+      const keys=[...liveCollaboratorRefreshKeys];
+      for(const key of keys.length?keys:["*"])scheduleRemoteStateRefresh(key);
+    }
   });
   async function applyRemoteCollaboratorRefresh() {
     if (!liveCollaboratorRefreshPending || !currentUser || !cloudReady) return;
     const refreshKeys=[...liveCollaboratorRefreshKeys];
     const needsFullRefresh=refreshKeys.length===0||refreshKeys.includes("*");
-    const modalOpen = $("modalbg")?.classList.contains("open") || window.crmHasLocalDraft?.() || !!document.querySelector("dialog[open]");
-    const active = document.activeElement;
-    const editingField = active?.matches?.("input,textarea,select,[contenteditable='true']") && active.id !== "globalSearch";
-    if (modalOpen || editingField) {
-      if (window.crmHasLocalDraft?.()) window.crmNotifyDraftBlocked?.();
-      // Preserve the draft. The modal-close and focus-out listeners resume the pending refresh.
-      window.clearTimeout(liveCollaboratorRefreshTimer);
-      return;
-    }
-    liveCollaboratorRefreshPending = false;
+    const user=currentUser,role=currentProfile?.role,generation=remoteRefreshGeneration;
+    const sameSession=()=>currentUser===user&&currentProfile?.role===role&&cloudReady;
+    const blocked=()=>$("#modalbg")?.classList.contains("open")||window.crmHasLocalDraft?.()||!!document.querySelector("dialog[open]");
+    const defer=(retry=false)=>{
+      if(!sameSession())return;
+      liveCollaboratorRefreshPending=true;
+      for(const key of refreshKeys)liveCollaboratorRefreshKeys.add(key);
+      if(window.crmHasLocalDraft?.())window.crmNotifyDraftBlocked?.();
+      if(retry&&!blocked()){
+        window.clearTimeout(liveCollaboratorRefreshTimer);
+        liveCollaboratorRefreshTimer=window.setTimeout(applyRemoteCollaboratorRefresh,5000);
+      }
+    };
+    if(blocked()){defer();window.clearTimeout(liveCollaboratorRefreshTimer);return}
+    liveCollaboratorRefreshPending=false;
     liveCollaboratorRefreshKeys.clear();
     try {
       for (const key of refreshKeys) {
-        if (cloudSaveQueued.has(key)) await flushCloudSave(key, true);
+        if(cloudSaveQueued.has(key)&&await flushCloudSave(key,true)===false){defer(true);return}
+        if(!sameSession()||blocked()){defer();return}
       }
       await Promise.allSettled([...queues.values()]);
+      if(!sameSession()||blocked()){defer();return}
       if(needsFullRefresh){
-        await syncState();
-        refreshAppStateIfStale();
+        if(!await window.crmRequestSafeReload?.("remote-state"))defer(true);
         return;
       }
       const keys=refreshKeys.filter(key=>key&&key!=="kpiRows");
       if(!keys.length)return;
+      const stateSnapshot=()=>JSON.stringify(keys.map(key=>key.startsWith("local:")
+        ?localStorage.getItem(key.slice(6)):window.crmGetLocalState?.()?.[key]));
+      const version=localWriteVersion,editVersion=window.crmLocalEditVersion?.(),snapshot=stateSnapshot();
       const {data,error}=await client.from("crm_state_secure").select("state_key,payload,updated_at").in("state_key",keys);
       if(error)throw error;
+      const pending=readPendingCloudWrites();
+      if(!sameSession()||generation!==remoteRefreshGeneration||blocked()||version!==localWriteVersion||editVersion!==window.crmLocalEditVersion?.()
+        ||snapshot!==stateSnapshot()||keys.some(key=>cloudSaveQueued.has(key)||cloudSaveRunning.has(key)
+          ||pending[key]?.userId===String(user.id))){defer(true);return}
       const rows=new Map((data||[]).map(row=>[row.state_key,row]));
       const applied=[];
       for(const key of keys){
@@ -2052,17 +2071,19 @@
         liveStateVersions.set(key,row.updated_at||null);
         applied.push(key);
       }
-      if(applied.length){renderRemoteStateChanges(applied);setSync("Synchronisé");}
-    } catch (error) {
-      console.warn("CRM remote refresh:", error);
-      if (isBusinessCloudConflict(error)) {
-        setSync("Conflit de modification · sauvegarde en attente", true);
-        for (const key of refreshKeys) liveCollaboratorRefreshKeys.add(key);
-        return;
+      if(applied.length){
+        renderRemoteStateChanges(applied);
+        const remaining=Object.values(readPendingCloudWrites()).some(e=>e?.userId===String(currentUser?.id));
+        setSync(remaining||cloudSaveQueued.size?"Modifications en attente":"Synchronisé",remaining);
       }
-      for(const key of refreshKeys)liveCollaboratorRefreshKeys.add(key);
-      liveCollaboratorRefreshPending = true;
-      liveCollaboratorRefreshTimer = window.setTimeout(applyRemoteCollaboratorRefresh, 5000);
+    } catch (error) {
+      console.warn("CRM remote refresh:",error);
+      if(!sameSession())return;
+      if(isBusinessCloudConflict(error)){
+        setSync("Conflit de modification · sauvegarde en attente",true);
+        defer();return;
+      }
+      defer(true);
     }
   }
 
@@ -2144,6 +2165,7 @@
 
   function scheduleRemoteStateRefresh(stateKey) {
     if (!currentUser || !cloudReady) return;
+    remoteRefreshGeneration++;
     liveCollaboratorRefreshPending=true;
     liveCollaboratorRefreshKeys.add(stateKey||"*");
     window.clearTimeout(liveCollaboratorRefreshTimer);
