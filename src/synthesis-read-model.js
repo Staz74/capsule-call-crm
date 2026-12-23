@@ -76,14 +76,17 @@
         employeeId:String(snapshot.employeeId||original?.employeeId||""),employee:label(snapshot.employee,original?.employee||"Collaborateur")}:original;
       if(!x)return names===null&&id?{id,key:id,source:"Observation archivée",topic:"Observation archivée",
         title:"Observation archivée",employee:"Collaborateur non renseigné",employeeId:"",date:"",
-        text:"Le détail de la source n’est pas disponible.",archiveReason:entry.reason,trainingTitle:text(entry.trainingTitle)}:null;
+        text:"Le détail de la source n’est pas disponible.",archiveReason:entry.reason,trainingTitle:text(entry.trainingTitle),
+        archiveLabel:entry.reason==="formation"?"Traité en formation · "+(text(entry.trainingTitle)||"Formation"):"Avant la remise à zéro"}:null;
       if(names!==null&&!names.includes(x.employee))return null;
-      return {...x,archiveReason:entry.reason,trainingTitle:text(entry.trainingTitle)};
+      const trainingTitle=text(entry.trainingTitle);
+      return {...x,archiveReason:entry.reason,trainingTitle,
+        archiveLabel:entry.reason==="formation"?"Traité en formation · "+(trainingTitle||"Formation"):"Avant la remise à zéro"};
     }).filter(Boolean).filter(x=>matches(x.date));
     const unarchived=all.filter(x=>!archivedIds.has(x.id)&&matches(x.date));
     const active=data.trainingObservationArchiveInitialized===true?unarchived:[];
     const pending=data.trainingObservationArchiveInitialized===true?[]:unarchived;
-    const groups=new Map(),order=catalog.map(([title])=>normalize(title));
+    const groups=new Map(),order=[...catalog.map(([title])=>normalize(title)),"coaching","compte rendu","autre"];
     for(const item of active){
       const title=classify(item,catalog),key=normalize(title),topicKey=normalize(item.topic);
       if(!groups.has(key))groups.set(key,{key,title,items:[],topics:new Map(),employeeIds:new Set()});
@@ -101,7 +104,8 @@
       const items=active.filter(x=>ids.has(x.id));
       return {key:"custom:"+String(t.id),title:label(t.title,"Thème de formation"),details:text(t.details),
         priority:["high","medium","low"].includes(t.priority)?t.priority:"medium",
-        employeeCount:new Set(employeeIds).size,items,custom:true,topics:[]};
+        employeeCount:new Set(employeeIds).size,employeeNames:employeeIds.map(id=>employees.find(e=>String(e.id)===id)).filter(Boolean).map(nameOf),
+        items,custom:true,topics:[]};
     }).filter(g=>names===null||g.items.length);
     return {active,archived,pending,groups:[...suggested,...custom]};
   }

@@ -80,13 +80,28 @@ try{
   assert.equal(await page.locator(".sy-other-action").count(),1);
   const group=page.locator('[data-sy-group="relation client"]');
   await group.waitFor();assert.equal(await group.locator(".sy-topic").count(),2);
-  await group.locator("summary").first().click();
+  assert.match(await group.locator(".sy-group-meta").innerText(),/4 observation\(s\) · 2 collaborateur\(s\)/);
+  assert.equal(await group.locator(".sy-person:visible").count(),2);
+  assert.equal(await group.locator(".sy-topic>summary:visible").count(),2);
+  await page.locator('.sy-history[data-sy-group="history"] summary').click();
+  assert.equal(await page.getByText("Traité en formation · Ancienne formation").isVisible(),true);
+  await page.locator('.sy-history[data-sy-group="history"] summary').click();
+  if(process.env.SYNTHESIS_SCREENSHOT_DIR){
+    const {join}=await import("node:path");
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:join(process.env.SYNTHESIS_SCREENSHOT_DIR,"synthese-large.png"),fullPage:false});
+    await page.setViewportSize({width:1024,height:900});
+    assert.equal(await group.locator(".sy-topic>summary:visible").count(),2);
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:join(process.env.SYNTHESIS_SCREENSHOT_DIR,"synthese-etroite.png"),fullPage:false});
+    await page.setViewportSize({width:1440,height:1000});
+  }
   const topic=group.locator(".sy-topic").filter({hasText:"Reformuler"});
   await topic.locator("summary").click();assert.equal(await topic.locator(".synthesis-card").count(),2);
   if(process.env.SYNTHESIS_SCREENSHOT)await page.screenshot({path:process.env.SYNTHESIS_SCREENSHOT});
   await topic.locator('[data-synthesis-color="quality:q1"]').selectOption("followup");
   assert.equal(await page.evaluate(()=>crmGetLocalState().synthesisActions[0].color),"followup");
-  assert.equal(await group.getAttribute("open"),"");
+  assert.equal(await topic.getAttribute("open"),"");
   await page.locator("#synthesisColorFilter").selectOption("followup");
   assert.equal(await page.locator(".synthesis-card").count(),1);
   await page.locator("#synthesisColorFilter").selectOption("all");
@@ -94,7 +109,6 @@ try{
   await page.locator("#synthesisDateFrom").dispatchEvent("change");
   assert.equal(await page.locator(".sy-group .synthesis-card").count(),4);
   const finalGroup=page.locator('[data-sy-group="relation client"]');
-  if(!(await finalGroup.evaluate(n=>n.open)))await finalGroup.locator("summary").first().click();
   const finalTopic=finalGroup.locator(".sy-topic").first();
   if(!(await finalTopic.evaluate(n=>n.open)))await finalTopic.locator("summary").click();
   const meeting=finalTopic.locator(".synthesis-meeting-form").first();
