@@ -30,3 +30,8 @@ test("confirmed history reuses existing task or creates once",async()=>{
  const fresh=fixture();assert.equal(await fresh.run({id:1,employee:"A"},"2026-12-23"),"task");
  assert.equal(fresh.calls.filter(x=>x==="insert").length,1);
 });
+
+test("JSONB key ordering does not reject the same saved evidence",async()=>{
+ const f=fixture({history:[{id:1,evidence:{b:2,a:1}}]});
+ assert.equal(await f.run({id:1,evidence:{a:1,b:2}},"2026-12-23"),"task");
+});

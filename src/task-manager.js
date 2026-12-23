@@ -539,7 +539,10 @@
     const {data,error}=await supabase().from("crm_state_secure").select("payload").eq("state_key",key).maybeSingle();
     if(error)throw error;
     const saved=Array.isArray(data?.payload)?data.payload.find(item=>String(item?.id)===String(record?.id)):null;
-    if(!saved||!Object.entries(record).every(([field,value])=>JSON.stringify(saved[field])===JSON.stringify(value)))
+    const same=(a,b)=>a===b||(a!==null&&b!==null&&typeof a==="object"&&typeof b==="object"&&
+      Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&
+      Object.keys(a).every(key=>Object.hasOwn(b,key)&&same(a[key],b[key])));
+    if(!saved||!Object.entries(record).every(([field,value])=>same(saved[field],value)))
       throw new Error("Compte rendu non confirmé sur le serveur. Conserve la page ouverte et réessaie.");
   }
   async function transmitQualityListen(record,file){
