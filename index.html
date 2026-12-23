@@ -1766,9 +1766,11 @@ async function saveModalForm(){
  try{
   const fingerprint=JSON.stringify(v),checks=[],after=[];
   const track=(key,row)=>{if(row)checks.push([key,structuredClone(row)])};
+  const beginStage=()=>{form._ccPendingSave={fingerprint,checks,after,building:true}};
   if(form._ccPendingSave){
    if(form._ccPendingSave.fingerprint!==fingerprint)throw Error("Rétablis la saisie initiale avant de réessayer.");
    const pending=form._ccPendingSave;
+   if(pending.building)throw Error("Enregistrement local incomplet. Vérifie le dossier avant de poursuivre.");
    await confirmTaskFormState(pending.checks);
    delete form._ccPendingSave;
    pending.after.forEach(fn=>fn());toast("Enregistrement confirmé.");closeModal(true);return;
@@ -1791,9 +1793,11 @@ async function saveModalForm(){
    employees.unshift(employee);set("employees",employees);renderEmployees();ensureMandatoryTasks();renderTasks();renderDash();toast("Collaborateur ajouté avec succès.");
   }
   if(currentMode==="taskComplete"){
+   beginStage();
    finishTask(taskContextTaskId,{date:v.date,owner:v.owner,summary:v.summary},"Tâche réalisée");
   }
   if(currentMode==="task"){
+   beginStage();
    const added={id:Date.now()*1000+Math.floor(Math.random()*1000),title:v.title,desc:v.desc,owner:v.owner||"Non attribuée",due:v.due,status:"À faire",priority:v.priority,source:v.source};
    tasks.unshift(added);set("tasks",tasks);track("tasks",added);renderTasks();renderDash();
   }
@@ -1807,6 +1811,7 @@ async function saveModalForm(){
    if(dailyQualityKind(taskContextTaskId)){
      Object.assign(record,await saveDailyQualityRecord("quality",record,taskContextTaskId));
    }else{
+     beginStage();
      qualityHistory.unshift(record);set("qualityHistory",qualityHistory);track("qualityHistory",record);
      ensureMandatoryTasks();renderTasks();renderDash();
      if(taskContextTaskId!==null)syncControlTaskAfterRecord(taskContextTaskId,"quality",record);
@@ -1827,6 +1832,7 @@ async function saveModalForm(){
    if(dailyQualityKind(taskContextTaskId)){
      Object.assign(record,await saveDailyQualityRecord("coaching",record,taskContextTaskId));
    }else{
+     beginStage();
      coachingHistory.unshift(record);set("coachingHistory",coachingHistory);track("coachingHistory",record);
      ensureMandatoryTasks();renderTasks();renderDash();
      if(taskContextTaskId!==null)syncControlTaskAfterRecord(taskContextTaskId,"coaching",record);
@@ -1840,13 +1846,14 @@ async function saveModalForm(){
    }
   }
   if(["reportDaily","meetingMorning","meetingEvening","meetingTraining","meetingUrgent","report","meeting"].includes(currentMode)){
+   beginStage();
    const labels={reportDaily:"Rapport journalier",report:"Rapport journalier",meetingMorning:"Réunion du matin",meetingEvening:"Réunion du soir",meetingTraining:"Réunion formation",meetingUrgent:"Réunion urgence",meeting:"Réunion"};
    const report={...v,id:Date.now(),kind:labels[currentMode],summary:v.summary||"",owner:v.owner||"Administrateur"};
    reports.unshift(report);track("reports",report);
    set("reports",reports);renderReports();
    const keyMap={reportDaily:"dailyReport",report:"dailyReport",meetingMorning:"morning",meetingEvening:"evening",meetingTraining:"trainingMeeting",meetingUrgent:"urgentMeeting",meeting:null};
-   const key=keyMap[currentMode],generatedTaskId=key?"auto:"+key+":"+v.date:null;
-      const completedTaskId=taskContextTaskId!==null?taskContextTaskId:generatedTaskId;
+      // Un rapport volontaire ne valide aucune obligation automatique.
+      const completedTaskId=taskContextTaskId;
       if(completedTaskId!==null&&tasks.some(t=>String(t.id)===String(completedTaskId)))finishTask(completedTaskId,{date:v.date,owner:v.owner,summary:(v.summary||"Compte rendu enregistré")+(v.actions?" · Actions : "+v.actions:"")},"Compte rendu enregistré");
       if(completedTaskId!==null&&taskContextTaskId==null){
        const task=tasks.find(t=>String(t.id)===String(completedTaskId)),history=taskHistory.find(h=>String(h.taskId)===String(completedTaskId));
@@ -1864,7 +1871,7 @@ async function saveModalForm(){
    if(["quality","coaching"].includes(currentMode)&&dailyQualityKind(taskContextTaskId)){
     after.forEach(fn=>fn());
    }else{
-    form._ccPendingSave={fingerprint,checks,after};
+    form._ccPendingSave={fingerprint,checks,after,building:false};
     await confirmTaskFormState(checks);
     delete form._ccPendingSave;after.forEach(fn=>fn());
    }
