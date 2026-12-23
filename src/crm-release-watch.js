@@ -3,22 +3,16 @@
   const dirty = new Set(), owners=new WeakMap();
   let notice, restoreButton, latest = "", flight, reloading = false, remote = false, beforeRemote, editVersion=0, fileIndex=0;
   const fieldSelector = "input,textarea,select,[contenteditable=true]";
-  let lastWorkspaceGesture=0;
   const loginVisible=()=>{
     const gate=document.getElementById("authGate");
     return Boolean(gate&&!gate.hidden);
   };
-  function workspaceGesture(e){
-    if(e.isTrusted&&!loginVisible()&&window.crmCloudIsReady?.())lastWorkspaceGesture=Date.now();
-  }
-  document.addEventListener("pointerdown",workspaceGesture,true);
-  document.addEventListener("keydown",workspaceGesture,true);
-  document.addEventListener("dragenter",workspaceGesture,true);
   function remember(e) {
     const field = e.target;
     if (!e.isTrusted||loginVisible()||!window.crmCloudIsReady?.()||
-        !window.crmCurrentProfile?.()?.id||Date.now()-lastWorkspaceGesture>2000||
+        !window.crmCurrentProfile?.()?.id||
         !field?.matches?.(fieldSelector)||field.closest("#authGate")||
+        field.type==="password"||/password/i.test(field.autocomplete||"")||
         !field.isConnected||!field.getClientRects().length||
         getComputedStyle(field).visibility==="hidden") return;
     // Search, filters and period selectors only change the current view.
@@ -70,7 +64,8 @@
       else if(old.multiple&&target.options)for(const option of target.options)
         option.selected=[...old.options].some(o=>o.value===option.value&&o.selected);
       else target.value=old.value;
-      dirty.delete(old);target.dispatchEvent(new Event("input",{bubbles:true}));restored++;
+      dirty.delete(old);owners.set(target,owner);dirty.add(target);editVersion++;
+      target.dispatchEvent(new Event("input",{bubbles:true}));restored++;
     }
     return restored;
   }
@@ -193,7 +188,7 @@
     } catch {}
   }
   window.addEventListener("load",check);window.addEventListener("focus",check);
-  window.addEventListener("cc:login-finished",()=>{lastWorkspaceGesture=0;void check()});
+  window.addEventListener("cc:login-finished",check);
   window.addEventListener("online",check);document.addEventListener("visibilitychange",check);
   document.addEventListener("reset",()=>setTimeout(check,0),true);
   window.setInterval(check,60000);void check();

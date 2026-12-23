@@ -17,7 +17,8 @@ const profile={id:user.id,username:"test",display_name:"Test",role,is_active:tru
 const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich"}).format(new Date());
 const tasks=[{id:"old",status:"Terminée",completedOn:"2026-12-22",completionSourceKind:"record"},
   {id:"auto:listen:1:2026-12-22:1",status:"Annulée",cancelled_reason:"daily_reset_confirmed"}];
-const state=()=>({...window.crmGetLocalState(),tasks});
+const state=()=>({...window.crmGetLocalState(),tasks,trainingThemes:[{id:"theme-test"}],
+ trainingObservationArchive:[],trainingObservationArchiveInitialized:true,appointmentReviewHistory:[]});
 const client={
  auth:{onAuthStateChange(cb){window.testTokenRefresh=()=>cb("TOKEN_REFRESHED",session)},getSession:async()=>({data:{session:sessionStorage.getItem("testSession")?session:null}}),
  signInWithPassword:async()=>{sessionStorage.setItem("testSession","1");return {data:{session}}},

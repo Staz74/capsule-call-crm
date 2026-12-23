@@ -1406,6 +1406,10 @@
         if(key==="kpiRows"||(key==="appPermissions"&&currentProfile?.role!=="admin"))continue;
         const raw=localStorage.getItem("capsule_"+key);
         if(raw===null)continue;
+        // These extensions are read directly from storage by their modules.
+        // They need no in-place reference update when absent from the reader.
+        if(!Object.hasOwn(state,key)&&["trainingThemes","trainingAgenda","trainingHistory",
+          "trainingObservationArchive","trainingObservationArchiveInitialized","appointmentReviewHistory"].includes(key))continue;
         const payload=JSON.parse(raw);
         if(JSON.stringify(state[key]??null)!==JSON.stringify(payload))
           applyRemotePayloadToMemory(key,payload);

@@ -1,4 +1,7 @@
 import {readFile} from "node:fs/promises";
+import {mkdtemp,writeFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {createServer} from "node:http";
 import {pathToFileURL} from "node:url";
 import assert from "node:assert/strict";
@@ -24,6 +27,7 @@ const applyRemotePayloadToMemory=(key,payload)=>{applied.push([key,payload]);crm
 const client={from:()=>({select(){return this},in(){return new Promise(resolve=>waiting.push(resolve))}})};
 window.crmFlushAllPending=async()=>true;
 window.crmCurrentProfile=()=>currentUser;
+window.crmCloudIsReady=()=>true;
 window.testRace={
  blocked(){return Boolean(${blockedExpression})},
  start(keys){remoteRefreshGeneration++;liveCollaboratorRefreshPending=true;for(const k of keys)liveCollaboratorRefreshKeys.add(k);void applyRemoteCollaboratorRefresh()},
@@ -57,6 +61,7 @@ try{
  await page.evaluate(()=>testRace.start(["qualityHistory"]));
  await page.waitForFunction(()=>testRace.state().waiting===1);
  await page.evaluate(()=>openModal("coaching"));
+ await page.locator('#modalForm [name="objective"]').click();
  await page.locator('#modalForm [name="objective"]').fill("Brouillon à conserver");
  await page.evaluate(()=>testRace.resolve("ancien"));
  await page.waitForFunction(()=>testRace.state().pending);
@@ -90,6 +95,7 @@ try{
  await page.evaluate(()=>{
    const f=document.createElement("form");f.id="editorFixture";f.dataset.draftContext="employee:A";f.innerHTML='<input name="note">';document.body.append(f);
  });
+ await page.locator("#editorFixture input").click();
  await page.locator("#editorFixture input").fill("Saisie détachée");
  await page.evaluate(()=>{
    const old=document.querySelector("#editorFixture");const next=old.cloneNode(false);next.dataset.draftContext="employee:B";next.innerHTML='<input name="note">';old.replaceWith(next);crmNotifyDraftBlocked();
@@ -99,18 +105,25 @@ try{
  await page.locator("#editorFixture").evaluate(f=>f.dataset.draftContext="employee:A");
  await page.getByRole("button",{name:"Restaurer les saisies"}).click();
  assert.equal(await page.locator("#editorFixture input").inputValue(),"Saisie détachée");
+ assert.equal(await page.evaluate(()=>crmHasLocalDraft()),true);
+ assert.equal(await page.evaluate(()=>testRace.blocked()),true);
  await page.locator("#editorFixture").evaluate(f=>f.reset());
  await page.waitForFunction(()=>!crmHasLocalDraft());
  await page.evaluate(()=>openModal("coaching"));
  assert.equal(await page.evaluate(()=>testRace.blocked()),true);
+ await page.locator('#modalForm [name="objective"]').click();
  await page.locator('#modalForm [name="objective"]').fill("Note de la fiche A");
  await page.evaluate(()=>{openModal("coaching");crmNotifyDraftBlocked()});
  await page.getByRole("button",{name:"Restaurer les saisies"}).click();
  assert.equal(await page.locator('#modalForm [name="objective"]').inputValue(),"");
  await page.evaluate(()=>openModal("quality"));
- await page.locator('#modalForm [name="recording"]').setInputFiles({
-  name:"ecoute-test.wav",mimeType:"audio/wav",buffer:Buffer.from("audio de recette")
- });
+ const chooserPromise=page.waitForEvent("filechooser");
+ await page.locator('#modalForm [name="recording"]').click();
+ const chooser=await chooserPromise;
+ const dir=await mkdtemp(join(tmpdir(),"crm-browser-")),file=join(dir,"ecoute-test.wav");
+ await writeFile(file,"audio de recette");
+ await chooser.setFiles(file);
+ await rm(dir,{recursive:true,force:true});
  await page.evaluate(()=>{openModal("quality");crmNotifyDraftBlocked()});
  const downloadPromise=page.waitForEvent("download");
  await page.getByRole("button",{name:"Récupérer les fichiers détachés"}).click();
@@ -134,4 +147,5 @@ try{
  await guard.close();
  console.log("Index réel : recherche, brouillon pendant lecture, annulation/reprise, session, écriture concurrente et restauration vérifiés sur API simulée.");
 }finally{await browser?.close();server.close()}
+
 
