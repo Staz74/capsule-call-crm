@@ -60,7 +60,9 @@
     return restored;
   }
   function safe(initial=false) {
-    return !hasDraft() && !document.querySelector("#modalbg.open,dialog[open]") &&
+    const form=document.querySelector("#modalForm");
+    return !hasDraft() && !form?._ccPendingSave && form?.dataset.dailySaving!=="true" &&
+      !document.querySelector("#modalbg.open,dialog[open]") &&
       !document.querySelector("#loginForm[data-submitting=true]") &&
       (initial || !document.querySelector("#loginForm:focus-within")) &&
       typeof window.crmFlushAllPending === "function";
