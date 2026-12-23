@@ -8,6 +8,7 @@ const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href)
 const auth=await read("src/auth.js"),watch=await read("src/crm-release-watch.js");
 function section(a,b){const x=auth.indexOf(a),y=auth.indexOf(b,x);assert.ok(x>=0&&y>x);return auth.slice(x,y)}
 const refresh=section("  async function applyRemoteCollaboratorRefresh()","  // Une réponse d’arrivée");
+const blockedExpression=auth.match(/const blocked=\(\)=>([^;]+);/)[1];
 const setup=`(()=>{
 let currentUser={id:"A"},currentProfile={role:"chef_plateau"},cloudReady=true,localWriteVersion=0,remoteRefreshGeneration=0;
 let liveCollaboratorRefreshPending=false,liveCollaboratorRefreshTimer=null;
@@ -24,6 +25,7 @@ const client={from:()=>({select(){return this},in(){return new Promise(resolve=>
 window.crmFlushAllPending=async()=>true;
 window.crmCurrentProfile=()=>currentUser;
 window.testRace={
+ blocked(){return Boolean(${blockedExpression})},
  start(keys){remoteRefreshGeneration++;liveCollaboratorRefreshPending=true;for(const k of keys)liveCollaboratorRefreshKeys.add(k);void applyRemoteCollaboratorRefresh()},
  resolve(value){waiting.shift()?.({data:[{state_key:"qualityHistory",payload:[value],updated_at:value}],error:null})},
  resolveAt(index,value){waiting.splice(index,1)[0]?.({data:[{state_key:"qualityHistory",payload:[value],updated_at:value}],error:null})},
@@ -86,15 +88,25 @@ try{
  await page.waitForTimeout(100);
  assert.deepEqual(await page.evaluate(()=>testRace.state().applied.map(x=>x[1][0])),["nouveau","réponse récente"]);
  await page.evaluate(()=>{
-   const f=document.createElement("form");f.id="editorFixture";f.innerHTML='<input name="note">';document.body.append(f);
+   const f=document.createElement("form");f.id="editorFixture";f.dataset.draftContext="employee:A";f.innerHTML='<input name="note">';document.body.append(f);
  });
  await page.locator("#editorFixture input").fill("Saisie détachée");
  await page.evaluate(()=>{
-   const old=document.querySelector("#editorFixture");const next=old.cloneNode(false);next.innerHTML='<input name="note">';old.replaceWith(next);crmNotifyDraftBlocked();
+   const old=document.querySelector("#editorFixture");const next=old.cloneNode(false);next.dataset.draftContext="employee:B";next.innerHTML='<input name="note">';old.replaceWith(next);crmNotifyDraftBlocked();
  });
+ await page.getByRole("button",{name:"Restaurer les saisies"}).click();
+ assert.equal(await page.locator("#editorFixture input").inputValue(),"");
+ await page.locator("#editorFixture").evaluate(f=>f.dataset.draftContext="employee:A");
  await page.getByRole("button",{name:"Restaurer les saisies"}).click();
  assert.equal(await page.locator("#editorFixture input").inputValue(),"Saisie détachée");
  await page.locator("#editorFixture").evaluate(f=>f.reset());
  await page.waitForFunction(()=>!crmHasLocalDraft());
+ await page.evaluate(()=>openModal("coaching"));
+ assert.equal(await page.evaluate(()=>testRace.blocked()),true);
+ await page.locator('#modalForm [name="objective"]').fill("Note de la fiche A");
+ await page.evaluate(()=>{openModal("coaching");crmNotifyDraftBlocked()});
+ await page.getByRole("button",{name:"Restaurer les saisies"}).click();
+ assert.equal(await page.locator('#modalForm [name="objective"]').inputValue(),"");
  console.log("Index réel : recherche, brouillon pendant lecture, annulation/reprise, session, écriture concurrente et restauration vérifiés sur API simulée.");
 }finally{await browser?.close();server.close()}
+
