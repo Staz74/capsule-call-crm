@@ -239,6 +239,9 @@
       return true;
     });
   }
+  // Use the same representation as the storage wrapper when resuming a form.
+  window.crmCanonicalFormPayload = (key, value) =>
+    key === "tasks" ? normalizeTaskList(value, true) : value;
   const dataKeys = ["employees","candidates","archivedEmployees","archivedCandidates","appPermissions","tasks","taskHistory","qualityHistory","coachingHistory","synthesisActions","onboardingHistory","attendanceHistory","reports","meetings","docs","kpiRows","controlRules","trainingThemes","trainingAgenda","trainingHistory","trainingObservationArchive","trainingObservationArchiveInitialized","appointmentReviewHistory"];
   const storedOriginal = Storage.prototype.setItem;
   const removedOriginal = Storage.prototype.removeItem;
@@ -3814,4 +3817,3 @@ function setupTaskBoardEnhancements() {
     } else void checkBootstrapStatus();
   });
 })();
-
