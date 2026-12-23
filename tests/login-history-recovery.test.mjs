@@ -13,6 +13,16 @@ function section(source,a,b){
 const normal=section(auth,"  function normalizeTaskList(","  // Use the same representation");
 const taskSync=section(auth,'    if (Array.isArray(remote.get("tasks")))','    const crmEmployees =');
 
+test("replay protects cancelled task identity, status and reason",()=>{
+  const helper=section(auth,"  function wouldReopenCancelledTasks(","  async function replayPendingCloudWrites(");
+  const ctx={};vm.createContext(ctx);vm.runInContext(helper,ctx);
+  const task={id:"t",employeeId:1,status:"Annulée",cancelled_reason:"Décision administrative"};
+  const check=next=>vm.runInContext("wouldReopenCancelledTasks",ctx)([task],next);
+  assert.equal(check([{...task}]),false);
+  for(const next of [[],[{...task,status:"À faire"}],[{...task,status:"Terminée"}],
+    [{...task,employeeId:2}],[{...task,cancelled_reason:""}],null])assert.equal(check(next),true);
+});
+
 test("fresh login never removes historical or cancelled tasks or sends a merge",async()=>{
   const tasks=[
     ...Array.from({length:3},(_,id)=>({id:"old-"+id,status:"Terminée",completedOn:"2026-12-22",completionSourceKind:"record"})),

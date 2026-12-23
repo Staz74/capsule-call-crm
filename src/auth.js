@@ -701,7 +701,8 @@
     return current.some(t=>{
       if(!cancelled(t))return false;
       const next=byId.get(String(t.id));
-      return !next||!cancelled(next)||next.cancelled_reason!==t.cancelled_reason;
+      return !next||next.status!==t.status||next.cancelled_reason!==t.cancelled_reason||
+        next.employeeId!==t.employeeId;
     });
   }
   async function replayPendingCloudWrites(remote) {
