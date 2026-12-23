@@ -412,21 +412,27 @@
   function openDailyQualityTask(task){
     const source=task.legacyTask, state=window.crmGetLocalState?.()||{};
     const records=(state.qualityHistory||[]).filter(record=>String(record.qualityTaskId||"")===String(source.id));
-    const available=(state.qualityHistory||[]).filter(record=>!record.qualityTaskId&&record.listenType!=="appointment_validation"&&record.employee===source.employee&&String(record.date||"").slice(0,10)===String(source.due||"").slice(0,10));
-    const canEdit=["admin","chef_plateau","responsable_formation","directeur_operationnel","imperator"].includes(role())&&source.status!=="Terminée";
+    const available=(state.qualityHistory||[]).filter(record=>!record.qualityTaskId&&record.listenType==="progression"&&
+      (record.employeeId!=null?String(record.employeeId)===String(source.employeeId):
+        record.employee===source.employee&&(state.employees||[]).filter(e=>e.name===record.employee).length===1)&&
+      String(record.date||"").slice(0,10)===String(source.due||"").slice(0,10));
+    const canEdit=["admin","chef_plateau","responsable_formation","directeur_operationnel","imperator"].includes(role())&&
+      !/termin|annul|cancel/i.test(String(source.status||""))&&
+      (state.employees||[]).some(e=>String(e.id)===String(source.employeeId));
     const rows=records.map(record=>`<div class="cc-manager-event"><b>${esc(record.category||"Écoute")}</b><span>${esc(record.notes||"")}</span><small>${esc(record.date||"")}</small></div>`).join("");
     const existingOptions=canEdit&&source.status==="En cours"&&available.length?`<label class="cc-manager-edit-label">Écoute déjà enregistrée<select data-quality-existing><option value="">Choisir une écoute</option>${available.map(record=>`<option value="${esc(record.id)}">${esc(record.date)} · ${esc(record.category)}</option>`).join("")}</select></label><button class="btn" type="button" data-quality-link>Associer cette écoute</button>`:"";
     const modal=modalShell(source.title||"Écoute qualité",`<p class="cc-manager-muted">Écoute quotidienne · ${esc(source.employee||"Collaborateur")} · ${esc(dateLabel(source.due))}</p><div class="cc-manager-events">${rows||'<p class="cc-manager-muted">Aucune écoute enregistrée pour cette tâche.</p>'}</div>${existingOptions}`,
       `<button class="btn" type="button" data-task-close>Fermer</button>${canEdit&&source.status==="À faire"?'<button class="btn" type="button" data-quality-start>Commencer</button>':""}${canEdit&&source.status==="En cours"?'<button class="btn" type="button" data-quality-record>Ajouter une écoute</button>':""}${canEdit&&records.length?'<button class="btn primary" type="button" data-quality-finish>Terminer</button>':""}`);
-    modal.querySelector("[data-quality-start]")?.addEventListener("click",async()=>{window.moveTaskToInProgress?.(source.id);openDailyQualityTask(task);lastCardSignature="";await fetchTasks(true)});
+    modal.querySelector("[data-quality-start]")?.addEventListener("click",async event=>{
+      event.currentTarget.disabled=true;
+      try{window.moveTaskToInProgress?.(source.id);await window.ccConfirmTaskFormState([["tasks",source]]);
+        openDailyQualityTask(task);lastCardSignature="";await fetchTasks(true)}
+      catch(error){setNotice(error.message,true);event.currentTarget.disabled=false}
+    });
     modal.querySelector("[data-quality-link]")?.addEventListener("click",async()=>{
       const id=modal.querySelector("[data-quality-existing]")?.value,record=available.find(item=>String(item.id)===id);if(!record)return;
-      record.qualityTaskId=String(source.id);source.qualityObservationIds=[...new Set([...(source.qualityObservationIds||[]),String(record.id)])];
-      localStorage.setItem("capsule_qualityHistory",JSON.stringify(state.qualityHistory));
-      localStorage.setItem("capsule_tasks",JSON.stringify(state.tasks));
-      const saved=await Promise.all(["qualityHistory","tasks"].map(key=>window.crmFlushState?.(key)));
-      if(saved.some(value=>value===false))setNotice("La synchronisation de l’écoute reste à confirmer.",true);
-      openDailyQualityTask(task);
+      try{await window.ccAssociateDailyQualityRecord(source.id,record.id);openDailyQualityTask(task)}
+      catch(error){setNotice(error.message,true)}
     });
     modal.querySelector("[data-quality-record]")?.addEventListener("click",()=>{
       modal.style.display="none";modal.innerHTML="";window.openTaskAction?.(source.id);
@@ -436,12 +442,12 @@
       if(category&&!Array.from(category.options).some(option=>option.value==="Pas besoin de formation"))category.add(new Option("Pas besoin de formation","Pas besoin de formation"),0);
     });
     modal.querySelector("[data-quality-finish]")?.addEventListener("click",async event=>{
-      event.currentTarget.disabled=true;
-      window.finishTask?.(source.id,{employee:source.employee,date:source.due,qualityObservationIds:records.map(record=>record.id),summary:"Écoute qualité enregistrée."},"Écoute réalisée");
-      modal.style.display="none";modal.innerHTML="";
-      const saved=await Promise.all(["qualityHistory","tasks","taskHistory"].map(key=>window.crmFlushState?.(key)));
-      if(saved.some(value=>value===false))setNotice("La synchronisation de l’écoute reste à confirmer.",true);
-      lastCardSignature="";await fetchTasks(true);
+      const button=event.currentTarget;button.disabled=true;
+      try{
+        if(records.length!==1)throw Error("Plusieurs écoutes sont liées à cette tâche. Vérifie l’historique.");
+        await window.ccFinishDailyQualityTask(source.id,records[0].id);
+        modal.style.display="none";modal.innerHTML="";lastCardSignature="";await fetchTasks(true);
+      }catch(error){setNotice(error.message,true);button.disabled=false}
     });
   }
   window.ccReopenDailyQualityTask=async id=>{
@@ -852,3 +858,4 @@
   ensureToolbar();
   if(window.crmCloudIsReady?.())void refresh();
 })();
+
