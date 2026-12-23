@@ -346,7 +346,9 @@
   }
   function clearCloudIntents(ids,owner) {
     if(pendingOwner()!==String(owner))return;
-    for(const id of ids||[])if(id.startsWith(intentPrefix(owner)))removedOriginal.call(localStorage,id);
+    for(const id of ids||[])if(id.startsWith(intentPrefix(owner))){
+      removedOriginal.call(localStorage,id);ownedCloudIntents.delete(id);
+    }
   }
   function blockCompetingCloudIntents(key,owner,ownIds,base,payload,deleted=false) {
     const others=[];
@@ -762,7 +764,7 @@
         return;
       }
       const previousPayload = queuedBase === undefined ? cloudBase.get(key) : queuedBase;
-      blockCompetingCloudIntents(key,pendingUserId,intentIds,previousPayload,payload);
+      blockCompetingCloudIntents(key,pendingUserId,[...ownedCloudIntents,...intentIds],previousPayload,payload);
       const blocked = readPendingCloudWrites()[key];
       if (blocked?.conflict) {
         recordCloudConflict(key, previousPayload, payload, pendingUserId, false, true);
@@ -836,6 +838,29 @@
   }
 
   const failedCloudSaves = new Map();
+  const ownedCloudIntents = new Set();
+  function hasForeignCloudIntent(owner,key) {
+    if(!owner)return false;
+    for(let i=0;i<localStorage.length;i++){
+      const id=localStorage.key(i);
+      if(!id?.startsWith(intentPrefix(owner))||ownedCloudIntents.has(id))continue;
+      const entry=JSON.parse(localStorage.getItem(id))?.entry;
+      if(!entry||String(entry.userId)!==owner||entry.key===key)return true;
+    }
+    return false;
+  }
+  function cloudIntentKeys(owner) {
+    const keys=new Set();
+    if(!owner)return keys;
+    for(let i=0;i<localStorage.length;i++){
+      const id=localStorage.key(i);
+      if(!id?.startsWith(intentPrefix(owner)))continue;
+      const entry=JSON.parse(localStorage.getItem(id))?.entry;
+      if(!entry?.key||String(entry.userId)!==owner)throw Error("Intention locale illisible.");
+      keys.add(entry.key);
+    }
+    return keys;
+  }
   const cloudSaveQueued = new Map(), cloudSaveTimers = new Map(), cloudSaveFirstAt = new Map(), cloudSaveLastAt = new Map(), cloudSaveRunning = new Map();
   const CLOUD_SAVE_DEBOUNCE_MS = 750, CLOUD_SAVE_MAX_WAIT_MS = 4000, CLOUD_SAVE_MIN_INTERVAL_MS = 5000;
   function sameCloudPayload(left, right) {
@@ -893,10 +918,11 @@
     const queued = cloudSaveQueued.get(key);
     const pending = readPendingCloudWrites()[key];
     const failed=failedCloudSaves.get(key);
-    if(failed?.userId===userId && (failed.conflict||!sameCloudPayload(failed.payload,payload))){
+    if(failed?.userId===userId && (failed.deleted||failed.conflict||!sameCloudPayload(failed.payload,payload))){
       const versions=[...(failed.versions||[failed.payload]),payload];
       failedCloudSaves.set(key,{...failed,conflict:true,versions});
-      for(const version of versions)recordCloudConflict(key,cloudBase.get(key)??null,version,userId,false,true);
+      for(let i=0;i<versions.length;i++)
+        recordCloudConflict(key,cloudBase.get(key)??null,versions[i],userId,Boolean(failed.deleted&&i===0),true);
       setSync("Conflit local · vérification nécessaire",true);return Promise.resolve(false);
     }
     const hasPendingForUser = pending?.userId === userId;
@@ -925,13 +951,19 @@
     try {
       for(let i=0;i<localStorage.length;i++){
         const id=localStorage.key(i);
-        if(!id?.startsWith(intentPrefix(userId))||(queued?.intentIds||[]).includes(id))continue;
+        if(!id?.startsWith(intentPrefix(userId))||!ownedCloudIntents.has(id)||(queued?.intentIds||[]).includes(id))continue;
         const entry=JSON.parse(localStorage.getItem(id))?.entry;
         if(entry?.key===key&&!entry.deleted&&sameCloudPayload(entry.base,base)&&sameCloudPayload(entry.payload,payload)){intent=id;break}
       }
     } catch {}
     intent ||= preserveCloudIntent(key,base,payload,userId);
     if(!intent){failedCloudSaves.set(key,{userId,payload});setSync("Erreur de conservation",true);return Promise.resolve(false)}
+    ownedCloudIntents.add(intent);
+    try { blockCompetingCloudIntents(key,userId,[...ownedCloudIntents],base,payload); }
+    catch {
+      failedCloudSaves.set(key,{userId,payload,conflict:true});
+      setSync("Conflit local · vérification nécessaire",true);return Promise.resolve(false);
+    }
     if (!rememberPendingCloudWrite(key, base, payload, userId)) {
       failedCloudSaves.set(key,{userId,payload});
       setSync("Erreur de synchronisation", true);
@@ -948,13 +980,20 @@
       return Promise.resolve(false);
     }
     const pendingUserId = currentUser?.id || pendingSessionUserId || null;
+    const failed=failedCloudSaves.get(key);
+    if(!pendingUserId)return Promise.resolve(false);
+    if(failed && (failed.userId!==String(pendingUserId)||!failed.deleted||failed.conflict)){
+      setSync("Conflit local · vérification nécessaire",true);return Promise.resolve(false);
+    }
     if (readPendingCloudWrites()[key]?.conflict) {
       const saved = recordCloudConflict(key, cloudBase.get(key) ?? null, null, pendingUserId, true, true);
       setSync(saved ? "Conflit de modification · sauvegarde en attente" : "Erreur de conservation", true);
       return Promise.resolve(false);
     }
-    const intent=pendingUserId&&preserveCloudIntent(key,cloudBase.get(key)??null,null,String(pendingUserId),true);
-    if(!intent){setSync("Erreur de conservation",true);return Promise.resolve(false)}
+    const intent=preserveCloudIntent(key,cloudBase.get(key)??null,null,String(pendingUserId),true);
+    if(!intent){failedCloudSaves.set(key,{userId:String(pendingUserId),payload:null,deleted:true});setSync("Erreur de conservation",true);return Promise.resolve(false)}
+    ownedCloudIntents.add(intent);
+    failedCloudSaves.delete(key);
     let pendingSaved = false;
     const prior = queues.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(async () => {
@@ -969,7 +1008,7 @@
         }
         return;
       }
-      blockCompetingCloudIntents(key,String(pendingUserId),[intent],cloudBase.get(key),null,true);
+      blockCompetingCloudIntents(key,String(pendingUserId),[...ownedCloudIntents,intent],cloudBase.get(key),null,true);
       const { error } = await client.from("crm_state").delete().eq("state_key", key);
       if (error) {
         pendingSaved = rememberPendingCloudWrite(key, cloudBase.get(key) ?? null, null, pendingUserId, true);
@@ -995,15 +1034,32 @@
   };
 
   window.crmFlushAllPending = async () => {
-    const keys = new Set([...cloudSaveQueued.keys(), ...cloudSaveRunning.keys(),
-      ...Object.entries(readPendingCloudWrites()).filter(([, entry]) => entry?.userId === String(currentUser?.id || "")).map(([key]) => key)]);
-    const results = await Promise.all([...keys].map(key => window.crmFlushState(key)));
-    return results.every(Boolean);
+    const owner=String(currentUser?.id||pendingSessionUserId||"");
+    try {
+      // Une saisie non conservée dans un autre compte ne doit pas être perdue au changement de session.
+      if([...failedCloudSaves.values()].some(entry=>entry.userId!==owner))return false;
+      const keys=new Set([...cloudSaveQueued.keys(),...cloudSaveRunning.keys(),...queues.keys(),
+        ...[...failedCloudSaves].filter(([,entry])=>entry.userId===owner).map(([key])=>key),
+        ...cloudIntentKeys(owner),
+        ...Object.entries(readPendingCloudWrites()).filter(([,entry])=>entry?.userId===owner).map(([key])=>key)]);
+      const results=await Promise.all([...keys].map(key=>window.crmFlushState(key)));
+      if(!results.every(Boolean))return false;
+      return !failedCloudSaves.size&&!cloudSaveQueued.size&&!cloudSaveRunning.size&&!queues.size&&
+        !cloudIntentKeys(owner).size&&!Object.values(readPendingCloudWrites()).some(e=>e?.userId===owner);
+    }catch{return false}
   };
   window.crmFlushState = async (key) => {
     const owner=String(currentUser?.id||"");
     const failed=failedCloudSaves.get(key), pendingBefore=readPendingCloudWrites()[key];
-    if(failed && (failed.userId!==owner||failed.conflict))return false;
+    try{if(hasForeignCloudIntent(owner,key))return false}catch{return false}
+    if(failed && (failed.userId!==owner||failed.conflict||failed.deleted))return false;
+    const deleting=pendingBefore?.userId===owner&&pendingBefore.deleted;
+    if(deleting){
+      const operation=queues.get(key);
+      if(!operation)return false; // Une suppression interrompue exige une revue explicite.
+      try{await operation}catch{return false}
+      return !readPendingCloudWrites()[key]&&!cloudIntentKeys(owner).has(key);
+    }
     if(failed || (pendingBefore?.userId===owner && !pendingBefore.conflict &&
         !cloudSaveQueued.has(key) && !cloudSaveRunning.has(key))) {
       if(!await window.crmCloudSave(key,failed?failed.payload:pendingBefore.payload))return false;
