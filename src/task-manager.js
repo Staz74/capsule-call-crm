@@ -536,7 +536,7 @@
   }
   async function transmitQualityListen(record,file){
     if(!record?.id||!supabase())throw new Error("Le compte rendu d’écoute n’a pas de référence exploitable.");
-    await window.crmFlushState?.("qualityHistory");
+    if (!window.crmFlushState || !await window.crmFlushState("qualityHistory")) throw new Error("Compte rendu encore en attente de synchronisation.");
     const {data:people,error:peopleError}=await supabase().rpc("crm_manager_task_assignees",{p_task_type:"operations"});
     if(peopleError)throw peopleError;
     const myriam=(people||[]).find(item=>item.role==="responsable_formation");
@@ -568,7 +568,7 @@
   }
   async function createCoachingFollowup(record,dueDate){
     if(!record?.id||!/^\d{4}-\d{2}-\d{2}$/.test(String(dueDate||"")))throw new Error("Choisis une date valide pour la vérification ultérieure.");
-    await window.crmFlushState?.("coachingHistory");
+    if (!window.crmFlushState || !await window.crmFlushState("coachingHistory")) throw new Error("Compte rendu encore en attente de synchronisation.");
     const sourceKey=`coaching-effectiveness:${record.id}`;
     const {data:existing,error:existingError}=await supabase().from("crm_manager_tasks").select("id").eq("source_key",sourceKey).maybeSingle();
     if(existingError)throw existingError;
