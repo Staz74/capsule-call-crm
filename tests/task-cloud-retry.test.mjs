@@ -36,7 +36,9 @@ test("échec avant la file puis reprise exacte, sans doublon",async()=>{
 test("une intention divergente reste protégée",async()=>{
  const f=fixture();f.fail("pendingCloudWrites");
  await f.ctx.window.crmCloudSave("taskHistory",[{id:1}]);f.fail("");
- await f.ctx.window.crmCloudSave("taskHistory",[{id:2}]);
- assert.equal([...f.values.keys()].filter(k=>k.includes("cloudIntent")).length,2);
+ assert.equal(await f.ctx.window.crmCloudSave("taskHistory",[{id:2}]),false);
+ assert.equal(await f.ctx.window.crmFlushState("taskHistory"),false);
+ assert.equal([...f.values.keys()].filter(k=>k.includes("cloudConflict")).length,2);
+ assert.equal(f.sent.length,0);
 });
 
