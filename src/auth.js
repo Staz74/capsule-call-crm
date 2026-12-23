@@ -3713,7 +3713,10 @@ function setupTaskBoardEnhancements() {
         showMessage("loginMessage", "Connexion impossible pour le moment. Vérifie ta connexion et réessaie.");
         setBusy(false);
         document.body.classList.remove("auth-pending", "workspace-entering");
-      } finally { form.dataset.submitting = "false"; }
+      } finally {
+        form.dataset.submitting = "false";
+        window.dispatchEvent(new Event("cc:login-finished"));
+      }
     });
     for (const id of ["loginUsername", "loginPassword"]) $(id)?.addEventListener("input", () => { pendingLoginSession = null; const button = $("loginForm")?.querySelector('button[type="submit"]'); if (button && !button.disabled) button.textContent = "Se connecter"; });
     $("showBootstrap")?.addEventListener("click", () => {
