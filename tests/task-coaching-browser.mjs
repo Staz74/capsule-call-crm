@@ -135,6 +135,9 @@ try{
  assert.equal(histories.tasks.filter(t=>t.status==="Terminée").length,4);
  assert.equal(histories.taskHistory.length,4);
  assert.equal(new Set(histories.taskHistory.map(h=>h.taskId)).size,4);
+ await page.evaluate(day=>openTaskHistoryDetail("auto-completion:auto:coach:1:"+day+":2"),day);
+ await page.locator("#modalBody").getByText("Deuxième créneau",{exact:false}).first().waitFor();
+ await page.locator("#closeModal").click();
  const id=histories.coachingHistory.find(r=>r.coachingTaskId.endsWith(":1")).id;
  assert.equal(await page.evaluate(async id=>ccCreateCoachingFollowup(crmGetLocalState().coachingHistory.find(r=>r.id===id),"2026-12-30"),id),tasks[0].id);
  assert.equal(tasks.length,1);

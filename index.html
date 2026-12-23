@@ -807,7 +807,10 @@ function relatedTaskRecords(h,kind){
 }
 function openTaskHistoryDetail(id){
  const h=taskHistory.find(item=>String(item.id)===String(id));if(!h)return;
- const d=h.details||{},quality=d.quality,coaching=d.coaching,title=String(h.title||"").toLocaleLowerCase("fr");
+ const d=h.details||{},daily=dailyQualityKind(h.taskId),source=String(d.sourceId??"");
+ const quality=d.quality||(daily?.kind==="quality"&&source?qualityHistory.find(r=>String(r.id)===source):null);
+ const coaching=d.coaching||(daily?.kind==="coaching"&&source?coachingHistory.find(r=>String(r.id)===source):null);
+ const title=String(h.title||"").toLocaleLowerCase("fr");
  const linkedQuality=!quality&&title.includes("écoute")?relatedTaskRecords(h,"quality"):[];
  const linkedCoaching=!coaching&&title.includes("coaching")?relatedTaskRecords(h,"coaching"):[];
  let body='<div class="task-detail-meta">'+esc(h.source||"Tâche")+' · '+esc(h.owner||"—")+' · '+esc(dfr(h.completedOn||String(h.completedAt||"").slice(0,10)))+'</div>';
@@ -816,7 +819,7 @@ function openTaskHistoryDetail(id){
  else if(linkedQuality.length)body+=linkedQuality.map((record,index)=>'<section class="panel task-detail-section"><h3>Écoute qualité'+(linkedQuality.length>1?' · '+(index+1):'')+'</h3>'+taskDetailRows(record)+'</section>').join("");
  if(coaching)body+='<section class="panel task-detail-section"><h3>Coaching</h3>'+taskDetailRows(coaching)+'</section>';
  else if(linkedCoaching.length)body+=linkedCoaching.map((record,index)=>'<section class="panel task-detail-section"><h3>Coaching'+(linkedCoaching.length>1?' · '+(index+1):'')+'</h3>'+taskDetailRows(record)+'</section>').join("");
- const rest={...d};delete rest.quality;delete rest.coaching;
+ const rest={...d};delete rest.quality;delete rest.coaching;if(quality||coaching)delete rest.sourceId;
  if(Object.keys(rest).length)body+='<section class="panel task-detail-section"><h3>Détails de la tâche</h3>'+taskDetailRows(rest)+'</section>';
  if(!h.summary&&!quality&&!coaching&&!linkedQuality.length&&!linkedCoaching.length&&!Object.keys(rest).length)body+='<div class="empty">Aucun compte rendu détaillé n’a été enregistré pour cette action.</div>';
  $("#modalTitle").textContent=h.title||"Détail de la tâche";$("#modalBody").innerHTML=body;$("#modalForm").querySelector(".modalfoot").style.display="none";mode="taskDetail";$("#modalbg").classList.add("open");
