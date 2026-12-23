@@ -61,7 +61,8 @@
   }
   function safe(initial=false) {
     return !hasDraft() && !document.querySelector("#modalbg.open,dialog[open]") &&
-      (initial || !document.querySelector("#loginForm[data-submitting=true],#loginForm:focus-within")) &&
+      !document.querySelector("#loginForm[data-submitting=true]") &&
+      (initial || !document.querySelector("#loginForm:focus-within")) &&
       typeof window.crmFlushAllPending === "function";
   }
   function display() {
@@ -140,6 +141,7 @@
     } catch {}
   }
   window.addEventListener("load",check);window.addEventListener("focus",check);
+  window.addEventListener("cc:login-finished",check);
   window.addEventListener("online",check);document.addEventListener("visibilitychange",check);
   document.addEventListener("reset",()=>setTimeout(check,0),true);
   window.setInterval(check,60000);void check();
