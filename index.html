@@ -719,7 +719,18 @@ th,thead th,table th{background:#342039!important;color:#e8d4e2!important}
 document.addEventListener("cancel",event=>{if(event.target instanceof HTMLDialogElement)event.preventDefault()},true);
 const initialEmployees=[],initialTasks=[];
 const steps=["Onboarding Brokerlink","Accès 3CX accordé","Formation","Entrée en production","Autonomie validée par le responsable"];
-const get=(k,f)=>{try{return JSON.parse(localStorage.getItem("capsule_"+k))??f}catch{return f}},set=(k,v)=>localStorage.setItem("capsule_"+k,JSON.stringify(v));
+let taskFormLocalWrites=null;
+const get=(k,f)=>{try{return JSON.parse(localStorage.getItem("capsule_"+k))??f}catch{return f}},set=(k,v)=>{
+ try{return localStorage.setItem("capsule_"+k,JSON.stringify(v))}
+ catch(error){
+  if(!taskFormLocalWrites||!["QuotaExceededError","SecurityError","NS_ERROR_DOM_QUOTA_REACHED"].includes(error.name))throw error;
+  // Les objets métier restent en mémoire. Terminer la préparation avant de réessayer l’écriture.
+  const prior=taskFormLocalWrites.get(k);
+  let previous=prior?.previous;
+  if(!prior)try{previous=localStorage.getItem("capsule_"+k)}catch{}
+  taskFormLocalWrites.set(k,{value:v,previous});
+ }
+};
 let employees=get("employees",initialEmployees),candidates=get("candidates",[]),archivedEmployees=get("archivedEmployees",[]),archivedCandidates=get("archivedCandidates",[]),appPermissions=get("appPermissions",{deleteEmployeeRoles:["Administrateur"]}),tasks=get("tasks",initialTasks),taskHistory=get("taskHistory",[]),qualityHistory=get("qualityHistory",[]),coachingHistory=get("coachingHistory",[]),onboardingHistory=get("onboardingHistory",{}),attendanceHistory=get("attendanceHistory",[]),reports=get("reports",[]),meetings=get("meetings",[]),synthesisActions=get("synthesisActions",[]),docs=get("docs",[]),docsCategory="all",kpiRows=get("kpiRows",[]),mode=null,taskContextEmployee="",taskContextTaskId=null,currentProfileId=null,currentProfileTab="info";
 const defaultControlRules={
  quality:{production:{listens:2,coaching:2},autonomy:{listens:2,coaching:1},training:{listens:0,coaching:0}},
@@ -1708,6 +1719,17 @@ async function confirmTaskFormState(checks){
  }
 }
 window.ccConfirmTaskFormState=confirmTaskFormState;
+async function recoverTaskFormLocalWrites(pending){
+ for(const [key,{value,previous}] of pending.localWrites||[]){
+  const current=localStorage.getItem("capsule_"+key);
+  if(current!==previous&&current!==JSON.stringify(value))
+   throw Error("Une autre saisie a modifié ce dossier. Conserve cet onglet pour vérifier les versions.");
+  set(key,value);
+  if(!window.crmCloudSave||!await window.crmCloudSave(key,value))
+   throw Error("Écriture locale à resynchroniser. Garde ce formulaire ouvert et réessaie.");
+  pending.localWrites.delete(key);
+ }
+}
 window.ccAssociateDailyQualityRecord=async (taskId,recordId)=>{
  await verifyTaskFormTarget(taskId);
  const ref=dailyQualityKind(taskId),task=tasks.find(t=>String(t.id)===String(taskId));
@@ -1766,11 +1788,15 @@ async function saveModalForm(){
  try{
   const fingerprint=JSON.stringify(v),checks=[],after=[];
   const track=(key,row)=>{if(row)checks.push([key,structuredClone(row)])};
-  const beginStage=()=>{form._ccPendingSave={fingerprint,checks,after,building:true}};
+  const beginStage=()=>{
+   taskFormLocalWrites=new Map();
+   form._ccPendingSave={fingerprint,checks,after,localWrites:taskFormLocalWrites,building:true};
+  };
   if(form._ccPendingSave){
    if(form._ccPendingSave.fingerprint!==fingerprint)throw Error("Rétablis la saisie initiale avant de réessayer.");
    const pending=form._ccPendingSave;
    if(pending.building)throw Error("Enregistrement local incomplet. Vérifie le dossier avant de poursuivre.");
+   await recoverTaskFormLocalWrites(pending);
    await confirmTaskFormState(pending.checks);
    delete form._ccPendingSave;
    pending.after.forEach(fn=>fn());toast("Enregistrement confirmé.");closeModal(true);return;
@@ -1871,7 +1897,10 @@ async function saveModalForm(){
    if(["quality","coaching"].includes(currentMode)&&dailyQualityKind(taskContextTaskId)){
     after.forEach(fn=>fn());
    }else{
-    form._ccPendingSave={fingerprint,checks,after,building:false};
+    for(const entry of form._ccPendingSave.localWrites.values())entry.value=structuredClone(entry.value);
+    form._ccPendingSave.building=false;
+    taskFormLocalWrites=null;
+    await recoverTaskFormLocalWrites(form._ccPendingSave);
     await confirmTaskFormState(checks);
     delete form._ccPendingSave;after.forEach(fn=>fn());
    }
@@ -1879,7 +1908,7 @@ async function saveModalForm(){
   }
   closeModal(true);
  }catch(err){console.error("Capsule Call — erreur sauvegarde formulaire",err);toast("Échec de l’enregistrement : "+(err?.message||"erreur inconnue"))}
- finally{if(dailySaving){delete form.dataset.dailySaving;form.querySelector('[type="submit"]').disabled=false}}
+ finally{taskFormLocalWrites=null;if(dailySaving){delete form.dataset.dailySaving;form.querySelector('[type="submit"]').disabled=false}}
 }
 function ensureQualityListenFields(){
  const form=$("#modalForm");
