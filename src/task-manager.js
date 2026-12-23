@@ -538,7 +538,8 @@
     if (!window.crmFlushState || !await window.crmFlushState(key)) throw new Error("Compte rendu encore en attente de synchronisation.");
     const {data,error}=await supabase().from("crm_state_secure").select("payload").eq("state_key",key).maybeSingle();
     if(error)throw error;
-    if(!Array.isArray(data?.payload)||!data.payload.some(item=>String(item?.id)===String(record?.id)))
+    const saved=Array.isArray(data?.payload)?data.payload.find(item=>String(item?.id)===String(record?.id)):null;
+    if(!saved||!Object.entries(record).every(([field,value])=>JSON.stringify(saved[field])===JSON.stringify(value)))
       throw new Error("Compte rendu non confirmé sur le serveur. Conserve la page ouverte et réessaie.");
   }
   async function transmitQualityListen(record,file){
