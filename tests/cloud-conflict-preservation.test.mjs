@@ -24,6 +24,7 @@ function tab(localStorage,owner){
   });
   vm.runInContext(part('  const setSync =','  function isCloudAuthorizationError'),context);
   vm.runInContext(part('  async function replayPendingCloudWrites','  async function mergeStateRequest'),context);
+  vm.runInContext(part('  const failedCloudSaves','  const cloudSaveQueued'),context);
   vm.runInContext(part('  window.crmCloudSave =','    window.crmCloudDelete ='),context);
   return {context,calls,status,run:s=>vm.runInContext(s,context)};
 }
