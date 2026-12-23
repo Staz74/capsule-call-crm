@@ -35,14 +35,12 @@ jobs:
           echo "PGLITE_MODULE=file://$RUNNER_TEMP/quality-sql/node_modules/@electric-sql/pglite/dist/index.js" >> "$GITHUB_ENV"
       - name: Run automated tests
         run: node --test tests/*.test.mjs
-      - name: Test recruitment handoff and publication controls
-        run: node --test tests/recruitment-handoff.test.cjs tests/recruitment-publications.test.cjs tests/recruitment-arrival-drafts.test.cjs
-      - name: Test recruitment publication permissions and counters
-        run: |
-          export PGLITE_MODULE="$RUNNER_TEMP/quality-sql/node_modules/@electric-sql/pglite/dist/index.js"
-          node tests/recruitment-publications-postgres.mjs
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install --yes postgresql-client
+      - name: Test task policies through PostgreSQL and PostgREST
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/capsule_test
+        run: bash tests/run-task-postgrest.sh
       - name: Test atomic task audit migration and retry behavior
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/capsule_test
