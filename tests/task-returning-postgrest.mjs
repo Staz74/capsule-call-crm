@@ -14,7 +14,12 @@ async function request(method,path,id,role,body) {
  return {status:r.status,body:await r.json()};
 }
 for(let i=0;;i++){
- try {await fetch(base+"/");break}catch(e){if(i>=60)throw e;await new Promise(r=>setTimeout(r,1000))}
+ try {
+  const ready=await request("GET","crm_manager_tasks?limit=0","chef_plateau","chef_plateau");
+  if(ready.status===200)break;
+  if(i>=60)throw Error("PostgREST indisponible : "+JSON.stringify(ready));
+ } catch(e){if(i>=60)throw e}
+ await new Promise(r=>setTimeout(r,1000));
 }
 const task={id:uuid("http-task"),task_type:"operations",creator_id:uuid("chef_plateau"),
  assigned_to_profile_id:uuid("responsable_formation"),assigned_to_role:"responsable_formation",participant_ids:[]};
