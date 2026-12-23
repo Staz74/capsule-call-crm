@@ -183,6 +183,9 @@ try{
  await page.waitForFunction(()=>!document.querySelector("#modalbg").classList.contains("open"));
  assert.equal(histories.qualityHistory.filter(r=>r.listenType==="appointment_validation").length,1);
  for(const kind of ["reportDaily","coaching"]){
+  if(kind==="reportDaily")await page.evaluate(day=>{
+   crmGetLocalState().tasks.push({id:"auto:dailyReport:"+day,title:"Rapport",status:"Annulée",due:day});
+  },day);
   await page.evaluate(kind=>{taskContextTaskId=null;openModal(kind)},kind);
   if(kind==="coaching")await page.locator('#modalForm [name="objective"]').fill("Coaching hors tâche");
   else await page.locator('#modalForm [name="summary"]').fill("Rapport de recette");
@@ -193,6 +196,8 @@ try{
   failKey="";await page.locator('#modalForm button[type="submit"]').click();
   await page.waitForFunction(()=>!document.querySelector("#modalbg").classList.contains("open"));
  }
+ assert.equal(await page.evaluate(day=>crmGetLocalState().tasks.find(t=>t.id==="auto:dailyReport:"+day).status,day),"Annulée");
+ assert.equal(histories.reports.length,1);
  await page.evaluate(day=>{
   const task={id:"manual-test",title:"Action manuelle",status:"À faire",due:day};
   crmGetLocalState().tasks.push(task);set("tasks",crmGetLocalState().tasks);openTaskAction(task.id);
