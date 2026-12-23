@@ -107,6 +107,15 @@ try{
  await page.evaluate(()=>{openModal("coaching");crmNotifyDraftBlocked()});
  await page.getByRole("button",{name:"Restaurer les saisies"}).click();
  assert.equal(await page.locator('#modalForm [name="objective"]').inputValue(),"");
+ await page.evaluate(()=>openModal("quality"));
+ await page.locator('#modalForm [name="recording"]').setInputFiles({
+  name:"ecoute-test.wav",mimeType:"audio/wav",buffer:Buffer.from("audio de recette")
+ });
+ await page.evaluate(()=>{openModal("quality");crmNotifyDraftBlocked()});
+ const downloadPromise=page.waitForEvent("download");
+ await page.getByRole("button",{name:"Récupérer les fichiers détachés"}).click();
+ const download=await downloadPromise;
+ assert.equal(download.suggestedFilename(),"ecoute-test.wav");
  const guard=await browser.newPage();
  let build="test";
  await guard.route("**/release.json?*",route=>route.fulfill({json:{build}}));
