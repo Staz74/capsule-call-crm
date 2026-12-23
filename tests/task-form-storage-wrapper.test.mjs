@@ -32,23 +32,23 @@ const old={id:1,title:"Coaching Camille",status:"Terminée",completedOn:"2026-12
 const open={id:2,title:"Écoute Camille",status:"À faire"};
 test("quota puis échec cloud : reprise canonique avec le vrai wrapper",async()=>{
  const f=fixture(),baseline={tasks:[old,open]};
- f.raw.set("capsule_tasks",JSON.stringify([open]));
+ f.raw.set("capsule_tasks",JSON.stringify([old,open]));
  const writes=f.win.stage(baseline);
  f.fail("quota");f.win.write("tasks",[old,{...open,status:"Terminée",completedOn:"2026-12-23"}]);f.win.end();
  assert.equal(writes.size,1);f.fail("");f.cloud(false);
  await assert.rejects(f.win.recover({localWrites:writes}));
- const expected=JSON.stringify([{...open,status:"Terminée",completedOn:"2026-12-23"}]);
+ const expected=JSON.stringify([old,{...open,status:"Terminée",completedOn:"2026-12-23"}]);
  assert.equal(f.raw.get("capsule_tasks"),expected);
  f.cloud(true);await f.win.recover({localWrites:writes});
  assert.equal(writes.size,0);assert.ok(f.sent.every(([,v])=>v===expected));
 });
 test("lecture et écriture interdites : reprise sur état initial vérifié",async()=>{
- const f=fixture();f.raw.set("capsule_tasks",JSON.stringify([open]));
+ const f=fixture();f.raw.set("capsule_tasks",JSON.stringify([old,open]));
  const writes=f.win.stage({tasks:[old,open]});
  f.fail("security");f.win.write("tasks",[old,{...open,status:"En cours"}]);f.win.end();
  assert.equal(writes.get("tasks").previous,undefined);
  f.fail("");await f.win.recover({localWrites:writes});
- assert.equal(writes.size,0);assert.equal(JSON.parse(f.raw.get("capsule_tasks"))[0].status,"En cours");
+ assert.equal(writes.size,0);assert.equal(JSON.parse(f.raw.get("capsule_tasks"))[1].status,"En cours");
 });
 test("lecture initiale interdite et modification concurrente : aucune écriture",async()=>{
  const f=fixture();f.raw.set("capsule_tasks",JSON.stringify([open]));
