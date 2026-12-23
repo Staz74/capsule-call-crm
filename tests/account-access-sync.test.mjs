@@ -8,7 +8,7 @@ function section(start,end) {
   const a=source.indexOf(start),b=source.indexOf(end,a);
   assert.ok(a>=0&&b>a); return source.slice(a,b);
 }
-const sync=section("  async function syncState()","  function refreshAppStateIfStale()");
+const sync=section("  async function syncState()","  function refreshAppStateIfStale(");
 const access=section("  let accountAccessFlight = null,","  async function pollRemoteCollaboratorChanges(");
 const permissions=section("  function applyPermissions(role)","  window.crmApplyPermissions =");
 const roles={

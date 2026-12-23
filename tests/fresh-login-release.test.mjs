@@ -40,7 +40,7 @@ test("pending changes and open dialogs prevent reload",async()=>{
   }
 });
 test("edited forms remain open and a failed navigation cannot loop",async()=>{
-  const f=fixture("new");const field={isConnected:true,matches:()=>true,closest:s=>s==="#loginForm"?null:{}};
+  const f=fixture("new");const field={isConnected:true,matches:s=>s==="input,textarea,select,[contenteditable=true]",closest:()=>null};
   f.events.input({target:field});await f.window.crmEnsureCurrentRelease();await settle();assert.equal(f.calls.length,1);
   f.window.crmAcknowledgeSavedFields([field]);await f.window.crmRequestSafeReload("release");
   assert.match(f.calls[1],/_ccv=new-/);

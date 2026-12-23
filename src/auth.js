@@ -1251,7 +1251,7 @@
     setSync(pendingWritesSynced ? "Synchronisé" : "Modifications en attente", !pendingWritesSynced);
   }
 
-  function refreshAppStateIfStale() {
+  function refreshAppStateIfStale(initial=false) {
     const state = typeof window.crmGetLocalState === "function" ? window.crmGetLocalState() : null;
     if (!state) return false;
     let stale = false;
@@ -1266,10 +1266,13 @@
     }
     const marker = "ccHydratedStateReload";
     if (!stale) { sessionStorage.removeItem(marker); return false; }
-    if (sessionStorage.getItem(marker) === currentUser?.id) return false;
+    if (sessionStorage.getItem(marker) === currentUser?.id) {
+      if (initial) throw new Error("Les données locales restent périmées. Recharge la page avant de continuer.");
+      return false;
+    }
     if (!window.crmRequestSafeReload) return false;
-    void window.crmRequestSafeReload("remote-state", () => sessionStorage.setItem(marker, currentUser?.id || "pending"));
-    return false;
+    void window.crmRequestSafeReload(initial ? "initial-hydration" : "remote-state", () => sessionStorage.setItem(marker, currentUser?.id || "pending"));
+    return initial;
   }
 
   function setupModuleBrowserHistory() {
@@ -2018,6 +2021,7 @@
     const active = document.activeElement;
     const editingField = active?.matches?.("input,textarea,select,[contenteditable='true']") && active.id !== "globalSearch";
     if (modalOpen || editingField) {
+      if (window.crmHasLocalDraft?.()) window.crmNotifyDraftBlocked?.();
       // Preserve the draft. The modal-close and focus-out listeners resume the pending refresh.
       window.clearTimeout(liveCollaboratorRefreshTimer);
       return;
@@ -2740,7 +2744,7 @@ function setupTaskBoardEnhancements() {
       const old=crmLocalData("tasks",[]),next=normalizeTaskList(old,true);
       if(JSON.stringify(old)!==JSON.stringify(next)){
         localStorage.setItem("capsule_tasks",JSON.stringify(next));
-        window.setTimeout(async()=>{await Promise.allSettled([...queues.values()]);location.reload()},500);
+        window.setTimeout(()=>{void window.crmRequestSafeReload?.("remote-state")},500);
       } else {
         window.renderTasks?.();window.renderDash?.();window.renderTaskHistory?.();
       }
@@ -3067,7 +3071,7 @@ function setupTaskBoardEnhancements() {
       return false;
     }
     if (currentUser?.id !== user.id || !cloudReady) return false;
-    if (refreshAppStateIfStale()) return "reloading";
+    if (refreshAppStateIfStale(true)) return "reloading";
     try { if (await ensureFormationAgendaModule()) ensureFormationAgendaRoleDefaults(); ensureQuestJournalRoleDefaults(); await ensureQualityTrainingModule(); } catch (error) { console.warn("Formation & agenda module:", error); }
     try { if (await ensureContractsModule()) window.crmMountContracts?.(); } catch (error) { console.warn("Contrats module:", error); }
     if (["admin", "rh", "chef_plateau"].includes(profile.role)) {

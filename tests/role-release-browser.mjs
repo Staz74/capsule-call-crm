@@ -11,7 +11,7 @@ const watch=await readFile(new URL("src/crm-release-watch.js",root),"utf8");
 function section(s,a,b){const x=s.indexOf(a),y=s.indexOf(b,x);assert.ok(x>=0&&y>x);return s.slice(x,y)}
 const permissionRefresh=section(index,"function refreshAppPermissions()","\nfunction renderRolePermissionEditor()");
 const functions=section(auth,"  let accountAccessFlight = null,","  async function pollRemoteCollaboratorChanges(")
-  +section(auth,"  async function syncState()","  function refreshAppStateIfStale()")
+  +section(auth,"  async function syncState()","  function refreshAppStateIfStale(")
   +section(auth,"  function applyPermissions(role)","  window.crmApplyPermissions =");
 const modules={rh:["recruitment","tasks","formationAgenda"],chef_plateau:["quality","tasks","formationAgenda"],
   responsable_formation:["quality","formationAgenda"],imperator:["recruitment","tasks"],directeur_operationnel:["tasks","quality"]};
@@ -21,7 +21,7 @@ function html(url) {
   const build=url.searchParams.has("_ccv")?latest:"old";
   return `<!doctype html><meta charset="utf-8"><style>[hidden]{display:none!important}</style>
   <nav id="nav">${pages.map(p=>`<button data-page="${p}">${p}</button>`).join("")}</nav>
-  <div id="authGate" hidden></div><div id="modalbg"></div><form id="draft"><textarea name="note"></textarea></form>
+  <div id="authGate" hidden></div><input id="globalSearch" type="search"><select id="statusFilter"><option>all</option><option>active</option></select><div id="modalbg"></div><form id="draft"><textarea name="note"></textarea></form>
   <script>
   let appPermissions={},currentUser={id:"test"},currentProfile={role:new URLSearchParams(location.search).get("role")||"rh"},cloudReady=true;
   const storedOriginal={call:(_,k,v)=>localStorage.setItem(k,v)},removedOriginal={call:(_,k)=>localStorage.removeItem(k)};
@@ -69,6 +69,10 @@ try {
   }
   assert.equal(await first.locator('[data-page="recruitment"]').isVisible(),true);
   assert.equal(await second.locator('[data-page="recruitment"]').isVisible(),false);
+  await first.locator("#globalSearch").fill("recherche");
+  await first.locator("#globalSearch").fill("");
+  await first.locator("#statusFilter").selectOption("active");
+  assert.equal(await first.evaluate(()=>crmHasLocalDraft()),false);
   await first.evaluate(()=>localStorage.setItem("capsule_appPermissions",JSON.stringify({moduleAccess:{rh:["payroll"]}})));
   await first.evaluate(()=>testRefresh());
   assert.equal(await first.locator('[data-page="payroll"]').isVisible(),false);
