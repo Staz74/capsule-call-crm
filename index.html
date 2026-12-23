@@ -1654,7 +1654,7 @@ if(type==="report"||type==="meeting"||["reportDaily","meetingMorning","meetingEv
  body=`<div class="formgrid"><div class="field"><label>Date *</label><input name="date" type="date" value="${new Date().toISOString().slice(0,10)}" required></div><div class="field"><label>Responsable / animateur</label><input name="owner" value="Administrateur"></div><div class="field full"><label>${cfg[1]} *</label><textarea name="summary" rows="3" required placeholder="${cfg[1]}…"></textarea></div><div class="field"><label>Priorité</label><select name="priority"><option>Normale</option><option>Haute</option><option>Basse</option></select></div><div class="field full"><label>Problèmes abordés</label><textarea name="issues" rows="2" placeholder="Problèmes, difficultés ou points de vigilance…"></textarea></div><div class="field full"><label>Actions à mettre en place</label><textarea name="actions" rows="3" placeholder="Action — responsable — échéance…"></textarea></div><div class="field full"><label>Décisions / suivi complémentaire</label><textarea name="decisions" rows="2"></textarea></div></div>`;
 }
 $("#modalTitle").textContent=title;$("#modalBody").innerHTML=body;$("#modalbg").classList.add("open")}
-function closeModal(force=false){if($("#modalForm")._ccPendingSave||($("#modalForm").dataset.dailySaving==="true"&&force!==true)){toast("Enregistrement à confirmer. Réessaie avant de fermer.");return}delete $("#modalbg").dataset.uiSize;$("#modalbg").classList.remove("open");$("#modalForm").querySelector(".modalfoot").style.display="";$("#modalForm").reset();mode=null;taskContextEmployee="";taskContextTaskId=null}
+function closeModal(force=false){if($("#modalForm")._ccPendingSave||($("#modalForm").dataset.dailySaving==="true"&&force!==true)){toast("Enregistrement à confirmer. Réessaie avant de fermer.");return}delete $("#modalbg").dataset.uiSize;$("#modalbg").classList.remove("open");$("#modalForm").querySelector("[data-export-pending-form]")?.remove();$("#modalForm").querySelector(".modalfoot").style.display="";$("#modalForm").reset();mode=null;taskContextEmployee="";taskContextTaskId=null}
 function renderReports(){let all=[...reports,...meetings].sort((a,b)=>b.id-a.id);$("#reportsHistory").innerHTML=all.length?`<div class="tablewrap"><table><thead><tr><th>TYPE</th><th>DATE</th><th>RESPONSABLE</th><th>RÉSUMÉ</th><th>PRIORITÉ</th></tr></thead><tbody>${all.map(r=>`<tr><td>${esc(r.kind)}</td><td>${dfr(r.date)}</td><td>${esc(r.owner||"—")}</td><td>${esc((r.summary||r.positive||"—").slice(0,110))}</td><td>${pill(r.priority||"Normale")}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty"><b>Aucun rapport enregistré</b>Les comptes rendus apparaîtront ici après validation.</div>`}
 function docFileKind(name){
  const extension=String(name||"").toLowerCase().split(".").pop();
@@ -1727,7 +1727,7 @@ async function recoverTaskFormLocalWrites(pending){
   // If the initial read was denied, only resume when the recovered value
   // matches the pre-edit snapshot, or the intended value is already stored.
   const safe=current===expected||(previous!==undefined?current===previous:
-   current===null||(original!==undefined&&current===original));
+   current!==null&&original!==undefined&&current===original);
   if(!safe)
    throw Error("Une autre saisie a modifié ce dossier. Conserve cet onglet pour vérifier les versions.");
   if(current!==expected)set(key,value);
@@ -1737,6 +1737,21 @@ async function recoverTaskFormLocalWrites(pending){
    throw Error("Écriture locale à resynchroniser. Garde ce formulaire ouvert et réessaie.");
   pending.localWrites.delete(key);
  }
+}
+function offerTaskFormRecoveryExport(form){
+ if(!form?._ccPendingSave||form.querySelector("[data-export-pending-form]"))return;
+ const button=document.createElement("button");
+ button.type="button";button.className="btn";button.dataset.exportPendingForm="true";
+ button.textContent="Exporter la saisie à vérifier";
+ button.addEventListener("click",()=>{
+  const pending=form._ccPendingSave;if(!pending)return;
+  const content=JSON.stringify({createdAt:new Date().toISOString(),fingerprint:pending.fingerprint,
+   checks:pending.checks,localWrites:[...(pending.localWrites||[])].map(([key,entry])=>({key,...entry}))},null,2);
+  const url=URL.createObjectURL(new Blob([content],{type:"application/json"}));
+  const link=document.createElement("a");link.href=url;link.download="capsule-saisie-a-verifier.json";
+  link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ });
+ form.querySelector(".modalfoot").prepend(button);
 }
 window.ccAssociateDailyQualityRecord=async (taskId,recordId)=>{
  await verifyTaskFormTarget(taskId);
@@ -1916,7 +1931,7 @@ async function saveModalForm(){
    toast("Enregistrement confirmé.");
   }
   closeModal(true);
- }catch(err){console.error("Capsule Call — erreur sauvegarde formulaire",err);toast("Échec de l’enregistrement : "+(err?.message||"erreur inconnue"))}
+ }catch(err){if(form._ccPendingSave)offerTaskFormRecoveryExport(form);console.error("Capsule Call — erreur sauvegarde formulaire",err);toast("Échec de l’enregistrement : "+(err?.message||"erreur inconnue"))}
  finally{taskFormLocalWrites=null;if(dailySaving){delete form.dataset.dailySaving;form.querySelector('[type="submit"]').disabled=false}}
 }
 function ensureQualityListenFields(){

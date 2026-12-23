@@ -58,3 +58,20 @@ test("lecture initiale interdite et modification concurrente : aucune écriture"
  await assert.rejects(f.win.recover({localWrites:writes}),/autre saisie/);
  assert.equal(f.raw.get("capsule_tasks"),concurrent);assert.equal(writes.size,1);assert.equal(f.sent.length,0);
 });
+test("suppression concurrente après lecture initiale interdite : aucune recréation",async()=>{
+ for(const baseline of [[open],[]]){
+  const f=fixture();f.raw.set("capsule_tasks",JSON.stringify(baseline));
+  const writes=f.win.stage({tasks:baseline});
+  f.fail("security");f.win.write("tasks",[{...open,status:"En cours"}]);f.win.end();
+  f.fail("");f.raw.delete("capsule_tasks");
+  await assert.rejects(f.win.recover({localWrites:writes}),/autre saisie/);
+  assert.equal(f.raw.has("capsule_tasks"),false);assert.equal(writes.size,1);assert.equal(f.sent.length,0);
+ }
+});
+test("absence initiale effectivement constatée : reprise possible",async()=>{
+ const f=fixture(),writes=f.win.stage({tasks:[]});
+ f.fail("quota");f.win.write("tasks",[open]);f.win.end();
+ assert.equal(writes.get("tasks").previous,null);
+ f.fail("");await f.win.recover({localWrites:writes});
+ assert.equal(writes.size,0);assert.equal(f.raw.get("capsule_tasks"),JSON.stringify([open]));
+});
