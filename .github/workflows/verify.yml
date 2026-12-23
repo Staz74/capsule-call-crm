@@ -77,4 +77,5 @@ jobs:
           export PLAYWRIGHT_MODULE="$RUNNER_TEMP/release-browser/node_modules/playwright/index.mjs"
           export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
           node tests/role-release-races-browser.mjs
+          node tests/login-browser-smoke.mjs
 
