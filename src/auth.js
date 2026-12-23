@@ -1399,6 +1399,20 @@
   async function refreshAppStateIfStale(initial=false) {
     const state = typeof window.crmGetLocalState === "function" ? window.crmGetLocalState() : null;
     if (!state) return false;
+    if(initial){
+      // The server projection is already cached by syncState. Hydrate the
+      // existing references in place so login never needs a draft-driven reload.
+      for(const key of dataKeys){
+        if(key==="kpiRows"||(key==="appPermissions"&&currentProfile?.role!=="admin"))continue;
+        const raw=localStorage.getItem("capsule_"+key);
+        if(raw===null)continue;
+        const payload=JSON.parse(raw);
+        if(JSON.stringify(state[key]??null)!==JSON.stringify(payload))
+          applyRemotePayloadToMemory(key,payload);
+      }
+      sessionStorage.removeItem("ccHydratedStateReload");
+      return false;
+    }
     let stale = false;
     for (const key of dataKeys) {
       if (key === "kpiRows" || (key === "appPermissions" && currentProfile?.role !== "admin")) continue;

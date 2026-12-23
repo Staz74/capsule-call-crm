@@ -3,9 +3,24 @@
   const dirty = new Set(), owners=new WeakMap();
   let notice, restoreButton, latest = "", flight, reloading = false, remote = false, beforeRemote, editVersion=0, fileIndex=0;
   const fieldSelector = "input,textarea,select,[contenteditable=true]";
+  let lastWorkspaceGesture=0;
+  const loginVisible=()=>{
+    const gate=document.getElementById("authGate");
+    return Boolean(gate&&!gate.hidden);
+  };
+  function workspaceGesture(e){
+    if(e.isTrusted&&!loginVisible()&&window.crmCloudIsReady?.())lastWorkspaceGesture=Date.now();
+  }
+  document.addEventListener("pointerdown",workspaceGesture,true);
+  document.addEventListener("keydown",workspaceGesture,true);
+  document.addEventListener("dragenter",workspaceGesture,true);
   function remember(e) {
     const field = e.target;
-    if (!field?.matches?.(fieldSelector) || field.closest("#loginForm")) return;
+    if (!e.isTrusted||loginVisible()||!window.crmCloudIsReady?.()||
+        !window.crmCurrentProfile?.()?.id||Date.now()-lastWorkspaceGesture>2000||
+        !field?.matches?.(fieldSelector)||field.closest("#authGate")||
+        !field.isConnected||!field.getClientRects().length||
+        getComputedStyle(field).visibility==="hidden") return;
     // Search, filters and period selectors only change the current view.
     if (field.matches("input[type=search],[role=searchbox],[data-ui-only],#globalSearch,#empSearch,#statusFilter,#roleFilter,#candidateOccupationFilter,#candidateStatusFilter,#qualityEmployeeFilter,#ccTaskSearch,#ccTaskManagerFilter,#ccTaskCategoryFilter,#ccTaskAssigneeFilter,#synthesisColorFilter,#payrollMonth,#profileAppointmentsMonth,#ccProfileMonth")||
       /(?:Search|Filter|Sort)$/.test(field.id||"")||field.closest("[data-filter-toolbar]")) return;
@@ -61,13 +76,16 @@
   }
   function safe(initial=false) {
     const form=document.querySelector("#modalForm");
-    return !hasDraft() && !form?._ccPendingSave && form?.dataset.dailySaving!=="true" &&
+    return !loginVisible() && !hasDraft() && !form?._ccPendingSave && form?.dataset.dailySaving!=="true" &&
       !document.querySelector("#modalbg.open,dialog[open]") &&
       (initial || !document.querySelector("#loginForm[data-submitting=true]")) &&
       (initial || !document.querySelector("#loginForm:focus-within")) &&
       typeof window.crmFlushAllPending === "function";
   }
   function display() {
+    if(loginVisible()){
+      notice?.remove();notice=null;restoreButton=null;return;
+    }
     if (!notice) {
       notice = document.createElement("div");
       notice.setAttribute("role","status");
@@ -101,13 +119,25 @@
         notice.querySelector("span").textContent="Fichier récupéré. Garde cet onglet ouvert pour les autres fichiers.";
       };
       button.onclick=()=>{sessionStorage.removeItem("ccReleaseReloadAttempt");void reload()};
-      discard.onclick=()=>{if(confirm("Abandonner les saisies locales non enregistrées et recharger ?")) {
-        dirty.clear(); editVersion++; window.dispatchEvent(new Event("cc:local-drafts-cleared")); void reload();
+      discard.onclick=()=>{const account=window.crmCurrentProfile?.()?.id||"";
+        const owned=[...dirty].filter(f=>account&&owners.get(f)?.account===account);
+        if(owned.length&&confirm("Abandonner tes saisies locales non enregistrées ?")) {
+        owned.forEach(f=>dirty.delete(f)); editVersion++; window.dispatchEvent(new Event("cc:local-drafts-cleared")); void reload();
       }};
       notice.append(label,button,restore,copy,files,discard);document.body.append(notice);
     }
     notice.querySelector("span").textContent=hasDraft()?"Saisies en cours. Termine ou annule avant la mise à jour.":"Mise à jour disponible.";
-    if(restoreButton)restoreButton.hidden=![...dirty].some(f=>!f.isConnected);
+    const account=window.crmCurrentProfile?.()?.id||"";
+    const owned=[...dirty].filter(f=>account&&owners.get(f)?.account===account);
+    const detached=owned.filter(f=>!f.isConnected);
+    const buttons=notice.querySelectorAll("button");
+    if(buttons.length===5){
+      buttons[1].hidden=!detached.length;
+      buttons[2].hidden=!detached.some(f=>f.type!=="file");
+      buttons[3].hidden=!detached.some(f=>f.type==="file");
+      buttons[4].hidden=!owned.length;
+    }
+    if(restoreButton)restoreButton.hidden=!detached.length;
   }
   window.crmNotifyDraftBlocked=display;
   async function reload(initial=false) {
@@ -142,11 +172,18 @@
     try{return await flight}finally{flight=null}
   }
   window.crmEnsureCurrentRelease=async()=>{
+    // Login must remain available. Check and announce updates after the
+    // authenticated workspace opens, without interrupting credential entry.
+    if(loginVisible()){
+      try{latest=await read()}catch{}
+      return true;
+    }
     let b;try{b=await read()}catch{throw Error("Impossible de vérifier la version du CRM. Réessaie.")}
     if(b===build)return true;
     latest=b;display();void reload();return false;
   };
   async function check() {
+    if(loginVisible()){notice?.remove();notice=null;restoreButton=null;return}
     if(document.visibilityState==="hidden"||!window.crmFlushAllPending)return;
     try {
       const b=await read();
@@ -156,7 +193,7 @@
     } catch {}
   }
   window.addEventListener("load",check);window.addEventListener("focus",check);
-  window.addEventListener("cc:login-finished",check);
+  window.addEventListener("cc:login-finished",()=>{lastWorkspaceGesture=0;void check()});
   window.addEventListener("online",check);document.addEventListener("visibilitychange",check);
   document.addEventListener("reset",()=>setTimeout(check,0),true);
   window.setInterval(check,60000);void check();
