@@ -225,6 +225,9 @@
       (!hasLinkedWork && /^(?:action|taches?|actions?)(?: a)? (?:faire|effectuer|realiser)(?: aujourdhui)?(?: [a-z0-9 ]*)?$/.test(title));
   }
   function normalizeTaskList(input, resetOldDone = false) {
+    // Shared task state is an audit record. Never discard historical, cancelled
+    // or placeholder rows while reading, caching or merging it.
+    if (resetOldDone) return Array.isArray(input) ? input : [];
     const today = taskBoardDate();
     return (Array.isArray(input) ? input : []).filter(task => {
       const title = String(task?.title || task?.name || "").trim();
@@ -1041,6 +1044,36 @@
     return next;
   };
 
+  // Initial hydration may reload with conflicts only when every version is
+  // already durably journaled for this account. Other reloads still require a
+  // successful flush. Never treat a conflict as a successful synchronization.
+  window.crmCanReloadWithPreservedConflicts = () => {
+    try {
+      const owner=String(currentUser?.id||"");
+      if(!owner||!cloudReady||failedCloudSaves.size||cloudSaveQueued.size||
+         cloudSaveRunning.size||queues.size||cloudIntentKeys(owner).size)return false;
+      const entries=Object.values(readPendingCloudWrites());
+      if(!entries.length||entries.some(e=>e.userId!==owner||!e.conflict))return false;
+      const journal=[];
+      for(let i=0;i<localStorage.length;i++){
+        const k=localStorage.key(i);
+        if(!k?.startsWith(conflictPrefix(owner)))continue;
+        const e=JSON.parse(localStorage.getItem(k));
+        if(e?.userId!==owner||!e.key||!Object.hasOwn(e,"base")||
+           (!e.deleted&&!Object.hasOwn(e,"payload")))return false;
+        journal.push(e);
+      }
+      if(!journal.length)return false;
+      const raw=JSON.parse(localStorage.getItem(pendingAccountKey(owner)) ??
+        localStorage.getItem(pendingWritesStorageKey) ?? "{}");
+      for(const [key,e] of Object.entries(raw)){
+        if(e?.userId!==owner)continue;
+        if(!journal.some(j=>j.key===key&&Boolean(j.deleted)===Boolean(e.deleted)&&
+          sameCloudPayload(j.base,e.base)&&sameCloudPayload(j.payload,e.payload)))return false;
+      }
+      return true;
+    }catch{return false}
+  };
   window.crmFlushAllPending = async () => {
     const owner=String(currentUser?.id||pendingSessionUserId||"");
     try {
@@ -1347,7 +1380,7 @@
     setSync(pendingWritesSynced ? "Synchronisé" : "Modifications en attente", !pendingWritesSynced);
   }
 
-  function refreshAppStateIfStale(initial=false) {
+  async function refreshAppStateIfStale(initial=false) {
     const state = typeof window.crmGetLocalState === "function" ? window.crmGetLocalState() : null;
     if (!state) return false;
     let stale = false;
@@ -1367,8 +1400,9 @@
       return false;
     }
     if (!window.crmRequestSafeReload) return false;
-    void window.crmRequestSafeReload(initial ? "initial-hydration" : "remote-state", () => sessionStorage.setItem(marker, currentUser?.id || "pending"));
-    return initial;
+    const reloaded=await window.crmRequestSafeReload(initial ? "initial-hydration" : "remote-state", () => sessionStorage.setItem(marker, currentUser?.id || "pending"));
+    if(initial && !reloaded)throw new Error("Une saisie doit être conservée avant de recharger la session.");
+    return initial && reloaded;
   }
 
   function setupModuleBrowserHistory() {
@@ -2482,6 +2516,7 @@
     const dayDefaults = [1,2,3,4,5];
 
     function generateDailyTasks() {
+      if(!cloudReady)return;
       if (!["admin","chef_plateau"].includes(taskRole())) return;
       if (window.crmCanPage && !["tasks","quality","reports","control","employees","onboarding"].some(page => window.crmCanPage(page))) return;
       window.pruneCompletedTasks?.();
@@ -2494,12 +2529,10 @@
       const reportKinds = {dailyReport:"Rapport journalier",morning:"Réunion du matin",evening:"Réunion du soir",trainingMeeting:"Réunion formation",urgentMeeting:"Réunion urgence"};
       const reportTitles = {dailyReport:"Valider le rapport journalier",morning:"Préparer la réunion du matin",evening:"Préparer la réunion du soir",trainingMeeting:"Préparer la réunion formation",urgentMeeting:"Préparer la réunion urgence"};
       const genericPlaceholder = isPlaceholderTask;
-      const retained = tasks.filter(task => !genericPlaceholder(task));
-      retained.forEach(task => { if (!task.assignedRole) task.assignedRole="chef_plateau"; });
-      tasks.splice(0,tasks.length,...retained);
       const findTask = id => tasks.find(task => String(task.id)===String(id));
       const upsert = next => {
         const existing=findTask(next.id);
+        if(existing && /annul|cancel/i.test(String(existing.status||"")))return existing;
         if(existing){const previousStatus=existing.status,absence=existing.absenceReason;Object.assign(existing,next);existing.absenceReason=absence||next.absenceReason||"";existing.status=isDone({status:previousStatus})?"Terminée":previousStatus==="En cours"?"En cours":"À faire";return existing}
         tasks.push(next);return next;
       };
@@ -2510,6 +2543,7 @@
         const days=Array.isArray(selected)&&selected.length?selected.map(Number):dayDefaults;
         if(!days.includes(weekday))continue;
         const id="auto:"+key+":"+today, existing=findTask(id);
+        if(existing && /annul|cancel/i.test(String(existing.status||"")))continue;
         const recorded=reports.find(report=>String(report.date||"").slice(0,10)===today&&report.kind===reportKinds[key]);
         if(recorded){
           const completedAt=recorded.createdAt||recorded.date+"T12:00:00.000Z";
@@ -2619,10 +2653,6 @@
       if(!board||!state)return;
       const storedTasks=Array.isArray(state.tasks)?state.tasks:[];
       const cleanTasks=normalizeTaskList(storedTasks,false);
-      if(JSON.stringify(cleanTasks)!==JSON.stringify(storedTasks)){
-        storedTasks.splice(0,storedTasks.length,...cleanTasks);
-        localStorage.setItem("capsule_tasks",JSON.stringify(storedTasks));
-      }
       const items=visibleTaskList(cleanTasks).filter(item=>!isPlaceholderTask(item));
       const today=taskBoardDate();
       const taskHistory=Array.isArray(state.taskHistory)?state.taskHistory:[];
@@ -3144,7 +3174,11 @@ function setupTaskBoardEnhancements() {
       return false;
     }
     if (currentUser?.id !== user.id || !cloudReady) return false;
-    if (refreshAppStateIfStale(true)) return "reloading";
+    try { if (await refreshAppStateIfStale(true)) return "reloading"; }
+    catch(error) {
+      showMessage("loginMessage", error.message || "Le chargement doit être réessayé.", true);
+      offerSessionRetry(); return false;
+    }
     try { if (await ensureFormationAgendaModule()) ensureFormationAgendaRoleDefaults(); ensureQuestJournalRoleDefaults(); await ensureQualityTrainingModule(); } catch (error) { console.warn("Formation & agenda module:", error); }
     try { if (await ensureContractsModule()) window.crmMountContracts?.(); } catch (error) { console.warn("Contrats module:", error); }
     if (["admin", "rh", "chef_plateau"].includes(profile.role)) {

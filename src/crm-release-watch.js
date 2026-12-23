@@ -63,7 +63,7 @@
     const form=document.querySelector("#modalForm");
     return !hasDraft() && !form?._ccPendingSave && form?.dataset.dailySaving!=="true" &&
       !document.querySelector("#modalbg.open,dialog[open]") &&
-      !document.querySelector("#loginForm[data-submitting=true]") &&
+      (initial || !document.querySelector("#loginForm[data-submitting=true]")) &&
       (initial || !document.querySelector("#loginForm:focus-within")) &&
       typeof window.crmFlushAllPending === "function";
   }
@@ -114,7 +114,9 @@
     if (reloading || !safe(initial)) { display(); return false; }
     reloading=true;
     try {
-      if (!await window.crmFlushAllPending() || !safe(initial)) { display(); return false; }
+      const preserved = initial && window.crmCanReloadWithPreservedConflicts?.() === true;
+      if ((!preserved && !await window.crmFlushAllPending()) || !safe(initial)) { display(); return false; }
+      if (preserved && !window.crmCanReloadWithPreservedConflicts?.()) { display(); return false; }
       if (remote) {
         beforeRemote?.(); location.reload(); return true;
       }
@@ -159,4 +161,5 @@
   document.addEventListener("reset",()=>setTimeout(check,0),true);
   window.setInterval(check,60000);void check();
 })();
+
 
