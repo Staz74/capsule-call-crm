@@ -2,6 +2,7 @@
   "use strict";
   if (window.ccSimpleTraining) return;
   window.ccSimpleTraining = true;
+  const assetVersion=new URL(document.currentScript.src,location.href).searchParams.get("v")||"20261222";
   const $ = (s, r=document) => r.querySelector(s);
   const esc = v => String(v ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const db = () => window.crmSupabase;
@@ -41,15 +42,23 @@
   const safe = fn => Promise.resolve().then(fn).catch(e=>{console.error("Formation",e);toast(e.message||"Action impossible")});
   async function refresh() {
     if(!allowed()||!db())return;
-    const seq=++revision;
+    const seq=++revision,account=window.crmCurrentProfile?.()?.id;
     const [agenda,opts,lib,recorded]=await Promise.all([call("crm_training_schedule_read"),call("crm_training_schedule_options"),
       db().from("crm_training_library").select("*").order("title").limit(500),call("crm_training_recording_options")]);
     if(lib.error)throw Error(lib.error.message);
-    if(seq!==revision)return;
+    if(seq!==revision||!allowed()||account!==window.crmCurrentProfile?.()?.id)return;
     rows=agenda||[];options=opts;recordings=recorded||[];library=lib.data||[];render();renderQuality();
   }
   function card(s) {
     return `<button class="st-card" data-st-open="${esc(s.id)}"><span>${esc(s.time||"—")} · ${esc(s.duration||60)} min</span><strong>${esc(s.title)}</strong><small>${esc((s.employeeIds||[]).map(person).join(" · "))}</small><i>${esc(status(s))}</i></button>`;
+  }
+  function sessionTable(sessions) {
+    if(!sessions.length)return "<p>Aucune séance dans cette liste.</p>";
+    return `<div class="st-table-wrap"><table class="st-table"><thead><tr><th>Heure</th><th>Formation</th><th>Participants</th><th>Formatrice</th><th>Statut</th><th></th></tr></thead><tbody>
+      ${sessions.map(s=>`<tr><td><b>${esc(s.time||"—")}</b></td><td><strong>${esc(s.title)}</strong><small>${esc(s.duration||60)} min · ${(s.recordingIds||[]).length} vocaux</small></td>
+      <td>${esc((s.employeeIds||[]).map(sessionId=>sessionPerson(s,sessionId)).join(" · "))}</td><td>${esc(trainer(s.trainerId))}</td>
+      <td><span class="st-status ${s.status==="completed"?"st-done":""}">${esc(status(s))}</span></td>
+      <td><button data-st-open="${esc(s.id)}">Ouvrir</button></td></tr>`).join("")}</tbody></table></div>`;
   }
   function agenda() {
     const d=new Date(anchor+"T12:00:00Z"), monday=shift(anchor,-((d.getUTCDay()+6)%7));
@@ -89,16 +98,24 @@
     root.className="screen cc-simple-training"+(root.classList.contains("active")?" active":"");
     const nav=$('[data-page="formationAgenda"]');if(nav)nav.innerHTML='<span class="ico">▦</span>Formations';
     const crumb=$("#crumb");if(root.classList.contains("active")&&crumb)crumb.textContent="Formations";
-    root.innerHTML=`<div class="head"><div><div class="eyebrow">FORMATION</div><h1>Formations</h1><div class="sub">Planifier les séances et suivre les acquis individuellement.</div></div><button class="btn primary" data-st-new>＋ Programmer une formation</button></div>
+    const visible=tab==="upcoming"?sessions.filter(s=>s.date===today()||(["planned","scheduled"].includes(s.status)&&s.date>today())).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)):[],
+      days=[...new Set(visible.map(s=>s.date))];
+    root.innerHTML=`<div class="head"><div><div class="eyebrow">FORMATION</div><h1>Formations</h1><div class="sub">Planifier, animer et vérifier les acquis. Tout au même endroit.</div></div><button class="btn primary" data-st-new>＋ Programmer une formation</button></div>
       <div class="st-tabs">${[["upcoming","À venir",upcoming.length],["review","À valider",todo.reduce((n,s)=>n+(s.presentEmployeeIds||[]).filter(id=>!s.followup?.[id]).length,0)],["history","Historique"],["supports","Supports"],["agenda","Agenda"]].map(([key,title,n])=>`<button data-st-tab="${key}" aria-pressed="${tab===key}">${title}${n!=null?` <small>${n}</small>`:""}</button>`).join("")}</div>
-      <div class="st-stats"><div><small>Réalisées aujourd’hui</small><strong>${done} / 3</strong></div><div><small>À venir</small><strong>${upcoming.length}</strong></div><div><small>Participants à valider</small><strong>${todo.reduce((n,s)=>n+(s.presentEmployeeIds||[]).filter(id=>!s.followup?.[id]).length,0)}</strong></div></div>
+      <div class="st-stats"><div><small>Formations réalisées aujourd’hui</small><strong>${done} / 3</strong><small>Objectif quotidien · encore ${Math.max(0,3-done)}</small></div><div><small>À venir</small><strong>${upcoming.length}</strong><small>Aujourd’hui et prochains jours</small></div><div><small>Participants à valider</small><strong>${todo.reduce((n,s)=>n+(s.presentEmployeeIds||[]).filter(id=>!s.followup?.[id]).length,0)}</strong><small>Écoutes de suivi à effectuer</small></div></div>
       <div class="st-content">${tab==="agenda"?agenda():tab==="supports"?library.map(l=>`<article class="st-card"><strong>${esc(l.title)}</strong><small>${l.archived_at?"Archivé":l.validated_at?"Disponible":"En préparation"}</small><button data-st-library="${esc(l.id)}">Consulter / modifier</button></article>`).join("")+`<button class="btn" data-st-lib-new>Créer un support</button>`:
-      (tab==="review"?todo:tab==="history"?history:upcoming).map(s=>tab==="review"?reviewCard(s):card(s)).join("")||"<p>Aucune séance dans cette liste.</p>"}</div>`;
+      tab==="upcoming"?(days.map(day=>`<section><div class="st-section-head"><h2>${day===today()?"Aujourd’hui · ":""}${esc(labelDate(day))}</h2><button data-st-tab="agenda">Calendrier</button></div>${sessionTable(visible.filter(s=>s.date===day))}</section>`).join("")||"<p>Aucune séance dans cette liste.</p>"):
+      (tab==="review"?todo:history).map(s=>tab==="review"?reviewCard(s):card(s)).join("")||"<p>Aucune séance dans cette liste.</p>"}</div>`;
   }
   function reviewCard(s) {
-    return `<article class="st-card"><strong>${esc(s.title)}</strong><small>${esc(labelDate(s.actualDate||s.date))}</small><button data-st-open="${esc(s.id)}">Détail de la séance</button>
-      ${(s.presentEmployeeIds||[]).map(id=>{const f=s.followup?.[id];return `<div class="st-person"><b>${esc(person(id))}</b>${f?`<span>${f.outcome==="acquired"?"Validé":"À retravailler"} · ${esc(f.reviewedAt?.slice(0,10))}</span>${f.outcome==="rework"?`<button data-st-retrain="${esc(s.id)}" data-st-person="${esc(id)}">Programmer une nouvelle séance</button>`:""}`:`<button data-st-review="${esc(s.id)}" data-st-person="${esc(id)}">Documenter l’écoute</button>`}</div>`}).join("")}
-      ${(s.employeeIds||[]).filter(id=>!(s.presentEmployeeIds||[]).map(String).includes(String(id))).map(id=>`<small>Absent · ${esc(person(id))} · reste à former</small>`).join("")}</article>`;
+    const present=s.presentEmployeeIds||[],validated=present.filter(id=>s.followup?.[id]?.outcome==="acquired").length;
+    return `<section class="st-review"><article class="st-card"><span class="st-status st-done">Formation réalisée</span><strong>${esc(s.title)}</strong><small>${esc(labelDate(s.actualDate||s.date))} · ${esc(s.time||"")} · ${esc(s.duration||60)} min · ${esc(trainer(s.trainerId))}</small>
+      <span class="st-status">${validated} / ${present.length} validé</span><button data-st-open="${esc(s.id)}">Détail de la séance</button></article>
+      <div class="st-section-head"><h2>Suivi par collaborateur</h2><small>Une validation indépendante par personne</small></div>
+      ${present.map(id=>{const f=s.followup?.[id];return `<div class="st-card st-person"><b>${esc(sessionPerson(s,id))}</b><small>${f?`Suivi documenté · ${esc(f.reviewedAt?.slice(0,10))}`:"Écoute de suivi à effectuer"}</small>${f?`<span class="st-status ${f.outcome==="acquired"?"st-done":""}">${f.outcome==="acquired"?"Validé":"À retravailler"}</span>
+        <button data-st-evidence="${esc(f.observationId)}">Consulter la preuve</button>
+        ${f.outcome==="rework"?`<button data-st-retrain="${esc(s.id)}" data-st-person="${esc(id)}">Programmer une nouvelle séance</button>`:""}`:`<span class="st-status">À valider</span><button data-st-review="${esc(s.id)}" data-st-person="${esc(id)}">Documenter l’écoute</button>`}</div>`}).join("")}
+      ${(s.employeeIds||[]).filter(id=>!present.map(String).includes(String(id))).map(id=>`<small>Absent · ${esc(sessionPerson(s,id))} · reste à former</small>`).join("")}</section>`;
   }
   function modal(title,body) {
     if(!dialog){dialog=document.createElement("dialog");dialog.className="st-dialog";document.body.append(dialog);
@@ -420,7 +437,23 @@
     catch(e){await refresh().catch(()=>{});throw e}
     finally{busy=false}
   }
+  let qualityLabels=null;
   function mount() {
+    if(!allowed()){
+      revision++;
+      const nav=$('[data-page="formationAgenda"]');if(nav)nav.hidden=true;
+      const root=$("#screen-formationAgenda");if(root){root.classList.remove("active");root.replaceChildren()}
+      if(qualityLabels){
+        const quality=$("#screen-quality");quality?.classList.remove("st-quality");
+        $("[data-st-quality-history]")?.remove();
+        const h=quality&&$("h1",quality),sub=quality&&$(".head .sub",quality),qnav=$('[data-page="quality"]');
+        if(h)h.textContent=qualityLabels.heading;
+        if(sub)sub.textContent=qualityLabels.sub;
+        if(qnav)qnav.innerHTML=qualityLabels.nav;
+        qualityLabels=null;
+      }
+      return;
+    }
     if(typeof window.renderProfile==="function"&&!window.ccSimpleTrainingProfileWrapped){
       const original=window.renderProfile;
       let profileId=null,profileTab="info";
@@ -446,7 +479,7 @@
     }
     if(!$("#ccSimpleTrainingCss")){
       const link=document.createElement("link");link.id="ccSimpleTrainingCss";link.rel="stylesheet";
-      link.href="./src/training-simplified.css?v=20261222";document.head.append(link);
+      link.href="./src/training-simplified.css?v="+encodeURIComponent(assetVersion);document.head.append(link);
     }
     if(allowed()){
       const nav=$("#nav"),page=$(".page");
@@ -455,10 +488,14 @@
         b.innerHTML='<span class="ico">▦</span>Formations';
         const prior=$('[data-page="synthesis"]',nav);if(prior)prior.after(b);else nav.append(b);
       }
+      const formationNav=$('[data-page="formationAgenda"]',nav||document);
+      if(formationNav)formationNav.hidden=false;
       if(page&&!$("#screen-formationAgenda")){const s=document.createElement("section");s.className="screen";s.id="screen-formationAgenda";page.append(s)}
     }
     const quality=$("#screen-quality");
     if(quality&&allowed()) {
+      if(!qualityLabels)qualityLabels={heading:$("h1",quality)?.textContent||"Qualité & coaching",
+        sub:$(".head .sub",quality)?.textContent||"",nav:$('[data-page="quality"]')?.innerHTML||""};
       const h=$("h1",quality);if(h)h.textContent="Écoutes qualité";
       const sub=$(".head .sub",quality);if(sub)sub.textContent="Historique des écoutes et programmation des formations.";
       quality.classList.add("st-quality");
@@ -549,7 +586,7 @@
     window.crmGo?.("formationAgenda");tab="supports";render();
     libraryEditor(linked.data?.id||"",path);
   };
-  window.crmRenderFormationAgenda=()=>void safe(refresh);
+  window.crmRenderFormationAgenda=mount;
   $("#nav")?.addEventListener("click",e=>{if(e.target.closest('[data-page="formationAgenda"]'))queueMicrotask(render)});
   window.addEventListener("cc:crm-cloud-ready",mount);
   window.addEventListener("focus",()=>{if(allowed())void safe(refresh)});

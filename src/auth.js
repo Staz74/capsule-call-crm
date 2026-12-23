@@ -1527,6 +1527,9 @@
       if (typeof window.crmGo === "function") window.crmGo(target);
       else { document.querySelectorAll(".screen").forEach((screen) => { screen.classList.toggle("active", screen.id === "screen-" + target); }); }
     }
+    // Le module peut avoir été chargé avant la projection des droits.
+    // Le remonter après chaque application effective, y compris une révocation.
+    window.crmRenderFormationAgenda?.();
   }
   window.crmApplyPermissions = applyPermissions;
   window.crmSaveRolePermissions = async (permissions, role) => {
@@ -3223,7 +3226,6 @@ function setupTaskBoardEnhancements() {
     if (window.crmCanPage?.("reports")) {
       try { await ensurePhase8ReportingModule(); } catch (error) { console.warn("Rapports & réunions:", error); }
     }
-    window.crmRenderFormationAgenda?.();
     window.crmRenderContracts?.();
     setupModuleBrowserHistory();
     setupSalaryAccessRolePermissions();
