@@ -72,9 +72,9 @@
       notice = document.createElement("div");
       notice.setAttribute("role","status");
       notice.style.cssText="position:fixed;top:16px;right:16px;z-index:2147483000;max-width:90vw;padding:14px;background:#24152c;color:white;border:1px solid #bc77a4;border-radius:12px;font:14px system-ui";
-      const label=document.createElement("span"), button=document.createElement("button"), discard=document.createElement("button"),restore=document.createElement("button"),copy=document.createElement("button");
+      const label=document.createElement("span"), button=document.createElement("button"), discard=document.createElement("button"),restore=document.createElement("button"),copy=document.createElement("button"),files=document.createElement("button");
       restoreButton=restore;
-      button.type=discard.type=restore.type=copy.type="button"; button.textContent="Recharger"; discard.textContent="Abandonner les saisies locales";
+      button.type=discard.type=restore.type=copy.type=files.type="button"; button.textContent="Recharger"; discard.textContent="Abandonner les saisies locales";
       restore.textContent="Restaurer les saisies";
       restore.onclick=()=>{const count=restoreDetached();display();if(!count)notice.querySelector("span").textContent="Rouvre le formulaire d’origine pour restaurer la saisie."};
       copy.textContent="Copier les saisies détachées";
@@ -89,11 +89,22 @@
           notice.querySelector("span").textContent="Saisies copiées. Vérifie la fiche avant de les reporter.";
         }catch{notice.querySelector("span").textContent="Copie indisponible. Garde cet onglet ouvert."}
       };
+      files.textContent="Récupérer les fichiers détachés";
+      files.onclick=()=>{
+        const account=window.crmCurrentProfile?.()?.id||"";
+        if(!account)return;
+        const selected=[...dirty].filter(f=>!f.isConnected&&f.type==="file"&&owners.get(f)?.account===account)
+          .flatMap(f=>[...f.files]);
+        if(!selected.length)return;
+        const file=selected[0],url=URL.createObjectURL(file),link=document.createElement("a");
+        link.href=url;link.download=file.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+        notice.querySelector("span").textContent="Fichier récupéré. Garde cet onglet ouvert pour les autres fichiers.";
+      };
       button.onclick=()=>{sessionStorage.removeItem("ccReleaseReloadAttempt");void reload()};
       discard.onclick=()=>{if(confirm("Abandonner les saisies locales non enregistrées et recharger ?")) {
         dirty.clear(); editVersion++; window.dispatchEvent(new Event("cc:local-drafts-cleared")); void reload();
       }};
-      notice.append(label,button,restore,copy,discard);document.body.append(notice);
+      notice.append(label,button,restore,copy,files,discard);document.body.append(notice);
     }
     notice.querySelector("span").textContent=hasDraft()?"Saisies en cours. Termine ou annule avant la mise à jour.":"Mise à jour disponible.";
     if(restoreButton)restoreButton.hidden=![...dirty].some(f=>!f.isConnected);
