@@ -835,6 +835,7 @@
     return next;
   }
 
+  const failedCloudSaves = new Map();
   const cloudSaveQueued = new Map(), cloudSaveTimers = new Map(), cloudSaveFirstAt = new Map(), cloudSaveLastAt = new Map(), cloudSaveRunning = new Map();
   const CLOUD_SAVE_DEBOUNCE_MS = 750, CLOUD_SAVE_MAX_WAIT_MS = 4000, CLOUD_SAVE_MIN_INTERVAL_MS = 5000;
   function sameCloudPayload(left, right) {
@@ -898,7 +899,10 @@
       return Promise.resolve(false);
     }
     const latestKnown = queued?.userId === userId ? queued.payload : hasPendingForUser ? pending.payload : cloudBase.get(key);
-    if (sameCloudPayload(payload, latestKnown)) return Promise.resolve(true);
+    if (sameCloudPayload(payload, latestKnown) &&
+        (queued?.userId === userId || cloudSaveRunning.has(key) || (!hasPendingForUser && sameCloudPayload(payload, cloudBase.get(key))))) {
+      failedCloudSaves.delete(key);return Promise.resolve(true);
+    }
     if (!cloudSaveRunning.has(key) && sameCloudPayload(payload, cloudBase.get(key))) {
       cloudSaveQueued.delete(key);
       const timer = cloudSaveTimers.get(key);
@@ -909,13 +913,25 @@
       return Promise.resolve(true);
     }
     const base = hasPendingForUser ? pending.base : (cloudBase.get(key) ?? null);
-    const intent=preserveCloudIntent(key,base,payload,userId);
-    if(!intent){setSync("Erreur de conservation",true);return Promise.resolve(false)}
+    // Reprendre uniquement une intention identique, jamais une version divergente.
+    let intent=null;
+    try {
+      for(let i=0;i<localStorage.length;i++){
+        const id=localStorage.key(i);
+        if(!id?.startsWith(intentPrefix(userId))||(queued?.intentIds||[]).includes(id))continue;
+        const entry=JSON.parse(localStorage.getItem(id))?.entry;
+        if(entry?.key===key&&!entry.deleted&&sameCloudPayload(entry.base,base)&&sameCloudPayload(entry.payload,payload)){intent=id;break}
+      }
+    } catch {}
+    intent ||= preserveCloudIntent(key,base,payload,userId);
+    if(!intent){failedCloudSaves.set(key,{userId,payload});setSync("Erreur de conservation",true);return Promise.resolve(false)}
     if (!rememberPendingCloudWrite(key, base, payload, userId)) {
+      failedCloudSaves.set(key,{userId,payload});
       setSync("Erreur de synchronisation", true);
       return Promise.resolve(false);
     }
-    cloudSaveQueued.set(key, { payload, userId, base, intentIds:[...(queued?.intentIds||[]),intent] });
+    failedCloudSaves.delete(key);
+    cloudSaveQueued.set(key, { payload, userId, base, intentIds:[...new Set([...(queued?.intentIds||[]),intent])] });
     scheduleCloudSaveFlush(key);
     return Promise.resolve(true);
   };
@@ -978,12 +994,26 @@
     return results.every(Boolean);
   };
   window.crmFlushState = async (key) => {
+    const owner=String(currentUser?.id||"");
+    const failed=failedCloudSaves.get(key), pendingBefore=readPendingCloudWrites()[key];
+    if(failed && failed.userId!==owner)return false;
+    if(failed || (pendingBefore?.userId===owner && !pendingBefore.conflict &&
+        !cloudSaveQueued.has(key) && !cloudSaveRunning.has(key))) {
+      if(!await window.crmCloudSave(key,failed?failed.payload:pendingBefore.payload))return false;
+    }
     const flushed = cloudSaveQueued.has(key) ? await flushCloudSave(key, true) : true;
     if (flushed === false) return false;
     const inFlight = queues.get(key);
     if (inFlight) await inFlight;
     const pending = readPendingCloudWrites()[key];
-    return !cloudSaveQueued.has(key) && (!pending || pending.userId !== String(currentUser?.id || ""));
+    if(failedCloudSaves.has(key)||cloudSaveQueued.has(key)||(pending&&pending.userId===owner))return false;
+    try {
+      for(let i=0;i<localStorage.length;i++){
+        const id=localStorage.key(i);
+        if(id?.startsWith(intentPrefix(owner))&&JSON.parse(localStorage.getItem(id))?.entry?.key===key)return false;
+      }
+    }catch{return false}
+    return true;
   };
 
   const kpiCacheScopeStorageKey = "capsule_kpiRowsCacheScope";
@@ -3721,3 +3751,4 @@ function setupTaskBoardEnhancements() {
     } else void checkBootstrapStatus();
   });
 })();
+
