@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const original=(await readFile(new URL("../index.html",import.meta.url),"utf8"))
   .replace(/<script\b[^>]*\bsrc=["'][^"']+["'][^>]*><\/script>/gi,"");
-const manager=await readFile(new URL("../src/task-manager.js",import.meta.url),"utf8");
+const manager=(await readFile(new URL("../src/task-manager.js",import.meta.url),"utf8"))
+ .replace("  function openDailyQualityTask(task){","  window.testOpenDailyQualityTask=openDailyQualityTask;\n  function openDailyQualityTask(task){");
 const day=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich"}).format(new Date());
 const initial=(slot=1)=>["listen","coach"].map((kind,i)=>({id:"auto:"+kind+":1:"+day+":"+slot,title:(i?"Coaching":"Écoute")+" · Camille Exemple",action:i?"coaching":"quality",status:"À faire",due:day,employeeId:1,employee:"Camille Exemple"}));
 const histories={tasks:initial(),taskHistory:[]},tasks=[];let failKey="",auto=false;
@@ -39,6 +40,11 @@ const server=createServer(async(req,res)=>{
  if(u.pathname==="/manager.js"){res.writeHead(200,{"content-type":"text/javascript"}).end(manager);return}
  if(u.pathname==="/snapshot"){res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(histories));return}
  if(u.pathname==="/auto"){auto=true;histories.tasks.push(...initial(2));res.writeHead(200).end();return}
+ if(u.pathname==="/cancel"){
+  const id=u.searchParams.get("id");let task=histories.tasks.find(t=>t.id===id);
+  if(!task){task={id,employeeId:1};histories.tasks.push(task)}
+  task.status="Annulée";res.writeHead(200).end();return
+ }
  if(/^\/src\/[a-zA-Z0-9._-]+\.css$/.test(u.pathname)){
   try{const css=await readFile(new URL(".."+u.pathname,import.meta.url));res.writeHead(200,{"content-type":"text/css"}).end(css)}
   catch{res.writeHead(404).end()}return;
@@ -87,6 +93,9 @@ try{
  await page.goto(url);await other.goto(url);
  await page.evaluate(day=>openTaskAction("auto:listen:1:"+day+":1"),day);
  await page.locator('#modalForm [name="employee"]').selectOption("Camille Exemple");
+ await page.locator('#modalForm [name="positives"]').fill("Point positif conservé");
+ await page.locator('#modalForm [name="corrections"]').fill("Correction conservée");
+ await page.locator('#modalForm [name="followup"]').fill("Suivi conservé");
  for(const key of ["qualityHistory","taskHistory","tasks"]){
    failKey=key;
    await Promise.all([page.waitForResponse(r=>r.url().endsWith("/flush")&&r.status()===503),
@@ -95,6 +104,13 @@ try{
    await page.waitForTimeout(100);
    assert.equal(await page.locator("#modalbg").evaluate(e=>e.classList.contains("open")),true);
    assert.ok(!histories.tasks?.some(t=>t.status==="Terminée"));
+   if(key==="qualityHistory"){
+    await page.locator("#cancel").click();
+    await page.evaluate(day=>openTaskAction("auto:listen:1:"+day+":1"),day);
+    assert.equal(await page.locator('#modalForm [name="positives"]').inputValue(),"Point positif conservé");
+    assert.equal(await page.locator('#modalForm [name="corrections"]').inputValue(),"Correction conservée");
+    assert.equal(await page.locator('#modalForm [name="followup"]').inputValue(),"Suivi conservé");
+   }
  }
  failKey="";
  await page.locator('#modalForm button[type="submit"]').click();
@@ -145,5 +161,100 @@ try{
  assert.equal(await other.evaluate(async()=>{try{await ccCreateCoachingFollowup({id:42,employee:"Autre"},"2026-12-30");return false}catch{return true}}),true);
  assert.equal(tasks.length,1);
  await page.reload();assert.equal(await page.evaluate(()=>crmGetLocalState().coachingHistory.length),2);
+ // Les champs sont présents avant tout préremplissage, à chaque ouverture.
+ for(const kind of ["quality","quality","coaching","quality"]){
+  await page.evaluate(kind=>{taskContextTaskId=null;openModal(kind)},kind);
+  assert.equal(await page.locator('#modalForm [name="listenType"]').count(),kind==="quality"?1:0);
+  if(kind==="quality"){
+   await page.locator('#modalForm [name="positives"]').fill("Point conservé");
+   await page.locator('#modalForm [name="corrections"]').fill("Correction");
+   await page.locator('#modalForm [name="followup"]').fill("Suivi");
+  }
+  await page.locator("#cancel").click();
+ }
+ await page.evaluate(()=>{taskContextTaskId=null;openModal("quality")});
+ await page.locator('#modalForm [name="employee"]').selectOption("Camille Exemple");
+ await page.locator('#modalForm [name="listenType"]').selectOption("appointment_validation");
+ failKey="qualityHistory";
+ await page.locator('#modalForm button[type="submit"]').click();
+ await page.waitForFunction(()=>document.querySelector("#toast")?.textContent.includes("Synchronisation à confirmer"));
+ assert.equal(await page.locator("#modalbg").evaluate(e=>e.classList.contains("open")),true);
+ failKey="";await page.locator('#modalForm button[type="submit"]').click();
+ await page.waitForFunction(()=>!document.querySelector("#modalbg").classList.contains("open"));
+ assert.equal(histories.qualityHistory.filter(r=>r.listenType==="appointment_validation").length,1);
+ for(const kind of ["reportDaily","coaching"]){
+  await page.evaluate(kind=>{taskContextTaskId=null;openModal(kind)},kind);
+  if(kind==="coaching")await page.locator('#modalForm [name="objective"]').fill("Coaching hors tâche");
+  else await page.locator('#modalForm [name="summary"]').fill("Rapport de recette");
+  failKey=kind==="coaching"?"coachingHistory":"reports";
+  await page.locator('#modalForm button[type="submit"]').click();
+  await page.waitForFunction(()=>document.querySelector("#toast")?.textContent.includes("Synchronisation à confirmer"));
+  assert.equal(await page.locator("#modalbg").evaluate(e=>e.classList.contains("open")),true);
+  failKey="";await page.locator('#modalForm button[type="submit"]').click();
+  await page.waitForFunction(()=>!document.querySelector("#modalbg").classList.contains("open"));
+ }
+ await page.evaluate(day=>{
+  const task={id:"manual-test",title:"Action manuelle",status:"À faire",due:day};
+  crmGetLocalState().tasks.push(task);set("tasks",crmGetLocalState().tasks);openTaskAction(task.id);
+ },day);
+ await page.locator('#modalForm [name="summary"]').fill("Action réalisée");
+ await page.evaluate(()=>{crmGetLocalState().tasks.find(t=>t.id==="manual-test").status="Annulée"});
+ await page.locator('#modalForm button[type="submit"]').click();
+ await page.waitForFunction(()=>document.querySelector("#toast")?.textContent.includes("annulée"));
+ assert.equal(await page.evaluate(()=>crmGetLocalState().taskHistory.filter(h=>h.taskId==="manual-test").length),0);
+ await page.locator("#cancel").click();
+ await page.evaluate(day=>{
+  const task={id:"manual-ok",title:"Action manuelle",status:"À faire",due:day};
+  crmGetLocalState().tasks.push(task);openTaskAction(task.id);
+ },day);
+ await page.locator('#modalForm [name="summary"]').fill("Action confirmée");
+ failKey="taskHistory";await page.locator('#modalForm button[type="submit"]').click();
+ await page.waitForFunction(()=>document.querySelector("#toast")?.textContent.includes("Synchronisation à confirmer"));
+ assert.equal(await page.locator("#modalbg").evaluate(e=>e.classList.contains("open")),true);
+ failKey="";await page.locator('#modalForm button[type="submit"]').click();
+ await page.waitForFunction(()=>!document.querySelector("#modalbg").classList.contains("open"));
+ assert.equal(histories.taskHistory.filter(h=>h.taskId==="manual-ok").length,1);
+ const dailyId="auto:listen:1:"+day+":4";
+ await page.evaluate(day=>{
+  crmGetLocalState().tasks.push({id:"auto:listen:1:"+day+":4",title:"Écoute",status:"À faire",due:day,employeeId:1,employee:"Camille Exemple"});
+ },day);
+ // L’onglet affiche encore la tâche, mais le serveur l’a annulée.
+ await fetch(url+"/cancel?id="+encodeURIComponent(dailyId));
+ await page.evaluate(id=>openTaskAction(id),dailyId);
+ await page.locator('#modalForm [name="employee"]').selectOption("Camille Exemple");
+ await page.locator('#modalForm button[type="submit"]').click();
+ await page.waitForFunction(()=>document.querySelector("#toast")?.textContent.includes("annulée"));
+ assert.equal(histories.qualityHistory.filter(r=>r.qualityTaskId===dailyId).length,0);
+ assert.equal(histories.taskHistory.filter(r=>r.taskId===dailyId).length,0);
+ await page.evaluate(day=>{
+  const s=crmGetLocalState();
+  s.tasks.push({id:"auto:listen:1:"+day+":3",title:"Écoute",status:"En cours",due:day,employeeId:1,employee:"Camille Exemple"});
+  window.testOpenDailyQualityTask({legacyTask:s.tasks.at(-1)});
+ },day);
+ assert.equal(await page.locator("#ccTaskManagerModal").isVisible(),true);
+ assert.equal(await page.locator("[data-quality-existing] option").count(),0);
+ await page.locator("#ccTaskManagerModal [data-task-close]").first().click();
+ await page.evaluate(day=>{taskContextTaskId=null;openModal("quality");document.querySelector('#modalForm [name="date"]').value=day},day);
+ await page.locator('#modalForm [name="employee"]').selectOption("Camille Exemple");
+ await page.locator('#modalForm [name="positives"]').fill("Écoute existante");
+ await page.locator('#modalForm button[type="submit"]').click();
+ await page.waitForFunction(()=>!document.querySelector("#modalbg").classList.contains("open"));
+ await page.evaluate(async()=>{
+  set("tasks",crmGetLocalState().tasks);await crmFlushState("tasks");
+  window.testOpenDailyQualityTask({legacyTask:crmGetLocalState().tasks.find(t=>t.id.includes(":3"))});
+ });
+ assert.equal(await page.locator("[data-quality-existing] option").count(),2);
+ await page.locator("[data-quality-existing]").selectOption({index:1});
+ failKey="qualityHistory";await Promise.all([page.waitForResponse(r=>r.url().endsWith("/flush")&&r.status()===503),page.locator("[data-quality-link]").click()]);
+ await page.waitForFunction(()=>document.querySelector("#ccTaskManagerModal")?.style.display==="flex");
+ failKey="";await page.locator("[data-quality-link]").click();
+ await page.locator("[data-quality-finish]").waitFor();
+ failKey="taskHistory";await Promise.all([page.waitForResponse(r=>r.url().endsWith("/flush")&&r.status()===503),page.locator("[data-quality-finish]").click()]);
+ await page.waitForTimeout(100);
+ assert.equal(await page.locator("#ccTaskManagerModal").isVisible(),true);
+ failKey="";await page.locator("[data-quality-finish]").click();
+ await page.waitForFunction(()=>document.querySelector("#ccTaskManagerModal")?.style.display==="none");
+ assert.equal(histories.taskHistory.filter(h=>h.taskId.includes(":3")).length,1);
  console.log("Index réel : écoute et coaching séparés, trois échecs de sauvegarde/reprises, historique unique, statut terminal et deux contextes ; API simulée.");
 }finally{await browser?.close();server.close()}
+
