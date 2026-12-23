@@ -1,105 +1,89 @@
 (() => {
-  const build = new URL(document.currentScript.src).searchParams.get("v") || "20261221-manual-refresh";
-  let lastCheck = 0, releaseFlight = null, notice = null, latestBuild = "", reloading = false;
-  const edited = new Set();
-  function rememberEdit(event) {
-    const field = event.target;
-    if (field?.closest?.("#loginForm")) return;
-    if (field?.matches?.("input,textarea,select,[contenteditable=true]") &&
-        field.closest("form,.modalbg,dialog,[contenteditable=true]")) edited.add(field);
+  const build = new URL(document.currentScript.src).searchParams.get("v") || "legacy";
+  const dirty = new Set();
+  let notice, latest = "", flight, reloading = false, remote = false, beforeRemote;
+  const fieldSelector = "input,textarea,select,[contenteditable=true]";
+  function remember(e) {
+    const field = e.target;
+    if (field?.matches?.(fieldSelector)) dirty.add(field);
   }
-  document.addEventListener("input", rememberEdit, true);
-  document.addEventListener("change", rememberEdit, true);
-  document.addEventListener("reset", event => {
-    for (const field of edited) if (event.target.contains(field)) edited.delete(field);
+  document.addEventListener("input", remember, true);
+  document.addEventListener("change", remember, true);
+  document.addEventListener("reset", e => {
+    queueMicrotask(() => { for (const f of dirty) if (e.target.contains(f)) dirty.delete(f); });
   }, true);
-  function safeToReload() {
-    for (const field of edited) if (!field.isConnected) edited.delete(field);
-    const login = document.querySelector("#loginForm");
-    return !edited.size && !(login?.matches(":focus-within") && login.dataset.submitting !== "true") &&
-      !document.querySelector("#modalbg.open,dialog[open]") &&
-      typeof window.crmFlushAllPending === "function";
+  // Only successful, verified saves may acknowledge specific fields.
+  window.crmAcknowledgeSavedFields = fields => {
+    for (const f of fields || []) dirty.delete(f);
+    if (!dirty.size) window.dispatchEvent(new Event("cc:local-drafts-cleared"));
+  };
+  function hasDraft() {
+    return dirty.size > 0;
   }
-  async function reloadSafely(label) {
-    if (reloading || !latestBuild) return false;
-    if (!safeToReload()) {
-      if (label) label.textContent = "Termine ou ferme tes saisies avant la mise à jour.";
-      return false;
-    }
-    reloading = true;
-    try {
-      if (!await window.crmFlushAllPending() || !safeToReload()) {
-        if (label) label.textContent = "Des saisies restent à synchroniser. La mise à jour attendra.";
-        return false;
-      }
-      const marker = "ccReleaseReloadAttempt";
-      if (sessionStorage.getItem(marker) === latestBuild) {
-        if (label) label.textContent = "La nouvelle version n’a pas pu être chargée. Réessaie manuellement.";
-        return false;
-      }
-      sessionStorage.setItem(marker, latestBuild);
-      const url = new URL(location.href);
-      url.searchParams.set("_ccv", latestBuild + "-" + Date.now());
-      location.replace(url.href);
-      return true;
-    } catch {
-      if (label) label.textContent = "Synchronisation indisponible. La mise à jour attendra.";
-      return false;
-    } finally { reloading = false; }
+  window.crmHasLocalDraft = hasDraft;
+  function safe() {
+    return !hasDraft() && !document.querySelector("#modalbg.open,dialog[open],#loginForm[data-submitting=true]") &&
+      !document.querySelector("#loginForm:focus-within") && typeof window.crmFlushAllPending === "function";
   }
-  function showUpdate(latest) {
-    latestBuild = latest;
+  function display() {
     if (!notice) {
       notice = document.createElement("div");
-      notice.setAttribute("role", "status");
-      notice.style.cssText = "position:fixed;top:max(16px,env(safe-area-inset-top));right:max(16px,env(safe-area-inset-right));z-index:2147483000;max-width:calc(100vw - 32px);padding:14px 16px;border:1px solid #bc77a4;border-radius:12px;background:#24152c;color:#fff1f8;box-shadow:0 6px 24px #0006;font:14px system-ui;display:flex;flex-wrap:wrap;gap:12px;align-items:center";
-      const label = document.createElement("span");
-      label.textContent = "Une nouvelle version du CRM est disponible.";
-      const button = document.createElement("button");
-      button.type = "button"; button.textContent = "Recharger le site";
-      button.style.cssText = "border:0;border-radius:8px;padding:8px 12px;background:#f45cb5;color:#231126;font-weight:700;cursor:pointer";
-      button.addEventListener("click", async () => {
-        // An explicit retry is allowed after a previous failed navigation.
-        if (safeToReload()) sessionStorage.removeItem("ccReleaseReloadAttempt");
-        await reloadSafely(label);
-      });
-      notice.append(label, button); document.body.append(notice);
+      notice.setAttribute("role","status");
+      notice.style.cssText="position:fixed;top:16px;right:16px;z-index:2147483000;max-width:90vw;padding:14px;background:#24152c;color:white;border:1px solid #bc77a4;border-radius:12px;font:14px system-ui";
+      const label=document.createElement("span"), button=document.createElement("button"), discard=document.createElement("button");
+      button.type=discard.type="button"; button.textContent="Recharger"; discard.textContent="Abandonner les saisies locales";
+      button.onclick=()=>void reload();
+      discard.onclick=()=>{if(confirm("Abandonner les saisies locales non enregistrées et recharger ?")) {
+        dirty.clear(); window.dispatchEvent(new Event("cc:local-drafts-cleared")); void reload();
+      }};
+      notice.append(label,button,discard);document.body.append(notice);
     }
-    void reloadSafely(notice.querySelector("span"));
+    notice.querySelector("span").textContent=hasDraft()?"Saisies en cours. Termine ou annule avant la mise à jour.":"Mise à jour disponible.";
   }
-  async function readRelease() {
-    if (releaseFlight) return releaseFlight;
-    releaseFlight = (async () => {
-      const url = new URL("./release.json", document.baseURI);
-      url.searchParams.set("t", String(Date.now()));
-      const response = await fetch(url, { cache: "no-store" });
-      if (!response.ok) throw new Error("Vérification de version indisponible.");
-      const release = await response.json();
-      if (typeof release.build !== "string" || !release.build) throw new Error("Vérification de version indisponible.");
-      return release.build;
+  async function reload() {
+    if (reloading || !safe()) { display(); return false; }
+    reloading=true;
+    try {
+      if (!await window.crmFlushAllPending() || !safe()) { display(); return false; }
+      if (remote) {
+        beforeRemote?.(); location.reload(); return true;
+      }
+      if (!latest || sessionStorage.getItem("ccReleaseReloadAttempt")===latest) return false;
+      sessionStorage.setItem("ccReleaseReloadAttempt",latest);
+      const url=new URL(location.href);url.searchParams.set("_ccv",latest+"-"+Date.now());
+      location.replace(url.href);return true;
+    } catch { display();return false; }
+    finally { reloading=false; }
+  }
+  window.crmRequestSafeReload=(reason, callback)=>{
+    if(reason==="remote-state"){remote=true;beforeRemote=callback;}
+    display();return reload();
+  };
+  async function read() {
+    if(flight)return flight;
+    flight=(async()=>{
+      const url=new URL("./release.json",document.baseURI);url.searchParams.set("t",String(Date.now()));
+      const r=await fetch(url,{cache:"no-store"});if(!r.ok)throw Error("Version indisponible");
+      const b=(await r.json()).build;if(typeof b!=="string"||!b)throw Error("Version indisponible");return b;
     })();
-    try { return await releaseFlight; } finally { releaseFlight = null; }
+    try{return await flight}finally{flight=null}
   }
-  window.crmEnsureCurrentRelease = async () => {
-    let latest;
-    try { latest = await readRelease(); }
-    catch { throw new Error("Impossible de vérifier la version du CRM. Vérifie ta connexion et réessaie."); }
-    if (latest === build) { notice?.remove(); notice = null; return true; }
-    showUpdate(latest); return false;
+  window.crmEnsureCurrentRelease=async()=>{
+    let b;try{b=await read()}catch{throw Error("Impossible de vérifier la version du CRM. Réessaie.")}
+    if(b===build)return true;
+    latest=b;display();void reload();return false;
   };
   async function check() {
-    if (document.visibilityState === "hidden" || !window.crmFlushAllPending || Date.now() - lastCheck < 30000) return;
-    lastCheck = Date.now();
+    if(document.visibilityState==="hidden"||!window.crmFlushAllPending)return;
     try {
-      const latest = await readRelease();
-      if (latest !== build) showUpdate(latest);
-      else { notice?.remove(); notice = null; sessionStorage.removeItem("ccReleaseReloadAttempt"); }
-    } catch { /* Retry when visible and connected again. */ }
+      const b=await read();
+      if(b!==build){latest=b;display();void reload()}
+      else if(remote){display();void reload()}
+      else {notice?.remove();notice=null;sessionStorage.removeItem("ccReleaseReloadAttempt")}
+    } catch {}
   }
-  window.addEventListener("load", check);
-  void check();
-  window.setInterval(check, 60000);
-  window.addEventListener("focus", check);
-  window.addEventListener("online", check);
-  document.addEventListener("visibilitychange", check);
+  window.addEventListener("load",check);window.addEventListener("focus",check);
+  window.addEventListener("online",check);document.addEventListener("visibilitychange",check);
+  document.addEventListener("reset",()=>setTimeout(check,0),true);
+  window.setInterval(check,60000);void check();
 })();

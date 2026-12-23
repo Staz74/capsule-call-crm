@@ -83,12 +83,12 @@ try {
   await second.evaluate(()=>crmEnsureCurrentRelease());
   assert.equal(await second.locator("#draft textarea").inputValue(),"Brouillon à conserver");
   assert.equal(new URL(second.url()).searchParams.has("_ccv"),false);
-  await second.evaluate(()=>document.querySelector("#draft").remove());
+  await second.evaluate(()=>{const form=document.querySelector("#draft");document.activeElement?.blur();window.crmAcknowledgeSavedFields([...form.querySelectorAll("textarea")]);form.remove()});
   await second.evaluate(()=>sessionStorage.setItem("blocked","yes"));
   await second.evaluate(()=>crmEnsureCurrentRelease());
   assert.equal(new URL(second.url()).searchParams.has("_ccv"),false);
   await second.evaluate(()=>sessionStorage.removeItem("blocked"));
-  await Promise.all([second.waitForURL(/_ccv=/),second.evaluate(()=>crmEnsureCurrentRelease())]);
+  await Promise.all([second.waitForURL(/_ccv=/),second.evaluate(()=>{void window.crmRequestSafeReload("release")})]);
   await second.waitForFunction(()=>window.crmOwnRoleAccess?.());
   assert.equal(new URL(second.url()).searchParams.has("_ccv"),true);
   console.log("OK : Chrome, deux rôles, cache partagé, révocation, panne/reprise, brouillon et mise à jour sûre.");

@@ -17,10 +17,10 @@ function fixture(build,{flush=true,ok=true,modal=false,attempt=null}={}) {
   const document={currentScript:{src:"https://capsule-call.com/src/crm-release-watch.js?v=old"},
     baseURI:"https://capsule-call.com/",visibilityState:"hidden",
     addEventListener:(name,fn)=>events[name]=fn,createElement:element,body:element("body"),
-    querySelector:s=>s==="#loginForm"?null:modal?{}:null};
+    querySelector:s=>modal && s.includes("dialog")?{}:null};
   const sessionStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
   const fetch=async(url,options)=>{calls.push({url:String(url),options});return {ok,json:async()=>({build})}};
-  vm.runInNewContext(source,{window,document,location,sessionStorage,fetch,URL,Date});
+  window.dispatchEvent=()=>{};vm.runInNewContext(source,{window,document,location,sessionStorage,fetch,URL,Date,Event:class {},queueMicrotask,setTimeout});
   return {window,calls,events,document,storage};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
@@ -42,7 +42,7 @@ test("pending changes and open dialogs prevent reload",async()=>{
 test("edited forms remain open and a failed navigation cannot loop",async()=>{
   const f=fixture("new");const field={isConnected:true,matches:()=>true,closest:s=>s==="#loginForm"?null:{}};
   f.events.input({target:field});await f.window.crmEnsureCurrentRelease();await settle();assert.equal(f.calls.length,1);
-  field.isConnected=false;await f.document.body.children[0].children[1].handlers.click();
+  f.window.crmAcknowledgeSavedFields([field]);await f.window.crmRequestSafeReload("release");
   assert.match(f.calls[1],/_ccv=new-/);
   const g=fixture("new",{attempt:"new"});await g.window.crmEnsureCurrentRelease();await settle();assert.equal(g.calls.length,1);
 });

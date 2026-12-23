@@ -1187,7 +1187,7 @@ const rolePageDefaults={
  responsable_formation:["dashboard","employees","profile","onboarding","performance","quality","tasks","formationAgenda","quests"]
 };
 const roleModuleLabels=[["dashboard","Vue d’ensemble"],["candidates","Candidats validés"],["recruitment","Recrutement"],["employees","Collaborateurs"],["employee-archive","Archives collaborateurs"],["profile","Fiche collaborateur"],["onboarding","Onboarding"],["performance","Performance & assiduité"],["quality","Qualité & coaching"],["tasks","Tâches & actions"],["quests","Journal de quêtes"],["reports","Rapports & réunions"],["synthesis","Synthèse opérationnelle"],["formationAgenda","Formation et agenda"],["contracts","Contrats de travail"],["documents","Documents"],["control","Contrôle & règles"],["settings","Paramètres"]];
-function refreshAppPermissions(){try{appPermissions=window.crmOwnRoleAccess?.()||JSON.parse(localStorage.getItem("capsule_appPermissions")||"{}")||{}}catch{appPermissions={}}appPermissions.deleteEmployeeRoles=appPermissions.deleteEmployeeRoles||["Administrateur"]}
+function refreshAppPermissions(){try{const role=window.crmCurrentRole?.();appPermissions=role==="admin"?JSON.parse(localStorage.getItem("capsule_appPermissions")||"{}")||{}:window.crmOwnRoleAccess?.()||{}}catch{appPermissions={}}appPermissions.deleteEmployeeRoles=appPermissions.deleteEmployeeRoles||["Administrateur"]}
 function renderRolePermissionEditor(){
  refreshAppPermissions();const role=$("#permissionRole")?.value||"chef_plateau",saved=appPermissions.moduleAccess?.[role],allowed=Array.isArray(saved)?saved.map(key=>key==="kpi"||key==="assiduity"?"performance":key):(rolePageDefaults[role]||[]);
  const host=$("#permissionModuleList");if(host)host.innerHTML=roleModuleLabels.map(([key,label])=>'<label class="permission-module"><input type="checkbox" data-permission-module value="'+key+'" '+(allowed.includes(key)?"checked":"")+'><span>'+label+'</span></label>').join("");
@@ -1211,7 +1211,10 @@ async function saveRolePermissions(){
  if(button)button.disabled=true;
  try{
   if(typeof window.crmSaveRolePermissions!=="function")throw new Error("Synchronisation indisponible.");
+  const fields=[...document.querySelectorAll("#permissionModuleList input,#permissionCanArchiveEmployee")];
+  const values=fields.map(f=>f.checked);
   await window.crmSaveRolePermissions(appPermissions,role);
+  window.crmAcknowledgeSavedFields?.(fields.filter((f,i)=>f.checked===values[i]));
   $("#permissionsMessage").textContent="Droits enregistrés sur le serveur. Les sessions ouvertes seront mises à jour.";
   toast("Droits du rôle synchronisés.");
  }catch(error){$("#permissionsMessage").textContent="Enregistrement non confirmé : "+(error.message||"réessaie.");}

@@ -974,10 +974,13 @@
   };
 
   window.crmFlushAllPending = async () => {
-    const keys = new Set([...cloudSaveQueued.keys(), ...cloudSaveRunning.keys(),
+    const keys = new Set([...cloudSaveQueued.keys(), ...cloudSaveRunning.keys(), ...queues.keys(),
       ...Object.entries(readPendingCloudWrites()).filter(([, entry]) => entry?.userId === String(currentUser?.id || "")).map(([key]) => key)]);
-    const results = await Promise.all([...keys].map(key => window.crmFlushState(key)));
-    return results.every(Boolean);
+    try {
+      const results = await Promise.all([...keys].map(key => window.crmFlushState(key)));
+      return results.every(Boolean) && !cloudSaveQueued.size && !cloudSaveRunning.size && !queues.size &&
+        !Object.values(readPendingCloudWrites()).some(entry => entry?.userId === String(currentUser?.id || ""));
+    } catch { return false; }
   };
   window.crmFlushState = async (key) => {
     const flushed = cloudSaveQueued.has(key) ? await flushCloudSave(key, true) : true;
@@ -1264,10 +1267,9 @@
     const marker = "ccHydratedStateReload";
     if (!stale) { sessionStorage.removeItem(marker); return false; }
     if (sessionStorage.getItem(marker) === currentUser?.id) return false;
-    sessionStorage.setItem(marker, currentUser?.id || "pending");
-    setSync("Mise à jour des données…");
-    location.reload();
-    return true;
+    if (!window.crmRequestSafeReload) return false;
+    void window.crmRequestSafeReload("remote-state", () => sessionStorage.setItem(marker, currentUser?.id || "pending"));
+    return false;
   }
 
   function setupModuleBrowserHistory() {
@@ -1330,7 +1332,7 @@
       const saved = source?.moduleAccess?.[role];
       configured = Array.isArray(saved) ? saved : (role === "admin" || role === "caller" ? null : []);
     } catch { configured = []; }
-    const requested = [...new Set([...(configured || pages[role] || []), ...(["rh","responsable_formation"].includes(role) ? ["reports","dashboard"] : ["chef_plateau","directeur_operationnel","imperator"].includes(role) ? ["dashboard"] : [])])];
+    const requested = role !== "admin" && role !== "caller" && !window.crmOwnRoleAccess?.() ? [] : [...new Set([...(configured || pages[role] || []), ...(["rh","responsable_formation"].includes(role) ? ["reports","dashboard"] : ["chef_plateau","directeur_operationnel","imperator"].includes(role) ? ["dashboard"] : [])])];
     const salaryAccess = role === "admin" || requested.includes("salaryAccess");
     const restrictedPages = new Set(["payroll","settings","control"]);
     const allowed = role === "admin" ? [...pages.admin] : role === "caller" ? [...pages.caller] : [...new Set(requested
@@ -1338,8 +1340,13 @@
       .map((page) => page === "kpi" || page === "assiduity" ? "performance" : page))];
     // Appointment access follows existing performance/quality permissions.
     if (allowed.includes("performance") || allowed.includes("quality")) allowed.push("appointments");
-    if (role === "imperator" && !allowed.includes("payroll")) allowed.push("payroll");
+    if (role === "imperator" && window.crmOwnRoleAccess?.() && !allowed.includes("payroll")) allowed.push("payroll");
     if (salaryAccess && role !== "admin" && !allowed.includes("settings")) allowed.push("settings");
+    if (!salaryAccess) {
+      const pane = document.getElementById("settingsSalaryAccessView"), tab = document.querySelector('[data-settings-view="salaryAccess"]');
+      if (pane) { pane.hidden = true; pane.innerHTML = ""; }
+      if (tab) tab.hidden = true;
+    }
     document.querySelectorAll("[data-payroll-only]").forEach((element) => { element.hidden = !["admin","imperator"].includes(role); });
     const uploadControls = document.querySelector(".doc-upload-controls");
     if (uploadControls) uploadControls.hidden = !(role === "admin" || role === "rh");
@@ -1404,8 +1411,10 @@
   }
 
   function salaryAccessRoleAllowed(role=currentProfile?.role) {
+    if (!currentProfile || role !== currentProfile.role) return false;
     if(role==="admin")return true;
-    try { const access=JSON.parse(localStorage.getItem("capsule_appPermissions")||"{}")?.moduleAccess?.[role]; return Array.isArray(access)&&access.includes("salaryAccess"); } catch { return false; }
+    const access=window.crmOwnRoleAccess?.()?.moduleAccess?.[role];
+    return Array.isArray(access)&&access.includes("salaryAccess");
   }
   function setupSalaryAccessRolePermissions() {
     if(typeof window.renderRolePermissionEditor==="function"&&!window.ccSalaryAccessPermissionEditorWrapped){
@@ -1469,7 +1478,7 @@
       const original=window.switchSettingsView;
       window.switchSettingsView=function(view,...args){
         if(currentProfile?.role!=="admin"&&salaryAccessRoleAllowed()){
-          let saved={};try{saved=JSON.parse(localStorage.getItem("capsule_appPermissions")||"{}")}catch{}
+          const saved=window.crmOwnRoleAccess?.()||{};
           const explicitlyHasSettings=Array.isArray(saved?.moduleAccess?.[currentProfile.role])&&saved.moduleAccess[currentProfile.role].includes("settings");
           if(!explicitlyHasSettings)return showSalaryAccessRegistry();
         }
@@ -1490,7 +1499,8 @@
     const pane=$("settingsSalaryAccessView");if(pane)pane.hidden = false;
     if(currentProfile?.role!=="admin"&&pane){
       pane.innerHTML='<div class="cc-salary-access-panel"><h2>Accès Mon Salaire</h2><p class="cc-salary-access-note">Chargement des accès…</p></div>';
-      invokeAdmin({action:"salary-access-list"}).then(data=>{accountCache=data?.users||[];renderSalaryAccessRegistry()}).catch(error=>{pane.innerHTML='<div class="cc-salary-access-panel"><h2>Accès Mon Salaire</h2><p class="cc-salary-access-note">'+escapeHtml(error.message||"Impossible de charger les accès.")+'</p></div>'});
+      const owner=currentUser?.id, role=currentProfile?.role;
+      invokeAdmin({action:"salary-access-list"}).then(data=>{if(currentUser?.id!==owner||currentProfile?.role!==role||!salaryAccessRoleAllowed())return;accountCache=data?.users||[];renderSalaryAccessRegistry()}).catch(error=>{if(currentUser?.id!==owner||!salaryAccessRoleAllowed())return;pane.innerHTML='<div class="cc-salary-access-panel"><h2>Accès Mon Salaire</h2><p class="cc-salary-access-note">'+escapeHtml(error.message||"Impossible de charger les accès.")+'</p></div>'});
     }
   }
 
@@ -1997,11 +2007,14 @@
     return true;
   };
 
+  window.addEventListener("cc:local-drafts-cleared", () => {
+    if (liveCollaboratorRefreshPending) scheduleRemoteStateRefresh("*");
+  });
   async function applyRemoteCollaboratorRefresh() {
     if (!liveCollaboratorRefreshPending || !currentUser || !cloudReady) return;
     const refreshKeys=[...liveCollaboratorRefreshKeys];
     const needsFullRefresh=refreshKeys.length===0||refreshKeys.includes("*");
-    const modalOpen = $("modalbg")?.classList.contains("open");
+    const modalOpen = $("modalbg")?.classList.contains("open") || window.crmHasLocalDraft?.() || !!document.querySelector("dialog[open]");
     const active = document.activeElement;
     const editingField = active?.matches?.("input,textarea,select,[contenteditable='true']") && active.id !== "globalSearch";
     if (modalOpen || editingField) {
@@ -2210,7 +2223,10 @@
     try { return await operation; }
     catch (error) {
       console.warn("CRM account access refresh:", error);
-      if (currentUser?.id === userId) showAccessVerificationGate();
+      if (currentUser?.id === userId) {
+        ownRoleAccess = null; ownRoleOwner = null; appliedRoleAccess = null;
+        showAccessVerificationGate();
+      }
       return false;
     }
     finally { if (accountAccessFlight === operation) { accountAccessFlight = null; accountAccessUserId = null; } }
@@ -2298,8 +2314,8 @@
             try { rules = JSON.parse(localStorage.getItem("capsule_controlRules") || "{}"); } catch {}
             rules.salary = { ...(rules.salary || {}), invalidAppointment: amount };
             localStorage.setItem("capsule_controlRules", JSON.stringify(rules));
-            const pending = queues.get("controlRules");
-            if (pending) await pending;
+            if (!await window.crmFlushState("controlRules")) throw new Error("Enregistrement non confirmé.");
+            if (input.value.trim() === raw) window.crmAcknowledgeSavedFields?.([input]);
             if (status) status.textContent = "Règle enregistrée et synchronisée.";
             window.crmRenderContracts?.();
           } catch (error) {
@@ -3655,6 +3671,7 @@ function setupTaskBoardEnhancements() {
           window.CrmLoginCinematic?.identify(currentProfile?.display_name || currentProfile?.username);
           await window.CrmLoginCinematic?.finish();
           pendingLoginSession = null;
+          window.crmAcknowledgeSavedFields?.([...form.querySelectorAll("input,textarea,select")]);
         }
         if (!activated) {
           window.CrmLoginCinematic?.cancel();
@@ -3742,7 +3759,7 @@ function setupTaskBoardEnhancements() {
     });
     const logout = async () => {
       try {
-        const keys = new Set([...cloudSaveQueued.keys(), ...cloudSaveRunning.keys(), ...queues.keys()]);
+        const keys = new Set([...cloudSaveQueued.keys(), ...cloudSaveRunning.keys(), ...queues.keys(), ...queues.keys()]);
         for (const key of keys) {
           if (!await window.crmFlushState(key)) throw new Error("Synchronisation en attente.");
         }
