@@ -13,20 +13,34 @@ async function read(path){
   }
   throw error;
 }
-let html=(await read("index.html")).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,"");
+const sourceIndex=await read("index.html");
+assert(sourceIndex.indexOf("src/synthesis-read-model.js")>=0);
+assert(sourceIndex.indexOf("src/synthesis-read-model.js")<sourceIndex.indexOf("src/synthesis.js"));
+let html=sourceIndex.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,"");
 const fixture=`<script>
 const stateFixture={employees:[{id:"e1",name:"Alice Test"},{id:"e2",name:"Benoît Test"}],
 qualityHistory:[
  {id:"q1",employee:"Alice Test",date:"2026-12-22",category:"Reformuler",notes:"Premier point"},
  {id:"q2",employee:"Benoît Test",date:"2026-12-23",category:"Reformuler",notes:"Deuxième point"},
- {id:"q3",employee:"Alice Test",date:"2026-12-23",category:"Écouter",notes:"Autre point"}],
+ {id:"q3",employee:"Alice Test",date:"2026-12-23",category:"Écouter",notes:"Autre point"},
+ {id:"q4",employee:"Alice Test",date:"2026-12-23",category:"Pas besoin de formation"},
+ {id:"q5",employee:"Alice Test",date:"2026-12-22",category:"Reformuler",notes:"Ancien point"},
+ {id:"q6",employee:"Alice Test",date:"2026-12-22",category:"Écoute active"},
+ {id:"q7",employee:"Alice Test",date:"2026-12-23",category:{title:"Écouter"},notes:{detail:"Preuve structurée"}}],
  coachingHistory:[{id:"c1",employee:"Alice Test",date:"2026-12-23",category:"Coaching test",result:"Suivi"}],
- synthesisActions:[{key:"quality:q1",color:"urgent"}],meetings:[],reports:[]};
+ taskHistory:[{id:"t1",employee:"Alice Test",title:"Tâche terminée",date:"2026-12-23"}],
+ trainingObservationArchiveInitialized:true,
+ trainingObservationArchive:[{observationId:"quality:q5",reason:"formation",trainingTitle:"Ancienne formation",
+   observation:{id:"quality:q5",source:"Écoute qualité",employee:"Alice Test",employeeId:"e1",date:"2026-12-22",topic:"Reformuler",text:"Ancien point"}}],
+ trainingThemes:[{id:"custom",title:"Thème personnalisé",details:{objectif:"Pratique"},employeeIds:["e1"],observationIds:[]}],
+ synthesisActions:[{key:"quality:q1",color:"urgent"},{key:"quality:q5",color:"done",meetingDate:"2026-12-22",meetingSummary:"Suivi passé"},
+   {key:"task:t1",color:"done"}],meetings:[],reports:[]};
 window.crmGetLocalState=()=>stateFixture;window.crmCurrentProfile=()=>({username:"test"});
 window.ccQualityObservationGroups=[["Relation client",["Reformuler","Écouter"]]];
 const setItem=Storage.prototype.setItem;
-Storage.prototype.setItem=function(k,v){if(k.startsWith("capsule_"))stateFixture[k.slice(8)]=JSON.parse(v);return setItem.call(this,k,v)};
-</script><script src="/src/synthesis.js"></script>`;
+window.fixtureWrites=0;
+Storage.prototype.setItem=function(k,v){if(k.startsWith("capsule_")){window.fixtureWrites++;stateFixture[k.slice(8)]=JSON.parse(v)}return setItem.call(this,k,v)};
+</script><script src="/src/synthesis-read-model.js"></script><script src="/src/synthesis.js"></script>`;
 html=html.replace("</body>",fixture+"</body>");
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,"http://test").pathname;
@@ -42,6 +56,28 @@ try{
   page.on("pageerror",e=>errors.push(String(e)));
   await page.goto("http://127.0.0.1:"+server.address().port);
   await page.evaluate(()=>{document.querySelector("#authGate").hidden=true;document.querySelectorAll(".screen.active").forEach(n=>n.classList.remove("active"));document.querySelector("#screen-synthesis").classList.add("active");crmRenderSynthesis()});
+  assert.equal(await page.evaluate(()=>window.fixtureWrites),0);
+  const model=await page.evaluate(()=>{
+    const data=crmGetLocalState(),catalog=ccQualityObservationGroups,m=CcSynthesisReadModel.build(data,catalog);
+    const uninitialized=CcSynthesisReadModel.build({...data,trainingObservationArchiveInitialized:false},catalog);
+    return {active:m.active.map(x=>x.id),archived:m.archived.map(x=>x.id),groups:m.groups.map(g=>g.title),
+      structured:m.active.find(x=>x.id==="quality:q7")?.text,pending:uninitialized.pending.length,uninitialized:uninitialized.active.length};
+  });
+  assert(!model.active.includes("quality:q4")&&!model.active.includes("quality:q5"));
+  assert.deepEqual(model.archived,["quality:q5"]);assert(model.groups.includes("Écoute et relation client"));
+  assert(model.groups.includes("Thème personnalisé"));assert.match(model.structured,/Preuve structurée/);
+  assert.equal(model.uninitialized,0);assert(model.pending>0);
+  const extra=await page.evaluate(()=>{
+    const base=crmGetLocalState(),q=base.qualityHistory[0];
+    const m=CcSynthesisReadModel.build({...base,qualityHistory:Array.from({length:6},(_,i)=>({...q,id:"p"+i})),
+      reports:[{id:"r1",date:"2026-12-23",summary:"Alice Test et Benoît Test"}]},ccQualityObservationGroups);
+    return {priority:m.groups.find(g=>g.title==="Relation client")?.topics[0].priority,
+      reports:m.active.filter(x=>x.source==="Rapport").map(x=>[x.id,x.key])};
+  });
+  assert.equal(extra.priority,"high");assert.deepEqual(extra.reports,[["rapport:r1:e1","Rapport / réunion:r1"],["rapport:r1:e2","Rapport / réunion:r1"]]);
+  assert.equal(await page.evaluate(()=>window.fixtureWrites),0);
+  assert.equal(await page.locator(".sy-history").count(),2);
+  assert.equal(await page.locator(".sy-other-action").count(),1);
   const group=page.locator('[data-sy-group="relation client"]');
   await group.waitFor();assert.equal(await group.locator(".sy-topic").count(),2);
   await group.locator("summary").first().click();
@@ -56,7 +92,7 @@ try{
   await page.locator("#synthesisColorFilter").selectOption("all");
   await page.locator("#synthesisDateFrom").fill("2026-12-23");
   await page.locator("#synthesisDateFrom").dispatchEvent("change");
-  assert.equal(await page.locator(".synthesis-card").count(),3);
+  assert.equal(await page.locator(".sy-group .synthesis-card").count(),4);
   const finalGroup=page.locator('[data-sy-group="relation client"]');
   if(!(await finalGroup.evaluate(n=>n.open)))await finalGroup.locator("summary").first().click();
   const finalTopic=finalGroup.locator(".sy-topic").first();
