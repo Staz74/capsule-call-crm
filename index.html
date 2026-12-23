@@ -827,7 +827,78 @@ function openCompletedTaskDetail(id){
  $("#modalBody").innerHTML='<div class="task-detail-meta">Terminée le '+esc(dfr(t.completedOn||""))+' · '+esc(t.completedBy||t.owner||"—")+'</div><section class="panel task-detail-section"><h3>Compte rendu</h3><div style="white-space:pre-wrap">'+esc(t.details||t.desc||"Aucun compte rendu détaillé n’a été enregistré pour cette tâche.")+'</div></section>';
  $("#modalForm").querySelector(".modalfoot").style.display="none";mode="taskDetail";$("#modalbg").classList.add("open");
 }
+
+// Les obligations quotidiennes écoute et coaching sont indépendantes.
+function dailyQualityKind(id){
+ const m=String(id||"").match(/^auto:(listen|coach):([^:]+):(\d{4}-\d{2}-\d{2}):([1-9]\d?)$/);
+ return m?{kind:m[1]==="listen"?"quality":"coaching",employeeId:m[2],day:m[3],slot:Number(m[4])}:null;
+}
+async function saveDailyQualityRecord(kind,record,taskId){
+ const ref=dailyQualityKind(taskId),task=tasks.find(t=>String(t.id)===String(taskId));
+ if(!ref||ref.kind!==kind||!task||String(task.employeeId)!==ref.employeeId||
+    String(record.date).slice(0,10)!==ref.day||String(task.due).slice(0,10)!==ref.day||
+    /annul|cancel/i.test(String(task.status||""))||record.listenType==="appointment_validation")
+   throw Error("Cette obligation ne correspond pas au compte rendu. Vérifie la date, le collaborateur et le type.");
+ const employee=employees.find(e=>String(e.id)===ref.employeeId);
+ if(!employee||employee.name!==record.employee)throw Error("Collaborateur de la tâche différent du compte rendu.");
+ record.employeeId=employee.id;
+ const key=kind==="quality"?"qualityHistory":"coachingHistory";
+ const pool=kind==="quality"?qualityHistory:coachingHistory;
+ const link=kind==="quality"?"qualityTaskId":"coachingTaskId";
+ const existing=pool.filter(r=>String(r[link]||"")===String(taskId));
+ if(existing.length>1)throw Error("Plusieurs comptes rendus sont liés à cette tâche. Une vérification est nécessaire.");
+ const prior=existing[0];
+ if(prior){
+   const ignored=new Set(["id","observedAt"]);
+   if(Object.entries(record).some(([k,v])=>!ignored.has(k)&&JSON.stringify(prior[k])!==JSON.stringify(v)))
+     throw Error("Un compte rendu existe déjà pour cette tâche. Réessaie avec son contenu ou vérifie l’historique.");
+   record=prior;
+ }else{
+   if(task.status==="Terminée")throw Error("Tâche déjà terminée. Vérifie son historique.");
+   record.id="daily:"+String(taskId);
+   pool.unshift(record);set(key,pool);
+ }
+ const same=(a,b)=>a===b||(a!==null&&b!==null&&typeof a==="object"&&typeof b==="object"&&
+   Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&
+   Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k])));
+ const flush=async (name,verify)=>{
+   if(!window.crmFlushState||!await window.crmFlushState(name))
+     throw Error("Synchronisation incomplète. Le compte rendu reste sur cet appareil ; réessaie sans modifier son contenu.");
+   if(!window.crmSupabase)throw Error("Confirmation serveur indisponible. Réessaie.");
+   const {data,error}=await window.crmSupabase.from("crm_state_secure").select("payload").eq("state_key",name).maybeSingle();
+   if(error||!Array.isArray(data?.payload)||!verify(data.payload))
+     throw Error("Confirmation serveur incomplète. Conserve ce compte rendu et réessaie.");
+ };
+ // Confirmer les preuves avant de publier le statut terminé.
+ await flush(key,rows=>rows.some(r=>String(r.id)===String(record.id)&&
+   Object.entries(record).every(([k,v])=>same(r[k],v))));
+ const old=taskHistory.filter(h=>String(h.taskId)===String(taskId));
+ if(old.length>1)throw Error("Historique ambigu. Une vérification est nécessaire.");
+ const now=new Date().toISOString(),owner=kind==="quality"?(record.evaluator||task.owner):(record.coach||task.owner);
+ if(!old.length){
+   taskHistory.unshift({id:"daily-history:"+String(taskId),taskId:task.id,title:task.title,owner,source:"Contrôle quotidien",
+     completedAt:now,completedOn:ref.day,employee:employee.name,employeeId:employee.id,
+     details:kind==="quality"?{quality:record}:{coaching:record},
+     summary:kind==="quality"?"Écoute de progression enregistrée.":"Coaching enregistré."});
+   set("taskHistory",taskHistory);
+ }else{
+   const proof=old[0].details?.[kind==="quality"?"quality":"coaching"];
+   if(!proof||String(proof.id)!==String(record.id))throw Error("Historique incompatible avec ce compte rendu.");
+ }
+ await flush("taskHistory",rows=>rows.filter(h=>String(h.taskId)===String(taskId)).length===1&&
+   rows.some(h=>String(h.taskId)===String(taskId)&&
+     String(h.details?.[kind==="quality"?"quality":"coaching"]?.id)===String(record.id)));
+ task.status="Terminée";task.completedAt=old[0]?.completedAt||now;task.completedOn=ref.day;task.completedBy=owner;
+ task.completionSourceKind="record";task.completionSourceId=record.id;
+ set("tasks",tasks);
+ await flush("tasks",rows=>rows.some(t=>String(t.id)===String(taskId)&&t.status==="Terminée"&&
+   String(t.completionSourceId)===String(record.id)));
+ renderTasks();renderTaskHistory();renderDash();
+ return record;
+}
+
 function syncControlTaskAfterRecord(taskId, kind, record){
+ if(dailyQualityKind(taskId))return;
  if(taskId===null||taskId===undefined)return;
  const task=tasks.find(x=>String(x.id)===String(taskId));
  if(!task)return;
@@ -854,6 +925,24 @@ function syncControlTaskAfterRecord(taskId, kind, record){
 }
 function openTaskAction(id){
  const t=tasks.find(x=>String(x.id)===String(id));if(!t||t.status==="Terminée")return;
+ const daily=dailyQualityKind(id);
+ if(daily){
+  if(/annul|cancel/i.test(String(t.status||"")))return;
+  const employee=employees.find(e=>String(e.id)===daily.employeeId);
+  if(!employee){toast("Collaborateur introuvable pour cette obligation.");return}
+  taskContextTaskId=t.id;taskContextEmployee=employee.name;openModal(daily.kind);
+  const form=$("#modalForm"),field=name=>form.elements.namedItem(name);
+  if(field("date"))field("date").value=daily.day;
+  const pool=daily.kind==="quality"?qualityHistory:coachingHistory;
+  const link=daily.kind==="quality"?"qualityTaskId":"coachingTaskId";
+  const prior=pool.find(r=>String(r[link]||"")===String(id));
+  if(prior){
+   for(const name of ["employee","date","evaluator","category","score","notes","coach","objective","content","result","listenType","positives","corrections","followup"])
+    if(field(name)&&prior[name]!=null)field(name).value=String(prior[name]);
+   if(field("coaching"))field("coaching").value=prior.coach==="À suivre"?"Oui":"Non";
+  }
+  return;
+ }
  taskContextTaskId=t.id;
  const title=(t.title||"").toLowerCase(),action=t.action||"";
  if(action==="quality"||title.includes("écoute qualité")||title.includes("écoutes qualité")){taskContextEmployee=(employees.find(e=>title.includes(e.name.toLowerCase()))||{}).name||"";openModal("quality");return}
@@ -1523,7 +1612,7 @@ if(type==="report"||type==="meeting"||["reportDaily","meetingMorning","meetingEv
  body=`<div class="formgrid"><div class="field"><label>Date *</label><input name="date" type="date" value="${new Date().toISOString().slice(0,10)}" required></div><div class="field"><label>Responsable / animateur</label><input name="owner" value="Administrateur"></div><div class="field full"><label>${cfg[1]} *</label><textarea name="summary" rows="3" required placeholder="${cfg[1]}…"></textarea></div><div class="field"><label>Priorité</label><select name="priority"><option>Normale</option><option>Haute</option><option>Basse</option></select></div><div class="field full"><label>Problèmes abordés</label><textarea name="issues" rows="2" placeholder="Problèmes, difficultés ou points de vigilance…"></textarea></div><div class="field full"><label>Actions à mettre en place</label><textarea name="actions" rows="3" placeholder="Action — responsable — échéance…"></textarea></div><div class="field full"><label>Décisions / suivi complémentaire</label><textarea name="decisions" rows="2"></textarea></div></div>`;
 }
 $("#modalTitle").textContent=title;$("#modalBody").innerHTML=body;$("#modalbg").classList.add("open")}
-function closeModal(){delete $("#modalbg").dataset.uiSize;$("#modalbg").classList.remove("open");$("#modalForm").querySelector(".modalfoot").style.display="";$("#modalForm").reset();mode=null;taskContextEmployee="";taskContextTaskId=null}
+function closeModal(force=false){if($("#modalForm").dataset.dailySaving==="true"&&force!==true)return;delete $("#modalbg").dataset.uiSize;$("#modalbg").classList.remove("open");$("#modalForm").querySelector(".modalfoot").style.display="";$("#modalForm").reset();mode=null;taskContextEmployee="";taskContextTaskId=null}
 function renderReports(){let all=[...reports,...meetings].sort((a,b)=>b.id-a.id);$("#reportsHistory").innerHTML=all.length?`<div class="tablewrap"><table><thead><tr><th>TYPE</th><th>DATE</th><th>RESPONSABLE</th><th>RÉSUMÉ</th><th>PRIORITÉ</th></tr></thead><tbody>${all.map(r=>`<tr><td>${esc(r.kind)}</td><td>${dfr(r.date)}</td><td>${esc(r.owner||"—")}</td><td>${esc((r.summary||r.positive||"—").slice(0,110))}</td><td>${pill(r.priority||"Normale")}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty"><b>Aucun rapport enregistré</b>Les comptes rendus apparaîtront ici après validation.</div>`}
 function docFileKind(name){
  const extension=String(name||"").toLowerCase().split(".").pop();
@@ -1572,11 +1661,14 @@ if(autonomy){void validateEmployeeAutonomy(autonomy.dataset.validateAutonomy,aut
 let od=e.target.closest("[data-onboard-detail]");if(od){renderOnboardingDetail(od.dataset.onboardDetail)}let ot=e.target.closest("[data-open-onboard-step]");if(ot){let p=ot.dataset.openOnboardStep.split(":");let cur=document.querySelector("#onboardingDetail .onboard-step-tile.selected");renderOnboardingDetail(p[0],cur&&cur.dataset.openOnboardStep===ot.dataset.openOnboardStep?null:p[1])}let oc=e.target.closest("[data-close-onboard-step]");if(oc){let currentEmp=document.querySelector("#onboardingDetail [data-open-onboard-step]");if(currentEmp){renderOnboardingDetail(currentEmp.dataset.openOnboardStep.split(":")[0],null)}}let st=e.target.closest("[data-step]");if(st){let emp=employees.find(x=>x.id===+st.dataset.step);if(emp.progress>=89){toast("Étapes terminées. La validation d’autonomie doit être effectuée par un responsable.");emp.step="Autonomie à valider"}else{emp.progress=Math.min(89,emp.progress+11);emp.step=steps[Math.min(7,Math.floor(emp.progress/11))];toast("Progression modifiée dans la maquette.")}set("employees",employees);renderOnboarding();renderDash()}let pr=e.target.closest("[data-profile]");if(pr){openEmployeeProfile(+pr.dataset.profile)}});
 document.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target.matches("[data-task-open]")){e.preventDefault();openTaskAction(e.target.dataset.taskOpen)}else if((e.key==="Enter"||e.key===" ")&&e.target.matches("[data-task-history-open]")){e.preventDefault();openTaskHistoryDetail(e.target.dataset.taskHistoryOpen)}else if((e.key==="Enter"||e.key===" ")&&e.target.matches("[data-task-detail-task]")){e.preventDefault();openCompletedTaskDetail(e.target.dataset.taskDetailTask)}});
 $("#closeModal").onclick=closeModal;$("#cancel").onclick=closeModal;
-function saveModalForm(){
+async function saveModalForm(){
 
  const form=$("#modalForm");
+ if(form.dataset.dailySaving==="true")return;
  if(!form.reportValidity())return;
  const v=Object.fromEntries(new FormData(form).entries()), currentMode=mode;
+ const dailySaving=["quality","coaching"].includes(currentMode)&&!!dailyQualityKind(taskContextTaskId);
+ if(dailySaving){form.dataset.dailySaving="true";form.querySelector('[type="submit"]').disabled=true}
  try{
   if(currentMode==="candidate"){
    const lastName=String(v.lastName||"").trim(),firstName=String(v.firstName||"").trim();
@@ -1607,12 +1699,14 @@ function saveModalForm(){
    if(!Number.isFinite(score)||score<0||score>100){toast("Le score doit être compris entre 0 et 100.");return}
    const matchedEmployee=employees.find(e=>e.name===v.employee),record={id:Date.now(),date:v.date||new Date().toISOString().slice(0,10),observedAt:new Date().toISOString(),employee:v.employee,employeeId:matchedEmployee?.id||null,listenType:v.listenType==="appointment_validation"?"appointment_validation":"progression",category:v.category||"Autre",score,coach:v.coaching==="Oui"?"À suivre":"Effectué",evaluator:v.evaluator||"Administrateur",notes:String(v.notes||"").trim(),positives:String(v.positives||"").trim(),corrections:String(v.corrections||"").trim(),followup:String(v.followup||"").trim()};
    if(taskContextTaskId!==null&&String(taskContextTaskId).startsWith("auto:listen:"))record.qualityTaskId=String(taskContextTaskId);
-   qualityHistory.unshift(record);
-   set("qualityHistory",qualityHistory);
-   // Quality observations remain in their history; the simplified training flow creates no quests.
+   if(dailyQualityKind(taskContextTaskId)){
+     Object.assign(record,await saveDailyQualityRecord("quality",record,taskContextTaskId));
+   }else{
+     qualityHistory.unshift(record);set("qualityHistory",qualityHistory);
+     ensureMandatoryTasks();renderTasks();renderDash();
+     if(taskContextTaskId!==null)syncControlTaskAfterRecord(taskContextTaskId,"quality",record);
+   }
    renderQualityModule();renderCoachingModule();if(currentProfileId)renderProfile(currentProfileId,currentProfileTab);
-   ensureMandatoryTasks();renderTasks();renderDash();
-   if(taskContextTaskId!==null)syncControlTaskAfterRecord(taskContextTaskId,"quality",record);
    toast("Écoute qualité enregistrée dans l’historique.");
    if(v.transmitToMyriam==="on"){
     if(typeof window.ccTransmitQualityListen==="function")window.ccTransmitQualityListen(record,v.recording).then(()=>toast("Compte rendu transmis à Myriam.")).catch(err=>toast("Écoute enregistrée; transmission non effectuée : "+(err?.message||"erreur inconnue")));
@@ -1624,11 +1718,14 @@ function saveModalForm(){
    if(v.createEffectivenessFollowup==="on"&&!/^\d{4}-\d{2}-\d{2}$/.test(String(v.followupDate||""))){toast("Choisis la date de vérification ultérieure.");return}
    const record={id:Date.now(),date:v.date||new Date().toISOString().slice(0,10),employee:v.employee,coach:v.coach||"Chef de plateau",category:v.category||"Autre",objective:String(v.objective).trim(),content:String(v.content||"").trim(),result:String(v.result||"").trim()};
    if(taskContextTaskId!==null&&String(taskContextTaskId).startsWith("auto:coach:"))record.coachingTaskId=String(taskContextTaskId);
-   coachingHistory.unshift(record);
-   set("coachingHistory",coachingHistory);
+   if(dailyQualityKind(taskContextTaskId)){
+     Object.assign(record,await saveDailyQualityRecord("coaching",record,taskContextTaskId));
+   }else{
+     coachingHistory.unshift(record);set("coachingHistory",coachingHistory);
+     ensureMandatoryTasks();renderTasks();renderDash();
+     if(taskContextTaskId!==null)syncControlTaskAfterRecord(taskContextTaskId,"coaching",record);
+   }
    renderCoachingModule();if(currentProfileId)renderProfile(currentProfileId,currentProfileTab);
-   ensureMandatoryTasks();renderTasks();renderDash();
-   if(taskContextTaskId!==null)syncControlTaskAfterRecord(taskContextTaskId,"coaching",record);
    toast("Coaching enregistré dans l’historique.");
    if(v.createEffectivenessFollowup==="on"){
     if(typeof window.ccCreateCoachingFollowup==="function")window.ccCreateCoachingFollowup(record,v.followupDate).then(()=>toast("Vérification ultérieure ajoutée aux tâches.")).catch(err=>toast("Coaching enregistré; suivi non planifié : "+(err?.message||"erreur inconnue")));
@@ -1646,8 +1743,9 @@ function saveModalForm(){
       if(completedTaskId!==null)finishTask(completedTaskId,{date:v.date,owner:v.owner,summary:(v.summary||"Compte rendu enregistré")+(v.actions?" · Actions : "+v.actions:"")},"Compte rendu enregistré");
       set("tasks",tasks);renderTasks();renderDash();
   }
-  closeModal();
+  closeModal(true);
  }catch(err){console.error("Capsule Call — erreur sauvegarde formulaire",err);toast("Échec de l’enregistrement : "+(err?.message||"erreur inconnue"))}
+ finally{if(dailySaving){delete form.dataset.dailySaving;form.querySelector('[type="submit"]').disabled=false}}
 }
 function ensureQualityListenFields(){const form=$("#modalForm"),category=form?.querySelector('[name="category"]'),employee=form?.querySelector('[name="employee"]');if(!category||!employee||form.dataset.qualityDetailsAdded)return;form.dataset.qualityDetailsAdded="true";const fields=document.createElement("div");fields.className="formgrid";fields.dataset.qualityDetailsAdded="true";fields.innerHTML='<div class="field full"><label>Type d’écoute</label><select name="listenType"><option value="progression" selected>Écoute de progression</option><option value="appointment_validation">Validation d’un rendez-vous</option></select><small>Seules les écoutes de progression alimentent les objectifs d’écoute et de coaching.</small></div><div class="field full"><label>Points positifs</label><textarea name="positives" rows="2" placeholder="Ce qui a bien été fait"></textarea></div><div class="field full"><label>Corrections apportées</label><textarea name="corrections" rows="2" placeholder="Conseils, exercices ou corrections transmis"></textarea></div><div class="field full"><label>Actions de suivi</label><textarea name="followup" rows="2" placeholder="Ce qui reste à vérifier lors d’une prochaine écoute"></textarea></div>';category.closest(".field")?.insertAdjacentElement("afterend",fields)}
 const qualityFormObserver=new MutationObserver(ensureQualityListenFields);qualityFormObserver.observe($("#modalForm"),{childList:true,subtree:true});ensureQualityListenFields();

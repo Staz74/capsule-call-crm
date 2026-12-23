@@ -65,3 +65,9 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/capsule_test
         run: bash tests/run-task-postgrest.sh
+      - name: Test daily coaching forms in Chromium
+        run: |
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/coaching-browser" playwright@1.55.0
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/coaching-browser/node_modules/playwright/index.mjs"
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
+          node tests/task-coaching-browser.mjs

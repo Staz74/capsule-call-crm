@@ -2601,49 +2601,6 @@ function setupTaskBoardEnhancements() {
       });
       board.querySelectorAll(".task-progress-btn").forEach(button=>button.remove());
     };
-    if(typeof window.syncControlTaskAfterRecord==="function"&&!window.ccDailyTaskCompletionWrapped){
-      const recordTask=window.syncControlTaskAfterRecord;
-      window.syncControlTaskAfterRecord=function(taskId,kind,record){
-        const state=window.crmGetLocalState?.(),tasks=state?.tasks||[];
-        const task=tasks.find(item=>String(item.id)===String(taskId));
-        const taskIdParts=String(taskId).split(":");
-        const sessionId=taskIdParts.length===5&&taskIdParts[0]==="auto"&&taskIdParts[1]==="listen";
-        if(!task||!sessionId)return recordTask.apply(this,arguments);
-        const today=taskBoardDate(),now=new Date().toISOString();
-        if(kind==="quality"){
-          const employee=(state.employees||[]).find(item=>String(item.id)===String(task.employeeId));
-          task.action="coaching";task.status="À faire";task.assignedRole="chef_plateau";
-          task.title="Coaching · "+String(record?.employee||employee?.name||task.employee||"Collaborateur");
-          task.desc="Écoute enregistrée · coaching à effectuer aujourd’hui.";
-          task.listenCompletedAt=now;task.completedOn="";task.completedAt="";task.completedBy="";
-          const history=state.taskHistory||[];
-          for(let i=history.length-1;i>=0;i--)if(String(history[i].taskId)===String(taskId))history.splice(i,1);
-          localStorage.setItem("capsule_tasks",JSON.stringify(tasks));
-          if(Array.isArray(history))localStorage.setItem("capsule_taskHistory",JSON.stringify(history));
-          window.renderTasks?.();window.renderTaskHistory?.();window.renderDash?.();
-          return;
-        }
-        if(kind==="coaching"){
-          const employee=(state.employees||[]).find(item=>String(item.id)===String(task.employeeId));
-          const qualityRecord=(state.qualityHistory||[]).find(item=>item.employee===record?.employee&&String(item.date||"").slice(0,10)===String(record?.date||today).slice(0,10));
-          task.action="coaching";task.status="Terminée";task.assignedRole="chef_plateau";
-          task.completedAt=now;task.completedOn=today;task.completedBy=String(record?.coach||record?.owner||"Chef de plateau");
-          task.title="Séance terminée · "+String(record?.employee||employee?.name||task.employee||"Collaborateur");
-          task.summary="Écoute et coaching enregistrés.";task.completionType="session";
-          const history=state.taskHistory||[];
-          let entry=history.find(item=>String(item.taskId)===String(taskId));
-          const payload={quality:qualityRecord||null,coaching:record||null};
-          if(!entry){entry={id:Date.now(),taskId:task.id,title:task.title,owner:task.completedBy,source:"Écoute & Coaching",completedAt:now,completedOn:today,details:payload,summary:task.summary};history.unshift(entry)}
-          else{entry.title=task.title;entry.owner=task.completedBy;entry.source="Écoute & Coaching";entry.completedAt=now;entry.completedOn=today;entry.details=payload;entry.summary=task.summary}
-          localStorage.setItem("capsule_tasks",JSON.stringify(tasks));
-          localStorage.setItem("capsule_taskHistory",JSON.stringify(history));
-          window.renderTasks?.();window.renderTaskHistory?.();window.renderDash?.();
-          return;
-        }
-        return recordTask.apply(this,arguments);
-      };
-      window.ccDailyTaskCompletionWrapped=true;
-    }
     if(typeof window.renderTasks==="function"&&!window.ccTaskRenderWrapped){
       const render=window.renderTasks;
       window.renderTasks=function(...args){const result=render.apply(this,args);window.setTimeout(paint,0);return result};
