@@ -771,9 +771,12 @@ function taskDateKey(date=new Date()){
  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 function finishTask(taskId, details={}, sourceLabel="Action enregistrée"){
- if(taskId===null||taskId===undefined)return;
- const idx=tasks.findIndex(x=>String(x.id)===String(taskId));if(idx<0)return;
- const task=tasks[idx];if(task.status==="Terminée")return;
+ if(taskId===null||taskId===undefined)return false;
+ const idx=tasks.findIndex(x=>String(x.id)===String(taskId));if(idx<0)throw Error("Tâche introuvable.");
+ const task=tasks[idx];if(/annul|cancel/i.test(String(task.status||"")))throw Error("Cette tâche a été annulée.");
+ if(task.status==="Terminée")return false;
+ if(task.employeeId!=null&&!employees.some(e=>String(e.id)===String(task.employeeId)))
+   throw Error("Le collaborateur de cette tâche n’est plus actif.");
  const now=new Date(),completedAt=now.toISOString(),completedOn=taskDateKey(now),owner=String(details.owner||task.owner||"Non attribuée").trim();
  const hint=String(details.employee||task.employee||owner).trim().toLocaleLowerCase("fr");
  const related=employees.find(e=>e.name&&String(e.name).trim().toLocaleLowerCase("fr")===hint)||employees.find(e=>e.name&&String(task.title||"").toLocaleLowerCase("fr").includes(String(e.name).toLocaleLowerCase("fr")));
@@ -781,6 +784,7 @@ function finishTask(taskId, details={}, sourceLabel="Action enregistrée"){
  const entry={id:Date.now(),taskId:task.id,title:task.title,owner,source:task.source||"Manuelle",completedAt,completedOn,details,summary:details.summary||details.result||details.notes||sourceLabel,...(related?{employee:related.name,employeeId:related.id}:details.employee?{employee:details.employee}:{})};
  taskHistory.unshift(entry);set("tasks",tasks);set("taskHistory",taskHistory);
  renderTasks();renderTaskHistory();renderDash();
+ return true;
 }
 function renderTaskHistory(){
  const host=$("#taskHistoryList"); if(!host)return;
@@ -844,6 +848,12 @@ async function saveDailyQualityRecord(kind,record,taskId){
    throw Error("Cette obligation ne correspond pas au compte rendu. Vérifie la date, le collaborateur et le type.");
  const employee=employees.find(e=>String(e.id)===ref.employeeId);
  if(!employee||employee.name!==record.employee)throw Error("Collaborateur de la tâche différent du compte rendu.");
+ if(!window.crmSupabase)throw Error("Confirmation serveur indisponible.");
+ const preflight=await window.crmSupabase.from("crm_state_secure").select("payload").eq("state_key","tasks").maybeSingle();
+ const serverTask=preflight.data?.payload?.find?.(t=>String(t.id)===String(taskId));
+ if(preflight.error||!serverTask||/annul|cancel/i.test(String(serverTask.status||""))||
+    String(serverTask.employeeId)!==ref.employeeId)
+   throw Error("Tâche absente, annulée ou modifiée. Vérifie son état avant de continuer.");
  record.employeeId=employee.id;
  const key=kind==="quality"?"qualityHistory":"coachingHistory";
  const pool=kind==="quality"?qualityHistory:coachingHistory;
@@ -1634,7 +1644,7 @@ if(type==="report"||type==="meeting"||["reportDaily","meetingMorning","meetingEv
  body=`<div class="formgrid"><div class="field"><label>Date *</label><input name="date" type="date" value="${new Date().toISOString().slice(0,10)}" required></div><div class="field"><label>Responsable / animateur</label><input name="owner" value="Administrateur"></div><div class="field full"><label>${cfg[1]} *</label><textarea name="summary" rows="3" required placeholder="${cfg[1]}…"></textarea></div><div class="field"><label>Priorité</label><select name="priority"><option>Normale</option><option>Haute</option><option>Basse</option></select></div><div class="field full"><label>Problèmes abordés</label><textarea name="issues" rows="2" placeholder="Problèmes, difficultés ou points de vigilance…"></textarea></div><div class="field full"><label>Actions à mettre en place</label><textarea name="actions" rows="3" placeholder="Action — responsable — échéance…"></textarea></div><div class="field full"><label>Décisions / suivi complémentaire</label><textarea name="decisions" rows="2"></textarea></div></div>`;
 }
 $("#modalTitle").textContent=title;$("#modalBody").innerHTML=body;$("#modalbg").classList.add("open")}
-function closeModal(force=false){if($("#modalForm").dataset.dailySaving==="true"&&force!==true)return;delete $("#modalbg").dataset.uiSize;$("#modalbg").classList.remove("open");$("#modalForm").querySelector(".modalfoot").style.display="";$("#modalForm").reset();mode=null;taskContextEmployee="";taskContextTaskId=null}
+function closeModal(force=false){if($("#modalForm")._ccPendingSave||($("#modalForm").dataset.dailySaving==="true"&&force!==true)){toast("Enregistrement à confirmer. Réessaie avant de fermer.");return}delete $("#modalbg").dataset.uiSize;$("#modalbg").classList.remove("open");$("#modalForm").querySelector(".modalfoot").style.display="";$("#modalForm").reset();mode=null;taskContextEmployee="";taskContextTaskId=null}
 function renderReports(){let all=[...reports,...meetings].sort((a,b)=>b.id-a.id);$("#reportsHistory").innerHTML=all.length?`<div class="tablewrap"><table><thead><tr><th>TYPE</th><th>DATE</th><th>RESPONSABLE</th><th>RÉSUMÉ</th><th>PRIORITÉ</th></tr></thead><tbody>${all.map(r=>`<tr><td>${esc(r.kind)}</td><td>${dfr(r.date)}</td><td>${esc(r.owner||"—")}</td><td>${esc((r.summary||r.positive||"—").slice(0,110))}</td><td>${pill(r.priority||"Normale")}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty"><b>Aucun rapport enregistré</b>Les comptes rendus apparaîtront ici après validation.</div>`}
 function docFileKind(name){
  const extension=String(name||"").toLowerCase().split(".").pop();
@@ -1683,15 +1693,88 @@ if(autonomy){void validateEmployeeAutonomy(autonomy.dataset.validateAutonomy,aut
 let od=e.target.closest("[data-onboard-detail]");if(od){renderOnboardingDetail(od.dataset.onboardDetail)}let ot=e.target.closest("[data-open-onboard-step]");if(ot){let p=ot.dataset.openOnboardStep.split(":");let cur=document.querySelector("#onboardingDetail .onboard-step-tile.selected");renderOnboardingDetail(p[0],cur&&cur.dataset.openOnboardStep===ot.dataset.openOnboardStep?null:p[1])}let oc=e.target.closest("[data-close-onboard-step]");if(oc){let currentEmp=document.querySelector("#onboardingDetail [data-open-onboard-step]");if(currentEmp){renderOnboardingDetail(currentEmp.dataset.openOnboardStep.split(":")[0],null)}}let st=e.target.closest("[data-step]");if(st){let emp=employees.find(x=>x.id===+st.dataset.step);if(emp.progress>=89){toast("Étapes terminées. La validation d’autonomie doit être effectuée par un responsable.");emp.step="Autonomie à valider"}else{emp.progress=Math.min(89,emp.progress+11);emp.step=steps[Math.min(7,Math.floor(emp.progress/11))];toast("Progression modifiée dans la maquette.")}set("employees",employees);renderOnboarding();renderDash()}let pr=e.target.closest("[data-profile]");if(pr){openEmployeeProfile(+pr.dataset.profile)}});
 document.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target.matches("[data-task-open]")){e.preventDefault();openTaskAction(e.target.dataset.taskOpen)}else if((e.key==="Enter"||e.key===" ")&&e.target.matches("[data-task-history-open]")){e.preventDefault();openTaskHistoryDetail(e.target.dataset.taskHistoryOpen)}else if((e.key==="Enter"||e.key===" ")&&e.target.matches("[data-task-detail-task]")){e.preventDefault();openCompletedTaskDetail(e.target.dataset.taskDetailTask)}});
 $("#closeModal").onclick=closeModal;$("#cancel").onclick=closeModal;
+function sameTaskFormValue(a,b){
+ return a===b||(a!==null&&b!==null&&typeof a==="object"&&typeof b==="object"&&
+   Array.isArray(a)===Array.isArray(b)&&(!Array.isArray(a)||a.length===b.length)&&
+   Object.keys(a).every(k=>Object.hasOwn(b,k)&&sameTaskFormValue(a[k],b[k])));
+}
+async function confirmTaskFormState(checks){
+ for(const [key,expected] of checks){
+  if(!window.crmFlushState||!await window.crmFlushState(key)||!window.crmSupabase)
+   throw Error("Synchronisation à confirmer. Garde ce formulaire ouvert et réessaie.");
+  const {data,error}=await window.crmSupabase.from("crm_state_secure").select("payload").eq("state_key",key).maybeSingle();
+  if(error||!Array.isArray(data?.payload)||!data.payload.some(row=>sameTaskFormValue(row,expected)))
+   throw Error("Compte rendu non confirmé par le serveur. Réessaie sans modifier la saisie.");
+ }
+}
+window.ccConfirmTaskFormState=confirmTaskFormState;
+window.ccAssociateDailyQualityRecord=async (taskId,recordId)=>{
+ await verifyTaskFormTarget(taskId);
+ const ref=dailyQualityKind(taskId),task=tasks.find(t=>String(t.id)===String(taskId));
+ const record=qualityHistory.find(r=>String(r.id)===String(recordId));
+ if(!ref||ref.kind!=="quality"||!record||record.listenType!=="progression"||
+    String(record.date).slice(0,10)!==ref.day||
+    (record.qualityTaskId&&String(record.qualityTaskId)!==String(taskId)))
+  throw Error("Cette écoute ne peut pas être associée à la tâche.");
+ const matches=employees.filter(e=>record.employeeId!=null?String(e.id)===String(record.employeeId):e.name===record.employee);
+ if(matches.length!==1||String(matches[0].id)!==ref.employeeId)throw Error("Collaborateur ambigu ou différent.");
+ record.employeeId=matches[0].id;record.qualityTaskId=String(taskId);
+ task.qualityObservationIds=[...new Set([...(task.qualityObservationIds||[]),String(record.id)])];
+ set("qualityHistory",qualityHistory);set("tasks",tasks);
+ await confirmTaskFormState([["qualityHistory",record],["tasks",task]]);
+};
+window.ccFinishDailyQualityTask=async (taskId,recordId)=>{
+ const record=qualityHistory.find(r=>String(r.id)===String(recordId)&&String(r.qualityTaskId)===String(taskId));
+ if(!record||record.listenType==="appointment_validation")throw Error("Écoute de progression manquante.");
+ return await saveDailyQualityRecord("quality",record,taskId);
+};
+function assertTaskFormTarget(id){
+ if(id==null)return;
+ const t=tasks.find(x=>String(x.id)===String(id));
+ if(!t||/annul|cancel/i.test(String(t.status||""))||t.status==="Terminée")
+  throw Error("Cette tâche a été annulée, terminée ou supprimée.");
+ if(t.employeeId!=null&&!employees.some(e=>String(e.id)===String(t.employeeId)))
+  throw Error("Le collaborateur de cette tâche n’est plus actif.");
+}
+async function verifyTaskFormTarget(id){
+ assertTaskFormTarget(id);
+ if(!window.crmFlushState||!await window.crmFlushState("tasks")||!window.crmSupabase)
+  throw Error("État de la tâche non confirmé.");
+ const {data,error}=await window.crmSupabase.from("crm_state_secure").select("payload").eq("state_key","tasks").maybeSingle();
+ const row=data?.payload?.find?.(t=>String(t.id)===String(id));
+ if(error||!row||/annul|cancel|termin/i.test(String(row.status||"")))
+  throw Error("Cette tâche a été annulée, terminée ou supprimée sur le serveur.");
+ const local=tasks.find(t=>String(t.id)===String(id));
+ if(local?.employeeId!=null&&String(row.employeeId)!==String(local.employeeId))
+  throw Error("Le collaborateur de cette tâche a changé.");
+}
+const originalOpenTaskModal=openModal;
+openModal=function(type){
+ if($("#modalForm")._ccPendingSave||$("#modalForm").dataset.dailySaving==="true"){toast("Confirme d’abord l’enregistrement en cours.");throw Error("Enregistrement en attente.");}
+ const result=originalOpenTaskModal(type);
+ ensureQualityListenFields();
+ return result;
+};
 async function saveModalForm(){
 
  const form=$("#modalForm");
  if(form.dataset.dailySaving==="true")return;
  if(!form.reportValidity())return;
  const v=Object.fromEntries(new FormData(form).entries()), currentMode=mode;
- const dailySaving=["quality","coaching"].includes(currentMode)&&!!dailyQualityKind(taskContextTaskId);
+ const dailySaving=["quality","coaching","taskComplete","task","reportDaily","meetingMorning","meetingEvening","meetingTraining","meetingUrgent","report","meeting"].includes(currentMode);
  if(dailySaving){form.dataset.dailySaving="true";form.querySelector('[type="submit"]').disabled=true}
  try{
+  const fingerprint=JSON.stringify(v),checks=[],after=[];
+  const track=(key,row)=>{if(row)checks.push([key,structuredClone(row)])};
+  if(form._ccPendingSave){
+   if(form._ccPendingSave.fingerprint!==fingerprint)throw Error("Rétablis la saisie initiale avant de réessayer.");
+   const pending=form._ccPendingSave;
+   await confirmTaskFormState(pending.checks);
+   delete form._ccPendingSave;
+   pending.after.forEach(fn=>fn());toast("Enregistrement confirmé.");closeModal(true);return;
+  }
+  if(currentMode==="taskComplete"&&taskContextTaskId==null)throw Error("Tâche introuvable.");
+  if(dailySaving&&taskContextTaskId!=null&&!dailyQualityKind(taskContextTaskId))await verifyTaskFormTarget(taskContextTaskId);
   if(currentMode==="candidate"){
    const lastName=String(v.lastName||"").trim(),firstName=String(v.firstName||"").trim();
    if(!lastName||!firstName||!v.plannedDate||!v.email||!v.phone||!v.discordJoined){toast("Renseigne les champs obligatoires du candidat.");return}
@@ -1709,14 +1792,14 @@ async function saveModalForm(){
   }
   if(currentMode==="taskComplete"){
    finishTask(taskContextTaskId,{date:v.date,owner:v.owner,summary:v.summary},"Tâche réalisée");
-   toast("Tâche enregistrée dans l’historique.");
   }
   if(currentMode==="task"){
-   tasks.unshift({id:Date.now()*1000+Math.floor(Math.random()*1000),title:v.title,desc:v.desc,owner:v.owner||"Non attribuée",due:v.due,status:"À faire",priority:v.priority,source:v.source});
-   set("tasks",tasks);renderTasks();renderDash();toast("Tâche ajoutée.");
+   const added={id:Date.now()*1000+Math.floor(Math.random()*1000),title:v.title,desc:v.desc,owner:v.owner||"Non attribuée",due:v.due,status:"À faire",priority:v.priority,source:v.source};
+   tasks.unshift(added);set("tasks",tasks);track("tasks",added);renderTasks();renderDash();
   }
   if(currentMode==="quality"){
    if(!v.employee){toast("Sélectionne un collaborateur.");return}
+   if(!["progression","appointment_validation"].includes(v.listenType))throw Error("Le type d’écoute doit être renseigné.");
    const score=Number(v.score);
    if(!Number.isFinite(score)||score<0||score>100){toast("Le score doit être compris entre 0 et 100.");return}
    const matchedEmployee=employees.find(e=>e.name===v.employee),record={id:Date.now(),date:v.date||new Date().toISOString().slice(0,10),observedAt:new Date().toISOString(),employee:v.employee,employeeId:matchedEmployee?.id||null,listenType:v.listenType==="appointment_validation"?"appointment_validation":"progression",category:v.category||"Autre",score,coach:v.coaching==="Oui"?"À suivre":"Effectué",evaluator:v.evaluator||"Administrateur",notes:String(v.notes||"").trim(),positives:String(v.positives||"").trim(),corrections:String(v.corrections||"").trim(),followup:String(v.followup||"").trim()};
@@ -1724,15 +1807,16 @@ async function saveModalForm(){
    if(dailyQualityKind(taskContextTaskId)){
      Object.assign(record,await saveDailyQualityRecord("quality",record,taskContextTaskId));
    }else{
-     qualityHistory.unshift(record);set("qualityHistory",qualityHistory);
+     qualityHistory.unshift(record);set("qualityHistory",qualityHistory);track("qualityHistory",record);
      ensureMandatoryTasks();renderTasks();renderDash();
      if(taskContextTaskId!==null)syncControlTaskAfterRecord(taskContextTaskId,"quality",record);
    }
    renderQualityModule();renderCoachingModule();if(currentProfileId)renderProfile(currentProfileId,currentProfileTab);
-   toast("Écoute qualité enregistrée dans l’historique.");
    if(v.transmitToMyriam==="on"){
+    after.push(()=>{
     if(typeof window.ccTransmitQualityListen==="function")window.ccTransmitQualityListen(record,v.recording).then(()=>toast("Compte rendu transmis à Myriam.")).catch(err=>toast("Écoute enregistrée; transmission non effectuée : "+(err?.message||"erreur inconnue")));
     else toast("Écoute enregistrée; le gestionnaire de tâches n’est pas disponible pour la transmission.");
+    });
    }
   }
   if(currentMode==="coaching"){
@@ -1743,33 +1827,62 @@ async function saveModalForm(){
    if(dailyQualityKind(taskContextTaskId)){
      Object.assign(record,await saveDailyQualityRecord("coaching",record,taskContextTaskId));
    }else{
-     coachingHistory.unshift(record);set("coachingHistory",coachingHistory);
+     coachingHistory.unshift(record);set("coachingHistory",coachingHistory);track("coachingHistory",record);
      ensureMandatoryTasks();renderTasks();renderDash();
      if(taskContextTaskId!==null)syncControlTaskAfterRecord(taskContextTaskId,"coaching",record);
    }
    renderCoachingModule();if(currentProfileId)renderProfile(currentProfileId,currentProfileTab);
-   toast("Coaching enregistré dans l’historique.");
    if(v.createEffectivenessFollowup==="on"){
+    after.push(()=>{
     if(typeof window.ccCreateCoachingFollowup==="function")window.ccCreateCoachingFollowup(record,v.followupDate).then(()=>toast("Vérification ultérieure ajoutée aux tâches.")).catch(err=>toast("Coaching enregistré; suivi non planifié : "+(err?.message||"erreur inconnue")));
     else toast("Coaching enregistré; le gestionnaire de tâches n’est pas disponible.");
+    });
    }
   }
   if(["reportDaily","meetingMorning","meetingEvening","meetingTraining","meetingUrgent","report","meeting"].includes(currentMode)){
    const labels={reportDaily:"Rapport journalier",report:"Rapport journalier",meetingMorning:"Réunion du matin",meetingEvening:"Réunion du soir",meetingTraining:"Réunion formation",meetingUrgent:"Réunion urgence",meeting:"Réunion"};
-   reports.unshift({...v,id:Date.now(),kind:labels[currentMode],summary:v.summary||"",owner:v.owner||"Administrateur"});
+   const report={...v,id:Date.now(),kind:labels[currentMode],summary:v.summary||"",owner:v.owner||"Administrateur"};
+   reports.unshift(report);track("reports",report);
    set("reports",reports);renderReports();
    const keyMap={reportDaily:"dailyReport",report:"dailyReport",meetingMorning:"morning",meetingEvening:"evening",meetingTraining:"trainingMeeting",meetingUrgent:"urgentMeeting",meeting:null};
    const key=keyMap[currentMode],generatedTaskId=key?"auto:"+key+":"+v.date:null;
-      toast("Compte rendu enregistré dans l’historique.");
       const completedTaskId=taskContextTaskId!==null?taskContextTaskId:generatedTaskId;
-      if(completedTaskId!==null)finishTask(completedTaskId,{date:v.date,owner:v.owner,summary:(v.summary||"Compte rendu enregistré")+(v.actions?" · Actions : "+v.actions:"")},"Compte rendu enregistré");
+      if(completedTaskId!==null&&tasks.some(t=>String(t.id)===String(completedTaskId)))finishTask(completedTaskId,{date:v.date,owner:v.owner,summary:(v.summary||"Compte rendu enregistré")+(v.actions?" · Actions : "+v.actions:"")},"Compte rendu enregistré");
+      if(completedTaskId!==null&&taskContextTaskId==null){
+       const task=tasks.find(t=>String(t.id)===String(completedTaskId)),history=taskHistory.find(h=>String(h.taskId)===String(completedTaskId));
+       if(task)track("tasks",task);if(history)track("taskHistory",history);
+      }
       set("tasks",tasks);renderTasks();renderDash();
+  }
+  if(dailySaving){
+   if(taskContextTaskId!=null&&!dailyQualityKind(taskContextTaskId)){
+    const task=tasks.find(t=>String(t.id)===String(taskContextTaskId));
+    const history=taskHistory.find(h=>String(h.taskId)===String(taskContextTaskId));
+    if(task)track("tasks",task);
+    if(history)track("taskHistory",history);
+   }
+   if(["quality","coaching"].includes(currentMode)&&dailyQualityKind(taskContextTaskId)){
+    after.forEach(fn=>fn());
+   }else{
+    form._ccPendingSave={fingerprint,checks,after};
+    await confirmTaskFormState(checks);
+    delete form._ccPendingSave;after.forEach(fn=>fn());
+   }
+   toast("Enregistrement confirmé.");
   }
   closeModal(true);
  }catch(err){console.error("Capsule Call — erreur sauvegarde formulaire",err);toast("Échec de l’enregistrement : "+(err?.message||"erreur inconnue"))}
  finally{if(dailySaving){delete form.dataset.dailySaving;form.querySelector('[type="submit"]').disabled=false}}
 }
-function ensureQualityListenFields(){const form=$("#modalForm"),category=form?.querySelector('[name="category"]'),employee=form?.querySelector('[name="employee"]');if(!category||!employee||form.dataset.qualityDetailsAdded)return;form.dataset.qualityDetailsAdded="true";const fields=document.createElement("div");fields.className="formgrid";fields.dataset.qualityDetailsAdded="true";fields.innerHTML='<div class="field full"><label>Type d’écoute</label><select name="listenType"><option value="progression" selected>Écoute de progression</option><option value="appointment_validation">Validation d’un rendez-vous</option></select><small>Seules les écoutes de progression alimentent les objectifs d’écoute et de coaching.</small></div><div class="field full"><label>Points positifs</label><textarea name="positives" rows="2" placeholder="Ce qui a bien été fait"></textarea></div><div class="field full"><label>Corrections apportées</label><textarea name="corrections" rows="2" placeholder="Conseils, exercices ou corrections transmis"></textarea></div><div class="field full"><label>Actions de suivi</label><textarea name="followup" rows="2" placeholder="Ce qui reste à vérifier lors d’une prochaine écoute"></textarea></div>';category.closest(".field")?.insertAdjacentElement("afterend",fields)}
+function ensureQualityListenFields(){
+ const form=$("#modalForm");
+ if(mode!=="quality"||!form?.querySelector('[name="employee"]'))return;
+ const category=form.querySelector('[name="category"]');
+ if(!category||form.querySelector('[name="listenType"]'))return;
+ const fields=document.createElement("div");fields.className="formgrid";
+ fields.innerHTML='<div class="field full"><label>Type d’écoute</label><select name="listenType"><option value="progression">Écoute de progression</option><option value="appointment_validation">Validation d’un rendez-vous</option></select><small>Seules les écoutes de progression alimentent les objectifs.</small></div><div class="field full"><label>Points positifs</label><textarea name="positives" rows="2"></textarea></div><div class="field full"><label>Corrections apportées</label><textarea name="corrections" rows="2"></textarea></div><div class="field full"><label>Actions de suivi</label><textarea name="followup" rows="2"></textarea></div>';
+ category.closest(".field")?.insertAdjacentElement("afterend",fields);
+}
 const qualityFormObserver=new MutationObserver(ensureQualityListenFields);qualityFormObserver.observe($("#modalForm"),{childList:true,subtree:true});ensureQualityListenFields();
 $("#modalForm").addEventListener("input",e=>{if(mode==="candidate"&&(e.target.name==="firstName"||e.target.name==="lastName"))renderCandidateDuplicateWarning()});
 $("#permissionRole")?.addEventListener("change",renderRolePermissionEditor);
@@ -1793,3 +1906,4 @@ document.addEventListener("click",event=>{const b=event.target.closest("[data-em
 window.crmPerformanceContext=()=>({employees,kpiRows,attendanceStore});window.crmOpenEmployeeProfile=(id,tab)=>openEmployeeProfile(Number(id),tab||"attendance");window.crmGo=go;window.crmSwitchSettingsView=switchSettingsView;renderDash();renderEmployees();renderCandidates();renderEmployeeArchive();renderRolePermissionEditor();ensureMandatoryTasks();renderTasks();renderTaskHistory();renderReports();renderDocs();renderControlModule();
 
 </script></body></html>
+
