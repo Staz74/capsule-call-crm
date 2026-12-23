@@ -2025,7 +2025,7 @@
     const needsFullRefresh=refreshKeys.length===0||refreshKeys.includes("*");
     const user=currentUser,role=currentProfile?.role,generation=remoteRefreshGeneration;
     const sameSession=()=>currentUser===user&&currentProfile?.role===role&&cloudReady;
-    const blocked=()=>$("#modalbg")?.classList.contains("open")||window.crmHasLocalDraft?.()||!!document.querySelector("dialog[open]");
+    const blocked=()=>$("modalbg")?.classList.contains("open")||window.crmHasLocalDraft?.()||!!document.querySelector("dialog[open]");
     const defer=(retry=false)=>{
       if(!sameSession())return;
       liveCollaboratorRefreshPending=true;
@@ -3872,3 +3872,4 @@ function setupTaskBoardEnhancements() {
     } else void checkBootstrapStatus();
   });
 })();
+
