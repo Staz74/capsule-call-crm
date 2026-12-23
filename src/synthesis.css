@@ -31,3 +31,79 @@
 .control-weekday-options label:has(input:checked){border-color:#c08a95;background:#49373b;color:#fff!important}
 @media(max-width:760px){.synthesis-picker{max-width:none}.synthesis-picker-menu{max-height:min(70vh,360px)}.control-weekday-options{gap:5px}.control-weekday-options label{padding:7px}}
 
+
+
+/* Regroupement par thème et problématique. */
+#screen-synthesis .sy-group {
+  --sy-accent:var(--green,#477b68);
+  border:1px solid var(--line);border-left:4px solid var(--sy-accent);
+  border-radius:14px;background:var(--panel);color:var(--text);overflow:hidden;
+}
+#screen-synthesis .sy-group[data-priority="high"]{--sy-accent:var(--red,#b65d66)}
+#screen-synthesis .sy-group[data-priority="medium"]{--sy-accent:var(--amber,#9b7440)}
+#screen-synthesis .sy-group-head {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:15px 18px;cursor:pointer;list-style:none;
+  background:color-mix(in srgb,var(--sy-accent) 9%,var(--panel));
+}
+#screen-synthesis .sy-group-head::-webkit-details-marker{display:none}
+#screen-synthesis .sy-group-title{font-size:16px;font-weight:750;color:var(--text)}
+#screen-synthesis .sy-group-badge {
+  padding:5px 10px;border-radius:999px;font-size:11px;font-weight:750;
+  color:var(--sy-accent);border:1px solid var(--sy-accent);white-space:nowrap;
+}
+#screen-synthesis .sy-group-topics{display:grid;gap:9px;padding:12px 16px 16px}
+#screen-synthesis .sy-topic{border:1px solid var(--line);border-radius:10px;min-width:0}
+#screen-synthesis .sy-topic>summary {
+  padding:10px 12px;cursor:pointer;color:var(--text);font-weight:650;
+  background:var(--surface-2);border-radius:9px;
+}
+#screen-synthesis .sy-topic>.synthesis-card{margin:10px;padding:14px}
+#screen-synthesis .synthesis-stat,#screen-synthesis .synthesis-text,
+#screen-synthesis .synthesis-meeting-row,#screen-synthesis .synthesis-person {
+  background:var(--surface-2);color:var(--text);border-color:var(--line);
+}
+#screen-synthesis .synthesis-stat b,#screen-synthesis .synthesis-card h2,
+#screen-synthesis .synthesis-card .synthesis-text{color:var(--text)}
+#screen-synthesis .synthesis-stat span,#screen-synthesis .synthesis-meta,
+#screen-synthesis .synthesis-toolbar label,#screen-synthesis .synthesis-color,
+#screen-synthesis .synthesis-meeting-form label{color:var(--muted)}
+#screen-synthesis .synthesis-toolbar input,#screen-synthesis .synthesis-toolbar select,
+#screen-synthesis .synthesis-meeting-form input,#screen-synthesis .synthesis-color select {
+  background:var(--panel);color:var(--text);border-color:var(--line);color-scheme:inherit;
+}
+@media(max-width:760px){
+  #screen-synthesis .sy-group-head{align-items:flex-start;flex-wrap:wrap}
+  #screen-synthesis .sy-group-topics{padding:9px}
+}
+
+#screen-synthesis{
+  --sg-panel:var(--v2-surface,var(--panel));
+  --sg-surface:var(--v2-surface-2,var(--surface-2));
+  --sg-text:var(--v2-text,var(--text));
+  --sg-muted:var(--v2-muted,var(--muted));
+  --sg-line:var(--v2-line,var(--line));
+}
+#screen-synthesis .sy-group{
+  --sy-accent:var(--v2-green,var(--green,#477b68));
+  background:var(--sg-panel);color:var(--sg-text);border-color:var(--sg-line);
+  border-left-color:var(--sy-accent);
+}
+#screen-synthesis .sy-group[data-priority="high"]{--sy-accent:var(--v2-red,var(--red,#b65d66))}
+#screen-synthesis .sy-group[data-priority="medium"]{--sy-accent:var(--v2-gold,var(--amber,#9b7440))}
+#screen-synthesis .sy-group-head{background:color-mix(in srgb,var(--sy-accent) 9%,var(--sg-panel))}
+#screen-synthesis .sy-group-title,#screen-synthesis .sy-topic>summary,
+#screen-synthesis .synthesis-stat b,#screen-synthesis .synthesis-card h2,
+#screen-synthesis .synthesis-card .synthesis-text{color:var(--sg-text)}
+#screen-synthesis .sy-topic{border-color:var(--sg-line)}
+#screen-synthesis .sy-topic>summary,#screen-synthesis .synthesis-stat,
+#screen-synthesis .synthesis-text,#screen-synthesis .synthesis-meeting-row,
+#screen-synthesis .synthesis-person{background:var(--sg-surface);border-color:var(--sg-line)}
+#screen-synthesis .synthesis-stat span,#screen-synthesis .synthesis-meta,
+#screen-synthesis .synthesis-toolbar label,#screen-synthesis .synthesis-color,
+#screen-synthesis .synthesis-meeting-form label{color:var(--sg-muted)}
+#screen-synthesis .synthesis-toolbar input,#screen-synthesis .synthesis-toolbar select,
+#screen-synthesis .synthesis-meeting-form input,#screen-synthesis .synthesis-color select{
+  background:var(--sg-surface);color:var(--sg-text);border-color:var(--sg-line);color-scheme:inherit;
+}
+

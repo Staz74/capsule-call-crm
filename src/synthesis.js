@@ -21,12 +21,45 @@
     const from=$("synthesisDateFrom")?.value||"", to=$("synthesisDateTo")?.value||"";
     const inRange=x=>{const d=String(x.date||"").slice(0,10);return (!from||d>=from)&&(!to||d<=to)};
     const items=[];
-    (data.qualityHistory||[]).forEach((x,i)=>{if(names.includes(x.employee)&&inRange(x))items.push({key:'quality:'+String(x.id??i),source:"Écoute qualité",date:x.date,employee:x.employee,title:(x.category||"Écoute")+" · "+(x.score??"—")+"/100",text:x.notes||"Aucune observation saisie.",meta:"Évaluateur : "+(x.evaluator||"—")+(x.coach?" · Suivi : "+x.coach:"")});});
-    (data.coachingHistory||[]).forEach((x,i)=>{if(names.includes(x.employee)&&inRange(x))items.push({key:'coaching:'+String(x.id??i),source:"Coaching",date:x.date,employee:x.employee,title:x.category||"Séance de coaching",text:[x.objective&&"Objectif : "+x.objective,x.content&&"Contenu : "+x.content,x.result&&"Résultat : "+x.result].filter(Boolean).join("\n")||"Aucun détail saisi." ,meta:"Coach : "+(x.coach||"—")});});
-    (data.taskHistory||[]).forEach((x,i)=>{if((names.includes(x.employee)||names.includes(x.owner))&&inRange(x))items.push({key:'task:'+String(x.id??i),source:"Tâche / action",date:x.date||x.completedAt?.slice(0,10),employee:x.employee||x.owner||"Équipe",title:x.title||x.taskTitle||x.sourceLabel||"Action terminée",text:[x.details,x.notes,x.result,x.description].filter(Boolean).join("\n")||"Action enregistrée dans l’historique.",meta:"Statut : "+(x.status||"Terminée")});});
-    const addReports=(rows,source)=>rows.forEach((x,i)=>{const searchable=JSON.stringify(x).toLocaleLowerCase("fr");const matched=names.filter(n=>searchable.includes(String(n).toLocaleLowerCase("fr")));if((all||matched.length)&&inRange(x)){const parts=[x.summary,x.issues&&"Points abordés : "+x.issues,x.actions&&"Actions : "+x.actions,x.decisions&&"Décisions : "+x.decisions].filter(Boolean);items.push({key:source+':'+String(x.id??i),source:x.kind||source,date:x.date,employee:matched.join(", ")||"Équipe",title:x.title||x.kind||"Compte rendu",text:parts.join("\n")||x.notes||"Aucun résumé saisi.",meta:"Rédigé par : "+(x.owner||"—")});}});
+    (data.qualityHistory||[]).forEach((x,i)=>{if(names.includes(x.employee)&&inRange(x))items.push({key:'quality:'+String(x.id??i),source:"Écoute qualité",topic:x.category||"Observation",date:x.date,employee:x.employee,title:(x.category||"Écoute")+" · "+(x.score??"—")+"/100",text:x.notes||"Aucune observation saisie.",meta:"Évaluateur : "+(x.evaluator||"—")+(x.coach?" · Suivi : "+x.coach:"")});});
+    (data.coachingHistory||[]).forEach((x,i)=>{if(names.includes(x.employee)&&inRange(x))items.push({key:'coaching:'+String(x.id??i),source:"Coaching",topic:x.category||x.objective||"Coaching",date:x.date,employee:x.employee,title:x.category||"Séance de coaching",text:[x.objective&&"Objectif : "+x.objective,x.content&&"Contenu : "+x.content,x.result&&"Résultat : "+x.result].filter(Boolean).join("\n")||"Aucun détail saisi." ,meta:"Coach : "+(x.coach||"—")});});
+    (data.taskHistory||[]).forEach((x,i)=>{if((names.includes(x.employee)||names.includes(x.owner))&&inRange(x))items.push({key:'task:'+String(x.id??i),source:"Tâche / action",topic:x.sourceLabel||x.title||"Action",date:x.date||x.completedAt?.slice(0,10),employee:x.employee||x.owner||"Équipe",title:x.title||x.taskTitle||x.sourceLabel||"Action terminée",text:[x.details,x.notes,x.result,x.description].filter(Boolean).join("\n")||"Action enregistrée dans l’historique.",meta:"Statut : "+(x.status||"Terminée")});});
+    const addReports=(rows,source)=>rows.forEach((x,i)=>{const searchable=JSON.stringify(x).toLocaleLowerCase("fr");const matched=names.filter(n=>searchable.includes(String(n).toLocaleLowerCase("fr")));if((all||matched.length)&&inRange(x)){const parts=[x.summary,x.issues&&"Points abordés : "+x.issues,x.actions&&"Actions : "+x.actions,x.decisions&&"Décisions : "+x.decisions].filter(Boolean);items.push({key:source+':'+String(x.id??i),source:x.kind||source,topic:x.theme||x.category||x.title||source,date:x.date,employee:matched.join(", ")||"Équipe",title:x.title||x.kind||"Compte rendu",text:parts.join("\n")||x.notes||"Aucun résumé saisi.",meta:"Rédigé par : "+(x.owner||"—")});}});
     addReports(data.reports||[],"Rapport / réunion"); addReports(data.meetings||[],"Meeting");
     return items.sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
+  }
+  const normalize = value => String(value||"").toLocaleLowerCase("fr").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," ").trim();
+  const priority = count => count>=6?"high":count>=3?"medium":"low";
+  function groupCards(list,items,openGroups,openTopics) {
+    const catalog=window.ccQualityObservationGroups||[], cards=[...list.querySelectorAll(".synthesis-card")], groups=new Map();
+    items.forEach((item,index)=>{
+      const topic=item.topic||item.title||"Observation";
+      const match=item.source==="Écoute qualité"?catalog.find(([_,labels])=>labels.some(label=>normalize(label)===normalize(topic))):null;
+      const title=match?.[0]||(item.source==="Écoute qualité"?"Autre":item.source);
+      const key=normalize(title), subKey=key+"|"+normalize(topic);
+      if(!groups.has(key))groups.set(key,{title,topics:new Map(),count:0});
+      const group=groups.get(key);group.count++;
+      if(!group.topics.has(subKey))group.topics.set(subKey,{title:topic,cards:[]});
+      if(cards[index])group.topics.get(subKey).cards.push(cards[index]);
+    });
+    const fragment=document.createDocumentFragment();
+    const order=catalog.map(([title])=>normalize(title));
+    const sorted=[...groups].sort(([a,ga],[b,gb])=>(order.indexOf(a)<0?999:order.indexOf(a))-(order.indexOf(b)<0?999:order.indexOf(b))||gb.count-ga.count||ga.title.localeCompare(gb.title,"fr"));
+    for(const [key,group] of sorted){
+      const details=document.createElement("details");details.className="sy-group";details.dataset.priority=priority(group.count);details.dataset.syGroup=key;details.open=openGroups.has(key);
+      const summary=document.createElement("summary");summary.className="sy-group-head";
+      const title=document.createElement("span");title.className="sy-group-title";title.textContent=group.title;
+      const badge=document.createElement("span");badge.className="sy-group-badge";badge.textContent=group.count+" observation(s)";
+      summary.append(title,badge);details.append(summary);
+      const topics=document.createElement("div");topics.className="sy-group-topics";
+      for(const [subKey,topic] of group.topics){
+        const sub=document.createElement("details");sub.className="sy-topic";sub.dataset.syTopic=subKey;sub.open=openTopics.has(subKey);
+        const label=document.createElement("summary");label.textContent=topic.title+" · "+topic.cards.length;
+        sub.append(label,...topic.cards);topics.append(sub);
+      }
+      details.append(topics);fragment.append(details);
+    }
+    list.replaceChildren(fragment);
   }
   function render() {
     const data=state(); peopleList(data); const items=buildItems(data), actions=data.synthesisActions||[];
@@ -35,12 +68,14 @@
     const visible=items.filter(item=>filter==="all"||(byKey.get(item.key)?.color||"")===filter);
     $("synthesisSummary").innerHTML='<div class="synthesis-stat"><b>'+items.length+'</b><span>points recensés</span></div><div class="synthesis-stat"><b>'+items.filter(x=>x.source==="Écoute qualité").length+'</b><span>écoutes</span></div><div class="synthesis-stat"><b>'+items.filter(x=>x.source==="Coaching").length+'</b><span>coachings</span></div><div class="synthesis-stat"><b>'+items.filter(x=>x.source.includes("Rapport")||x.source==="Meeting").length+'</b><span>comptes rendus</span></div>';
     const list=$("synthesisList"); if(!list)return;
+    const openGroups=new Set([...list.querySelectorAll("[data-sy-group][open]")].map(n=>n.dataset.syGroup)),openTopics=new Set([...list.querySelectorAll("[data-sy-topic][open]")].map(n=>n.dataset.syTopic));
     list.innerHTML=visible.length?visible.map(item=>{const action=byKey.get(item.key)||{};const color=action.color||"";return '<article class="panel synthesis-card '+(color?'tag-'+color:'')+'"><div class="synthesis-card-head"><div><span class="synthesis-source">'+esc(item.source)+'</span><h2>'+esc(item.title)+'</h2><div class="synthesis-meta">'+esc(item.employee)+' · '+esc(dateLabel(item.date))+' · '+esc(item.meta)+'</div></div><label class="synthesis-color"><span>Classer</span><select data-synthesis-color="'+esc(item.key)+'"><option value="">Sans couleur</option><option value="urgent" '+(color==='urgent'?'selected':'')+'>À traiter</option><option value="followup" '+(color==='followup'?'selected':'')+'>À suivre</option><option value="strength" '+(color==='strength'?'selected':'')+'>Point fort</option><option value="done" '+(color==='done'?'selected':'')+'>Traité</option></select></label></div><p class="synthesis-text">'+esc(item.text).replace(/\n/g,'<br>')+'</p><form class="synthesis-meeting-form" data-synthesis-meeting="'+esc(item.key)+'"><label>Date du meeting<input type="date" name="date" required value="'+esc(action.meetingDate||"")+'"></label><label>Point à traiter en réunion<input name="summary" required maxlength="500" placeholder="Ex. travailler la découverte du besoin" value="'+esc(action.meetingSummary||"")+'"></label><button class="btn primary" type="submit">'+(action.meetingId?'Mettre à jour le meeting':'Planifier le meeting')+'</button>'+(action.meetingDate?'<span class="synthesis-planned">Prévu le '+esc(dateLabel(action.meetingDate))+'</span>':'')+'</form></article>';}).join(""):'<div class="empty"><b>Aucun point pour cette sélection</b>Les écoutes, coachings, actions et comptes rendus correspondants apparaîtront ici.</div>';
+    if(visible.length)groupCards(list,visible,openGroups,openTopics);
     const meetings=(data.meetings||[]).filter(x=>x.synthesisSource||x.synthesisActionKey).sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")));
     $("synthesisMeetings").innerHTML=meetings.length?'<div class="synthesis-meeting-list">'+meetings.map(m=>'<div class="synthesis-meeting-row"><b>'+esc(m.date?dateLabel(m.date):"Date à définir")+'</b><span>'+esc(m.employee||"Équipe")+'</span><span>'+esc(m.summary||m.title||"Meeting")+'</span><small>'+esc(m.owner||"")+'</small></div>').join("")+'</div>':'<div class="empty">Aucun meeting planifié depuis une synthèse.</div>';
   }
   window.crmRenderSynthesis=render;
-  function mountPeoplePicker(){const host=$("synthesisPeople"),panel=host?.closest(".synthesis-filter-panel"),field=$("synthesisColorFilter")?.closest("label");if(!host||!panel||!field||host.dataset.mounted)return;const title=field.querySelector("span");if(title)title.textContent="Callers · collaborateurs suivis";$("synthesisColorFilter")?.remove();field.appendChild(host);panel.hidden=true;host.dataset.mounted="1";}
+  function mountPeoplePicker(){const host=$("synthesisPeople");if(host)host.dataset.mounted="1";}
   mountPeoplePicker();
   document.addEventListener("change",e=>{
     const allInput=e.target.closest("[data-synthesis-all]");if(allInput){selected=allInput.checked?null:[];render();$("synthesisPeople")?.querySelector("details")?.setAttribute("open","");return;}
@@ -157,3 +192,4 @@
   window.addEventListener("cc:crm-cloud-ready",()=>void ensureCcPhase9Dashboard().catch(console.error));
   if(window.crmCloudIsReady?.())void ensureCcPhase9Dashboard().catch(console.error);
 })();
+

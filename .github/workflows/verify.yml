@@ -79,4 +79,5 @@ jobs:
           node tests/role-release-races-browser.mjs
           node tests/login-browser-smoke.mjs
           node tests/formation-mount-browser.mjs
+          node tests/synthesis-groups-browser.mjs
 
