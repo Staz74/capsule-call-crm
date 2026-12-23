@@ -2,7 +2,21 @@
   const $ = (id) => document.getElementById(id);
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const colors = { urgent:"À traiter", followup:"À suivre", strength:"Point fort", done:"Traité" };
-  let selected = null;
+  let selected = null, draftOwner = null;
+  const meetingDrafts = new Map();
+  function ownerKey(){const p=window.crmCurrentProfile?.();return p?String(p.id||p.username||""):"";}
+  function canRead(){return window.crmCanPage?.("synthesis")===true;}
+  function rememberMeeting(form){
+    if(!canRead()||!ownerKey())return;
+    const owner=ownerKey();if(owner!==draftOwner){meetingDrafts.clear();draftOwner=owner;}
+    meetingDrafts.set(form.dataset.synthesisMeeting,form);
+  }
+  function restoreMeetings(){
+    for(const form of document.querySelectorAll("[data-synthesis-meeting]")){
+      const draft=meetingDrafts.get(form.dataset.synthesisMeeting);
+      if(draft&&draft!==form)form.replaceWith(draft);
+    }
+  }
   const weekdays = [[1,"Lundi"],[2,"Mardi"],[3,"Mercredi"],[4,"Jeudi"],[5,"Vendredi"],[6,"Samedi"],[7,"Dimanche"]];
   const state = () => window.crmGetLocalState?.() || {};
   const persist = (key, value) => localStorage.setItem("capsule_" + key, JSON.stringify(value));
@@ -23,20 +37,23 @@
     const classify=readOnly?(color?'<span class="sy-action-label">'+esc(colors[color]||color)+'</span>':""):
       '<label class="synthesis-color"><span>Classer</span><select data-synthesis-color="'+esc(item.key)+'"><option value="">Sans couleur</option>'+Object.entries(colors).map(([key,label])=>'<option value="'+key+'" '+(key===color?'selected':'')+'>'+esc(label)+'</option>').join("")+'</select></label>';
     const meeting=readOnly?(action.meetingDate?'<p class="synthesis-planned">Meeting prévu le '+esc(dateLabel(action.meetingDate))+' · '+esc(action.meetingSummary||"")+'</p>':""):
-      '<form class="synthesis-meeting-form" data-synthesis-meeting="'+esc(item.key)+'"><label>Date du meeting<input type="date" name="date" required value="'+esc(action.meetingDate||"")+'"></label><label>Point à traiter en réunion<input name="summary" required maxlength="500" placeholder="Ex. travailler la découverte du besoin" value="'+esc(action.meetingSummary||"")+'"></label><button class="btn primary" type="submit">'+(action.meetingId?'Mettre à jour le meeting':'Planifier le meeting')+'</button>'+(action.meetingDate?'<span class="synthesis-planned">Prévu le '+esc(dateLabel(action.meetingDate))+'</span>':'')+'</form>';
+      '<form class="synthesis-meeting-form" id="sy-meeting-'+esc(encodeURIComponent(item.key))+'" data-draft-context="synthesis-meeting:'+esc(item.key)+'" data-synthesis-meeting="'+esc(item.key)+'"><label>Date du meeting<input type="date" name="date" required value="'+esc(action.meetingDate||"")+'"></label><label>Point à traiter en réunion<input name="summary" required maxlength="500" placeholder="Ex. travailler la découverte du besoin" value="'+esc(action.meetingSummary||"")+'"></label><button class="btn primary" type="submit">'+(action.meetingId?'Mettre à jour le meeting':'Planifier le meeting')+'</button>'+(action.meetingDate?'<span class="synthesis-planned">Prévu le '+esc(dateLabel(action.meetingDate))+'</span>':'')+'</form>';
     return '<article class="panel synthesis-card '+(color?'tag-'+esc(color):'')+'">'+head+classify+'</div>'+
       (item.archiveLabel?'<p class="sy-archive-reason">'+esc(item.archiveLabel)+'</p>':"")+
       '<p class="synthesis-text">'+esc(item.text).replace(/\n/g,'<br>')+'</p>'+meeting+'</article>';
   }
-  function groupsMarkup(groups,byKey,filter,openTopics) {
-    const matches=item=>filter==="all"||(byKey.get(item.key)?.color||"")===filter;
+  const matchesTag=(item,byKey,filter)=>filter==="all"||(filter==="unclassified"?!(byKey.get(item.key)?.color):byKey.get(item.key)?.color===filter);
+  function groupsMarkup(groups,byKey,filter,priorityFilter,openTopics) {
+    const matches=item=>matchesTag(item,byKey,filter);
     return groups.map(g=>{
+      const priority=g.priority;
+      if(priorityFilter!=="all"&&priority!==priorityFilter)return "";
       const items=g.items.filter(matches),showCustom=g.custom&&filter==="all";
       if(!items.length&&!showCustom)return "";
       const people=g.custom?g.employeeCount:new Set(items.map(x=>x.employeeId).filter(Boolean)).size;
-      const priority=g.custom?g.priority:window.CcSynthesisReadModel.priority(items.length);
+
       const topics=g.custom?[{key:"linked",title:"Observations liées",items,priority}]:g.topics.map(t=>{
-        const filtered=t.items.filter(matches);return {...t,items:filtered,priority:window.CcSynthesisReadModel.priority(filtered.length)};
+        const filtered=t.items.filter(matches);return {...t,items:filtered};
       }).filter(t=>t.items.length);
       const names=[...new Set(g.custom?(g.employeeNames||[]):items.map(x=>x.employee).filter(Boolean))];
       return '<article class="sy-group" data-sy-group="'+esc(g.key)+'" data-priority="'+priority+'">'+
@@ -50,11 +67,18 @@
     }).join("");
   }
   function render() {
+    const owner=ownerKey();
+    if(owner!==draftOwner){meetingDrafts.clear();draftOwner=owner;}
+    if(!canRead()){
+      for(const id of ["synthesisPeople","synthesisSummary","synthesisList","synthesisMeetings"])if($(id))$(id).replaceChildren();
+      return;
+    }
     const data=state();peopleList(data);
     const model=window.CcSynthesisReadModel.build(data,window.ccQualityObservationGroups||[],selected,
       $("synthesisDateFrom")?.value||"",$("synthesisDateTo")?.value||"");
     const byKey=new Map((data.synthesisActions||[]).map(x=>[x.key,x]));
     const filter=$("synthesisColorFilter")?.value||"all";
+    const priorityFilter=$("synthesisPriorityFilter")?.value||"all";
     $("synthesisSummary").innerHTML=[
       [model.active.length,"observations actives"],[new Set(model.active.map(x=>x.employeeId)).size,"collaborateurs concernés"],
       [model.groups.length,"thèmes"],[model.archived.length,"observations archivées"]
@@ -62,7 +86,7 @@
     const list=$("synthesisList");if(!list)return;
     const openGroups=new Set([...list.querySelectorAll("[data-sy-group][open]")].map(n=>n.dataset.syGroup));
     const openTopics=new Set([...list.querySelectorAll("[data-sy-topic][open]")].map(n=>n.dataset.syTopic));
-    const matches=x=>filter==="all"||(byKey.get(x.key)?.color||"")===filter;
+    const matches=x=>matchesTag(x,byKey,filter);
     const archived=model.archived.filter(matches),pending=model.pending.filter(matches);
     const history=(title,items,key)=>items.length?'<details class="sy-history" data-sy-group="'+key+'" '+(openGroups.has(key)?'open':'')+'><summary>'+title+' · '+items.length+'</summary>'+
       items.map(item=>cardMarkup(item,byKey,true)).join("")+'</details>':"";
@@ -75,25 +99,32 @@
     const otherMarkup=other.length?'<details class="sy-history" data-sy-group="other-actions" '+(openGroups.has("other-actions")?'open':'')+'><summary>Actions conservées hors thèmes · '+other.length+'</summary>'+
       other.map(a=>'<article class="sy-other-action"><b>'+esc(sourceTitles.get(a.key)||"Action liée à une source antérieure")+'</b><span>'+esc(colors[a.color]||"Sans couleur")+'</span>'+
         (a.meetingDate?'<small>Meeting prévu le '+esc(dateLabel(a.meetingDate))+' · '+esc(a.meetingSummary||"")+'</small>':"")+'</article>').join("")+'</details>':"";
-    list.innerHTML=groupsMarkup(model.groups,byKey,filter,openTopics)||
-      '<div class="empty">Aucune problématique active pour cette sélection.</div>';
+    const visibleGroups=model.groups.filter(g=>(priorityFilter==="all"||g.priority===priorityFilter)&&
+      (g.items.some(matches)||(g.custom&&filter==="all")));
+    const visibleCount=new Set(visibleGroups.flatMap(g=>g.items.filter(matches).map(x=>x.id))).size;
+    const markup=groupsMarkup(model.groups,byKey,filter,priorityFilter,openTopics);
+    const status=(filter!=="all"||priorityFilter!=="all")?'<p class="sy-filter-status">Observations affichées : '+visibleCount+" / "+model.active.length+' · Priorité automatique et classement manuel sont indépendants.</p>':"";
+    list.innerHTML=status+(markup||'<div class="empty">'+(model.groups.length?"Aucune problématique ne correspond aux filtres.":"Aucune problématique active pour cette sélection.")+'</div>');
     list.insertAdjacentHTML("beforeend",history("Observations archivées",archived,"history")+
       history("Observations à vérifier · archives non initialisées",pending,"pending")+otherMarkup);
+    restoreMeetings();
     const meetings=(data.meetings||[]).filter(x=>x.synthesisSource||x.synthesisActionKey).sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")));
     $("synthesisMeetings").innerHTML=meetings.length?'<div class="synthesis-meeting-list">'+meetings.map(m=>'<div class="synthesis-meeting-row"><b>'+esc(m.date?dateLabel(m.date):"Date à définir")+'</b><span>'+esc(m.employee||"Équipe")+'</span><span>'+esc(m.summary||m.title||"Meeting")+'</span><small>'+esc(m.owner||"")+'</small></div>').join("")+'</div>':'<div class="empty">Aucun meeting planifié depuis une synthèse.</div>';
   }
   window.crmRenderSynthesis=render;
+  window.addEventListener("cc:synthesis-data-updated",render);
   function mountPeoplePicker(){const host=$("synthesisPeople");if(host)host.dataset.mounted="1";}
   mountPeoplePicker();
   document.addEventListener("change",e=>{
     const allInput=e.target.closest("[data-synthesis-all]");if(allInput){selected=allInput.checked?null:[];render();$("synthesisPeople")?.querySelector("details")?.setAttribute("open","");return;}
     const input=e.target.closest("[data-synthesis-person]"); if(input){const data=state(),all=(data.employees||[]).filter(x=>!x.archivedAt).map(x=>x.name);if(selected===null)selected=all.filter(n=>n!==input.value);else if(input.checked)selected=[...new Set([...selected,input.value])];else selected=selected.filter(n=>n!==input.value);if(selected.length===all.length)selected=null;render();$("synthesisPeople")?.querySelector("details")?.setAttribute("open","");return;}
-    const color=e.target.closest("[data-synthesis-color]"); if(color){const data=state(),arr=data.synthesisActions||[],key=color.dataset.synthesisColor,idx=arr.findIndex(x=>x.key===key);if(!color.value){if(idx>=0)arr.splice(idx,1);}else if(idx>=0)arr[idx]={...arr[idx],color:color.value,updatedAt:new Date().toISOString()};else arr.push({key,color:color.value,updatedAt:new Date().toISOString()});persist("synthesisActions",arr);render();return;}
-    if(e.target.id==="synthesisColorFilter"||e.target.id==="synthesisDateFrom"||e.target.id==="synthesisDateTo")render();
+    const color=e.target.closest("[data-synthesis-color]"); if(color&&canRead()){const data=state(),arr=data.synthesisActions||[],key=color.dataset.synthesisColor,idx=arr.findIndex(x=>x.key===key);if(!color.value){if(idx>=0)arr.splice(idx,1);}else if(idx>=0)arr[idx]={...arr[idx],color:color.value,updatedAt:new Date().toISOString()};else arr.push({key,color:color.value,updatedAt:new Date().toISOString()});persist("synthesisActions",arr);render();return;}
+    if(e.target.id==="synthesisColorFilter"||e.target.id==="synthesisPriorityFilter"||e.target.id==="synthesisDateFrom"||e.target.id==="synthesisDateTo")render();
   });
   $("synthesisSelectAll")?.addEventListener("click",()=>{selected=null;render();});
+  document.addEventListener("input",e=>{const form=e.target.closest?.("[data-synthesis-meeting]");if(form)rememberMeeting(form);});
   document.addEventListener("input",e=>{if(!e.target.matches("[data-synthesis-search]"))return;const query=e.target.value.trim().toLocaleLowerCase("fr");e.target.parentElement.querySelectorAll("[data-synthesis-person]").forEach(input=>{const label=input.closest("label");if(label)label.hidden=!input.value.toLocaleLowerCase("fr").includes(query)});});
-  document.addEventListener("submit",e=>{const form=e.target.closest("[data-synthesis-meeting]");if(!form)return;e.preventDefault();const data=state(),fd=new FormData(form),key=form.dataset.synthesisMeeting,date=String(fd.get("date")||""),summary=String(fd.get("summary")||"").trim();if(!date||!summary)return;const actions=data.synthesisActions||[];let action=actions.find(x=>x.key===key);if(!action){action={key,color:"",createdAt:new Date().toISOString()};actions.push(action);}const meetings=data.meetings||[];let meeting=meetings.find(x=>x.id===action.meetingId);if(!meeting){meeting={id:Date.now(),kind:"Meeting opérationnel",synthesisSource:key,createdAt:new Date().toISOString()};meetings.unshift(meeting);}const card=form.closest(".synthesis-card"),employee=card?.querySelector(".synthesis-meta")?.textContent?.split(" · ")[0]||"Équipe";Object.assign(meeting,{date,employee,summary,title:"Meeting de suivi · "+employee,owner:window.crmCurrentProfile?.()?.username||"",synthesisActionKey:key});Object.assign(action,{meetingId:meeting.id,meetingDate:date,meetingSummary:summary,updatedAt:new Date().toISOString()});persist("meetings",meetings);persist("synthesisActions",actions);render();window.crmRenderFormationAgenda?.();window.crmToast?.("Meeting planifié et enregistré dans l’agenda partagé.");});
+  document.addEventListener("submit",e=>{const form=e.target.closest("[data-synthesis-meeting]");if(!form)return;e.preventDefault();if(!canRead())return;const data=state(),fd=new FormData(form),key=form.dataset.synthesisMeeting,date=String(fd.get("date")||""),summary=String(fd.get("summary")||"").trim();if(!date||!summary)return;const actions=data.synthesisActions||[];let action=actions.find(x=>x.key===key);if(!action){action={key,color:"",createdAt:new Date().toISOString()};actions.push(action);}const meetings=data.meetings||[];let meeting=meetings.find(x=>x.id===action.meetingId);if(!meeting){meeting={id:Date.now(),kind:"Meeting opérationnel",synthesisSource:key,createdAt:new Date().toISOString()};meetings.unshift(meeting);}const card=form.closest(".synthesis-card"),employee=card?.querySelector(".synthesis-meta")?.textContent?.split(" · ")[0]||"Équipe";Object.assign(meeting,{date,employee,summary,title:"Meeting de suivi · "+employee,owner:window.crmCurrentProfile?.()?.username||"",synthesisActionKey:key});Object.assign(action,{meetingId:meeting.id,meetingDate:date,meetingSummary:summary,updatedAt:new Date().toISOString()});persist("meetings",meetings);persist("synthesisActions",actions);window.crmAcknowledgeSavedFields?.(form.querySelectorAll('input,textarea,select'));meetingDrafts.delete(key);render();window.crmRenderFormationAgenda?.();window.crmToast?.("Meeting planifié et enregistré dans l’agenda partagé.");});
 
   function defaultDays(count){return weekdays.slice(0,Math.max(0,Math.min(7,Number(count)||0))).map(x=>x[0]);}
   function normalizeSchedules(rules){

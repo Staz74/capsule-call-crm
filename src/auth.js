@@ -290,7 +290,8 @@
     if (["employees","tasks","kpiRows","appointmentReviewHistory"].includes(syncKey) || String(syncKey || "").startsWith("local:cc_attendance_")) {
       window.dispatchEvent(new Event("cc:dashboard-data-updated"));
     }
-    if (["qualityHistory","coachingHistory","reports","meetings"].includes(syncKey)) {
+    if (["qualityHistory","coachingHistory","reports","meetings","taskHistory","synthesisActions","trainingThemes",
+      "trainingObservationArchive","trainingObservationArchiveInitialized"].includes(syncKey)) {
       window.dispatchEvent(new Event("cc:synthesis-data-updated"));
     }
     if (syncKey && !unchangedCloudValue && window.crmCloudSave && !(syncKey === "kpiRows" && window.crmBrokerlinkRemoteSave)) {
@@ -1521,6 +1522,8 @@
     document.querySelectorAll("#nav [data-page]").forEach((button) => { button.hidden = !allowed.includes(button.dataset.page); });
     document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = role !== "admin"; });
     window.crmCanPage = (page) => page === "salaryAccess" ? salaryAccess : allowed.includes(page);
+    // Remove the previous synthesis view when access changes.
+    window.crmRenderSynthesis?.();
     window.crmFirstAllowedPage = () => allowed[0] || "dashboard";
     const activePage = document.querySelector(".screen.active")?.id.replace("screen-", "");
     if (activePage && !allowed.includes(activePage)) {
@@ -2126,7 +2129,8 @@
     const state=window.crmGetLocalState?.();
     if(!state||!Object.prototype.hasOwnProperty.call(state,key))throw new Error("État CRM local introuvable : "+key);
     const current=state[key];
-    if(Array.isArray(current)&&Array.isArray(payload))current.splice(0,current.length,...(key==="employees"?normalizeEmployeeStatuses(payload):key==="tasks"?normalizeTaskList(payload,true):payload));
+    if(key==="trainingObservationArchiveInitialized"&&typeof payload==="boolean")state[key]=payload;
+    else if(Array.isArray(current)&&Array.isArray(payload))current.splice(0,current.length,...(key==="employees"?normalizeEmployeeStatuses(payload):key==="tasks"?normalizeTaskList(payload,true):payload));
     else if(current&&typeof current==="object"&&!Array.isArray(current)&&payload&&typeof payload==="object"&&!Array.isArray(payload)){
       for(const prop of Object.keys(current))delete current[prop];
       Object.assign(current,payload);
@@ -2158,6 +2162,8 @@
     if(set.has("controlRules"))window.renderControlModule?.();
     if(set.has("trainingAgenda"))window.crmRenderFormationAgenda?.();
     if(set.has("trainingThemes"))window.crmRenderSynthesisThemes?.();
+    // Re-render once for each batch of synthesis inputs, under the current page permission.
+    if(["trainingObservationArchiveInitialized","trainingObservationArchive","synthesisActions","taskHistory","trainingThemes"].some(key=>set.has(key)) && window.crmCanPage?.("synthesis"))window.crmRenderSynthesis?.();
     if(set.has("trainingHistory")){window.crmRefreshTrainingHistoryProfile?.();window.crmRenderFormationAgenda?.();}
     if(set.has("appPermissions"))window.crmApplyPermissions?.(currentProfile?.role);
     window.dispatchEvent(new Event("cc:dashboard-data-updated"));

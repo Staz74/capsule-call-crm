@@ -35,7 +35,7 @@ qualityHistory:[
  trainingThemes:[{id:"custom",title:"Thème personnalisé",details:{objectif:"Pratique"},employeeIds:["e1"],observationIds:[]}],
  synthesisActions:[{key:"quality:q1",color:"urgent"},{key:"quality:q5",color:"done",meetingDate:"2026-12-22",meetingSummary:"Suivi passé"},
    {key:"task:t1",color:"done"}],meetings:[],reports:[]};
-window.crmGetLocalState=()=>stateFixture;window.crmCurrentProfile=()=>({username:"test"});
+window.crmGetLocalState=()=>stateFixture;window.crmCurrentProfile=()=>({id:"test",username:"test"});window.crmCanPage=()=>true;
 window.ccQualityObservationGroups=[["Relation client",["Reformuler","Écouter"]]];
 const setItem=Storage.prototype.setItem;
 window.fixtureWrites=0;
