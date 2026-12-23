@@ -129,7 +129,7 @@ try{
  assert.equal(await guard.evaluate(()=>window.reloadCallback),false);
  assert.equal(await guard.evaluate(()=>location.search.includes("_ccv")),false);
  await guard.evaluate(()=>{document.querySelector("#loginForm").dataset.submitting="true";window.crmFlushAllPending=async()=>true});
- assert.equal(await guard.evaluate(()=>crmRequestSafeReload("initial-hydration",()=>window.reloadCallback=true)),false);
+ // An active login still blocks a general remote-state reload.\n assert.equal(await guard.evaluate(()=>crmRequestSafeReload("remote-state",()=>window.reloadCallback=true)),false);
  assert.equal(await guard.evaluate(()=>window.reloadCallback),false);
  await guard.close();
  console.log("Index réel : recherche, brouillon pendant lecture, annulation/reprise, session, écriture concurrente et restauration vérifiés sur API simulée.");
