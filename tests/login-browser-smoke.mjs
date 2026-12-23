@@ -61,16 +61,17 @@ let browser;
 try{
  browser=await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true,
    args:["--host-resolver-rules=MAP crm.test 127.0.0.1","--no-proxy-server"]});
- for(const pending of [false,true]){
+ for(const pending of [0,1,2]){
  const page=await browser.newPage({reducedMotion:"reduce"});
- if(pending)await page.addInitScript(()=>{
+ if(pending)await page.addInitScript(mode=>{
    if(sessionStorage.getItem("testSeeded"))return;
    sessionStorage.setItem("testSeeded","1");
    localStorage.setItem("capsule__pendingCloudWrites:test-user",JSON.stringify({
      tasks:{userId:"test-user",base:[{id:"old",status:"À faire"}],
-       payload:[{id:"old",status:"À faire",note:"Brouillon conservé"}],deleted:false}
+       payload:[{id:"old",status:"À faire",note:"Brouillon conservé"},
+         ...(mode===1?[{id:"auto:listen:1:2026-12-22:1",status:"Annulée",cancelled_reason:"daily_reset_confirmed"}]:[])],deleted:false}
    }));
- });
+ },pending);
  const errors=[];
  page.on("pageerror",e=>errors.push(e.stack||String(e)));
  page.on("console",m=>{if(m.type()==="error"&&!m.text().includes("404"))errors.push(m.text())});
@@ -83,7 +84,7 @@ try{
  await page.locator("#crmRetrySession").click();
  try{await page.waitForFunction(()=>document.getElementById("authGate")?.hidden,null,{timeout:12000})}
  catch(e){console.error(errors,await page.locator("#loginMessage").textContent(),await page.evaluate(()=>({url:location.pathname,merges:sessionStorage.getItem("testMerges")})));throw e}
- assert.equal(await page.evaluate(()=>Number(sessionStorage.getItem("testMerges")||0)),pending?1:0);
+ assert.equal(await page.evaluate(()=>Number(sessionStorage.getItem("testMerges")||0)),pending===1?1:0);
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem("capsule_tasks")).length),2);
  if(pending){
    const saved=await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith("capsule__cloudConflict:test-user:")).length);

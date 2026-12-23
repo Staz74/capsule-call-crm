@@ -693,6 +693,17 @@
     }
   });
 
+  function wouldReopenCancelledTasks(current, proposed) {
+    if(!Array.isArray(current)||!Array.isArray(proposed))return true;
+    const byId=new Map(proposed.filter(t=>t?.id!=null).map(t=>[String(t.id),t]));
+    const cancelled=t=>/^(annulee|annule|cancelled|canceled)$/.test(
+      String(t?.status||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase());
+    return current.some(t=>{
+      if(!cancelled(t))return false;
+      const next=byId.get(String(t.id));
+      return !next||!cancelled(next)||next.cancelled_reason!==t.cancelled_reason;
+    });
+  }
   async function replayPendingCloudWrites(remote) {
     const owner = pendingOwner();
     const writes = readPendingCloudWrites();
@@ -730,6 +741,10 @@
           allRestored=false;
           continue;
         }
+        // Old browser snapshots must not restore administratively cancelled
+        // tasks. Keep the whole version for explicit review instead.
+        if(key==="tasks" && wouldReopenCancelledTasks(remote.get(key),entry.payload))
+          throw {code:"PT409",message:"Ancienne tâche annulée"};
         const { data, error } = await mergeStateRequest(key, entry.base ?? null, entry.payload);
         if (error) throw error;
         if (pendingOwner() !== owner) throw new Error("Le compte connecté a changé.");
