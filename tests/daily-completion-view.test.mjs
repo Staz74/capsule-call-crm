@@ -31,3 +31,13 @@ test("Le journal réel sans échéance ne remplace pas l’état de la tâche",(
   s=view.summarize([open],day,[{...journal,taskId:other}]);
   assert.equal(s.dailyDone,1);assert.equal(s.dailyTotal,2);assert.equal(s.dailyProgress,50);
 });
+
+test("Le rendu compte la date de l’identifiant dans le format réel des archives",()=>{
+  const id=`auto:listen:101:${day}:1`,other=`auto:coach:101:${day}:1`;
+  const open={id:"legacy:"+other,legacyOriginalId:other,status:"todo",due_at:day};
+  const history={id:"legacy-history:"+id,legacyOriginalId:id,legacyHistoryEntry:{taskId:id},
+    status:"done",due_at:null,completed_at:day+"T12:00:00Z"};
+  const s=view.summarize([open],day,[history]);
+  assert.equal(s.dailyDone,1);assert.equal(s.dailyTotal,2);assert.equal(s.dailyProgress,50);
+  const allDone=view.summarize([],day,[history]);assert.equal(allDone.dailyProgress,100);
+});

@@ -97,7 +97,7 @@
     const journals=(completedHistory||[]).map(t=>!t?.status&&t?.taskId&&completionDate(t)
       ?{...t,status:"done"}:t).filter(t=>done(t)&&completionDate(t)===today);
     const historicalDue=task=>String(task?.due_at||task?.due||"").slice(0,10)||
-      /^auto:(?:listen|coach):[^:]+:(\d{4}-\d{2}-\d{2}):\d+$/.exec(String(task?.taskId||""))?.[1]||"";
+      /^auto:(?:listen|coach):[^:]+:(\d{4}-\d{2}-\d{2}):\d+$/.exec(identity(task))?.[1]||"";
     const dueToday=[],dueIds=new Map();
     for(const task of [...rows,...journals.filter(t=>!canonicalIds.has(identity(t)))]){
       if(cancelled(task)||(String(task?.due_at||"").slice(0,10)||historicalDue(task))!==today)continue;
