@@ -41,10 +41,11 @@ const fixture={
   crm_recruitment_publication_events:[{id:"e1",job_id:"j1",event_type:"review",event_on:"2026-12-21",created_at:"2026-12-21T12:00:00Z"}]
 };
 const errors=[];
-async function open(role="rh",empty=false){
+async function open(role="rh",empty=false,scenario=fixture){
   const context=await browser.newContext({viewport:{width:1600,height:1000}});
   await context.route("**/*",route=>new URL(route.request().url()).origin===url?route.continue():route.abort());
   const page=await context.newPage();page.setDefaultTimeout(10000);page.on("pageerror",e=>errors.push(e.message));
+  await page.clock.setFixedTime(new Date("2026-12-24T12:00:00Z"));
   await page.goto(url);
   await page.evaluate(({role,fixture,empty})=>{
     document.body.classList.add("cc-v2");
@@ -99,7 +100,7 @@ async function open(role="rh",empty=false){
       }
     };
     window.crmSupabase=db;
-  },{role,fixture,empty});
+  },{role,fixture:scenario,empty});
   for(const file of ["crm-time.js","occupational-track.js","recruitment-model.js","recruitment-v2-view.js","recruitment-publications.js","recruitment.js"]){
     await page.addScriptTag({url:url+"/src/"+file});
   }
@@ -202,6 +203,16 @@ try{
   const reader=await open("imperator");
   assert.equal(await reader.page.locator(".cc-pub-board").count(),0);
   assert.equal(await reader.page.locator('[data-pub-action="add"]').count(),0);
+  const priority=await open("rh",false,{
+    crm_recruitment_channels:["Alpha","Zulu"].map(id=>({id,name:id,country:"Sénégal",kind:"site",url:"https://example.org",state:"active"})),
+    crm_recruitment_channel_jobs:["Alpha","Zulu"].map(id=>({id:"j"+id,channel_id:id,job:"Téléprospection",enabled:true,cadence_days:7,progress:"done",next_due_on:id==="Alpha"?"2026-12-28":"2026-12-22"})),
+    crm_recruitment_campaigns:[],crm_recruitment_publication_events:[]
+  });
+  const tiles=priority.page.locator(".cc-pub-tile");
+  assert.match(await tiles.nth(0).textContent(),/Zulu/);
+  assert.match(await tiles.nth(0).textContent(),/Publication à suivre · 22\/12\/2026/);
+  assert.doesNotMatch(await tiles.nth(1).textContent(),/Publication à suivre/);
+  assert.equal(await priority.page.locator(".cc-pub-detail").count(),0);
   assert.deepEqual(errors,[]);
   console.log("Recrutement Chromium : navigation, rôles admin/RH, filtres, ajout global, multi-métiers, archives et Facebook vérifiés.");
 }finally{await browser.close();server.close();}

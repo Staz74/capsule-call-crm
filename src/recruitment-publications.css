@@ -123,6 +123,8 @@ body.cc-v2 #ccRecruitmentRoot:has(.cc-pub-board) > .cc-rec-tabs {display:none}
 .cc-pub-tile-name {min-width:0;flex:1}
 .cc-pub-tile-name b,.cc-pub-tile-name small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cc-pub-tile-name small,.cc-pub-tile-stats {color:var(--board-muted);font-size:12px}
+.cc-pub-tile .cc-pub-followup {color:#ffd39b;font-size:12px;line-height:1.35}
+.cc-pub-followup span {font-size:9px;vertical-align:1px}
 .cc-pub-state.is-active {color:#a4eab2;border-color:#467250;background:#294536}
 .cc-pub-menu {position:relative;flex:none}
 .cc-pub-menu>summary {list-style:none;cursor:pointer;padding:5px;color:var(--board-muted)}

@@ -63,6 +63,7 @@
       const matches=c=>!needle||[c.name,c.country,...jobs(c.id).map(j=>j.job),...linkedAds(c).map(a=>a.title)].some(s=>String(s||"").toLocaleLowerCase("fr").includes(needle));
       const rows=data.channels.filter(c=>(!country||c.country===country)&&matches(c));
       const active=data.campaigns.filter(a=>a.status==="active");
+      const followUp=c=>jobs(c.id).filter(j=>["todo","review","blocked"].includes(status(c,j,today())));
       const apps=knownApplications(data.campaigns);
       const posts=new Set(active.map(a=>String(a.job_title||"").trim().toLocaleLowerCase("fr")).filter(Boolean)).size;
       const kpis=[
@@ -73,6 +74,7 @@
       ];
       const card=c=>{
         const ads=linkedAds(c),activeAds=ads.filter(a=>a.status==="active"),js=jobs(c.id);
+        const pending=followUp(c),next=pending.map(j=>j.next_due_on).filter(Boolean).sort()[0];
         const subtitle=c.kind==="facebook"?"Groupe Facebook":"Site d’emploi";
         const activeChannel=c.state==="active";
         return '<article class="cc-pub-tile"><div class="cc-pub-tile-head">'+
@@ -83,6 +85,7 @@
             btn("edit",c.id,"Modifier le canal")+
             js.map(j=>btn("record",j.id,"Noter la publication · "+esc(j.job))+btn("block",j.id,"Signaler un blocage · "+esc(j.job))).join("")+
           '</div></details></div>'+
+          (pending.length?'<p class="cc-pub-followup"><span aria-hidden="true">●</span> Publication à suivre'+(next?' · '+format(next):"")+'</p>':"")+
           '<div class="cc-pub-tile-stats"><span>'+icon("ads")+activeAds.length+' annonce'+(activeAds.length>1?"s":"")+'</span><span>'+icon("people")+
           (c.kind==="facebook"?"Commentaires dans le détail":applicationLabel(ads))+'</span></div>'+
           '<div class="cc-pub-tile-actions"><a class="cc-pub-btn" href="'+esc(c.url)+'" target="_blank" rel="noopener noreferrer">'+icon("link")+' Ouvrir '+(c.kind==="facebook"?"le groupe":"le site")+' ↗</a>'+
@@ -110,7 +113,7 @@
           }).join("")+'</details></section>';
       };
       const groups=countries.filter(c=>!country||c===country).map(name=>{
-        const list=rows.filter(c=>c.country===name).sort((a,b)=>a.name.localeCompare(b.name,"fr"));
+        const list=rows.filter(c=>c.country===name).sort((a,b)=>Number(followUp(b).length>0)-Number(followUp(a).length>0)||a.name.localeCompare(b.name,"fr"));
         if(!list.length)return "";
         const ids=new Set(list.map(c=>String(c.id))),count=data.campaigns.filter(a=>a.status==="active"&&data.jobs.some(j=>ids.has(String(j.channel_id))&&String(j.id)===String(a.channel_job_id))).length;
         const titles=[...new Set(list.flatMap(c=>jobs(c.id).filter(j=>j.enabled).map(j=>j.job)))];
