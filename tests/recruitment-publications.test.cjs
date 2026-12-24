@@ -23,7 +23,8 @@ test("les canaux restent visibles sans annonce et les contenus sont échappés",
   await c.refresh();
   assert.match(c.render(),/&lt;script&gt;/);
   assert.match(c.render(),/Noter la publication/);
-  assert.match(c.render(),/À faire cette semaine/);
+  assert.doesNotMatch(c.render(),/À faire cette semaine|cc-pub-badges/);
+  assert.match(c.render(),/<details class="cc-pub-history"><summary>Historique des publications<\/summary>[\s\S]*data-pub-action="record"[\s\S]*data-pub-action="block"/);
   assert.match(c.render(),/Groupes Facebook/);
   assert.doesNotMatch(c.render(),/<script>/);
 });
