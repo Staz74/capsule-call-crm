@@ -1350,7 +1350,18 @@
     const linkedBrokerlinkEmails = new Set(crmEmployees.map((employee) => String(employee.brokerlinkEmail || employee.brokerlink_email || "").trim().toLowerCase()).filter(Boolean));
     for (const key of dataKeys) {
       if (key === "kpiRows" || (key === "appPermissions" && currentProfile?.role !== "admin")) continue;
-      if(cloudKeyHasLocalWork(key))continue;
+      if(cloudKeyHasLocalWork(key)){
+        // A recovered intent may exist without a cached server snapshot. At
+        // initial login only, hydrate the authorized projection separately;
+        // the pending/conflicting versions remain in their own journal.
+        const cacheKey="capsule_"+key;
+        if(!cloudReady&&localStorage.getItem(cacheKey)===null&&remote.has(key)){
+          const payload=remote.get(key);
+          storedOriginal.call(localStorage,cacheKey,JSON.stringify(payload));
+          if(Object.hasOwn(local,key))applyRemotePayloadToMemory(key,payload);
+        }
+        continue;
+      }
       if (remote.has(key)) {
         let localPayload = remote.get(key);
         if (key === "kpiRows" && Array.isArray(localPayload)) {
