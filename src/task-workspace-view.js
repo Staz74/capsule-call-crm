@@ -8,7 +8,17 @@
   const done=task=>task?.status==="done";
   const cancelled=task=>task?.status==="cancelled";
   const late=(task,today)=>!!task?.due_at&&String(task.due_at).slice(0,10)<today&&!done(task)&&!cancelled(task);
-  const completionDate=task=>String(task?.completed_at||task?.completedAt||task?.completedOn||"").slice(0,10);
+  const completionDate=task=>{
+    const value=task?.completedOn||task?.completed_on||task?.completed_at||task?.completedAt||"";
+    if(/^\d{4}-\d{2}-\d{2}T/.test(String(value))){
+      const date=new Date(value);
+      if(!Number.isNaN(date.getTime())){
+        const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date).map(x=>[x.type,x.value]));
+        return p.year+"-"+p.month+"-"+p.day;
+      }
+    }
+    return String(value).slice(0,10);
+  };
   const categoryKey=task=>{
     const source=`${task?.task_type||""} ${task?.origin||""} ${task?.related_entity_type||""}`.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
     if(task?.recurrence_root_id||task?.recurrence_rule?.frequency||source.includes("recurrence"))return "recurrence";
@@ -36,8 +46,9 @@
   function icon(name){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(iconPaths[name]||iconPaths.todo)+'</svg>';}
   function ownerMatches(task,profile,role){
     const id=String(profile?.id||"");
-    const name=String(profile?.username||profile?.display_name||role||"").toLocaleLowerCase("fr");
-    if(task?.legacyOriginalId)return [task.assigned_to_role,task.owner].some(value=>String(value||"").toLocaleLowerCase("fr")===name)||String(task.assigned_to_role||"")===role;
+    const normalize=value=>String(value||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
+    const names=new Set([profile?.username,profile?.display_name,role].map(normalize).filter(Boolean));
+    if(task?.legacyOriginalId)return [task.assigned_to_role,task.owner].some(value=>names.has(normalize(value)))||String(task.assigned_to_role||"")===role;
     return String(task?.assigned_to_profile_id||"")===id||String(task?.creator_id||"")===id||(task?.participant_ids||[]).map(String).includes(id);
   }
   function filterTasks(tasks,options={}){
@@ -139,7 +150,8 @@
     const progress=options.checklistProgress?.get?.(String(task?.id))||checklistProgress(task);
     const quest=task?.quest_id?`<button class="cc-task-card-link" type="button" data-task-open-quest="${escapeHtml(task.quest_id)}">✦ Quête associée</button>`:"";
     const frequency=recurrenceFrequency(task,options.roots);
-    const quick=task.status==="todo"&&!task.legacyHistoryEntry&&(task.origin!=="Brokerlink"||task.legacyTaskSource)
+    const dailyQuality=task.legacyTaskSource&&/^auto:(listen|coach):/.test(String(task.legacyOriginalId||""));
+    const quick=!dailyQuality&&task.status==="todo"&&!task.legacyHistoryEntry&&(task.origin!=="Brokerlink"||task.legacyTaskSource)
       ?`<button class="cc-task-quick is-start" type="button" data-task-quick-status="in_progress" data-task-quick-id="${escapeHtml(task.id)}">▶ Commencer</button>`:"";
     const dotQuality=/^(training-effectiveness:|dot-listen:)/.test(String(task.source_key||""));
     return `<article class="cc-manager-task-card cc-task-card${dotQuality?" dot-quality":""} lane-${lane||"todo"}${lane==="overdue"?" late":""}${lane==="done"?" done":""}${lane==="cancelled"?" cancelled":""}" data-manager-task="${escapeHtml(task.id)}">

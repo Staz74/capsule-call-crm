@@ -71,8 +71,8 @@
   }
   function safe(initial=false) {
     const form=document.querySelector("#modalForm");
-    return !loginVisible() && !hasDraft() && !form?._ccPendingSave && form?.dataset.dailySaving!=="true" &&
-      !document.querySelector("#modalbg.open,dialog[open]") &&
+    return !loginVisible() && !hasDraft() && !window.ccDailyCompletionInFlight && !form?._ccPendingSave && form?.dataset.dailySaving!=="true" &&
+      !document.querySelector("#modalbg.open,#ccTaskManagerModal[style*='flex'],dialog[open]") &&
       (initial || !document.querySelector("#loginForm[data-submitting=true]")) &&
       (initial || !document.querySelector("#loginForm:focus-within")) &&
       typeof window.crmFlushAllPending === "function";

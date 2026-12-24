@@ -2134,6 +2134,35 @@
     storedOriginal.call(localStorage,"capsule_"+key,JSON.stringify(state[key]));
   }
 
+  // The daily completion RPC has already committed these three rows. Patch only
+  // its records into this session; never flush or replace unrelated local edits.
+  window.crmApplyDailyCompletion = (result, identity, role) => {
+    if(!cloudReady || String(currentUser?.id||"")!==String(identity) || currentProfile?.role!==role) return false;
+    const {record,task,history}=result||{};
+    if(!record?.id||!task?.id)return false;
+    const sourceKey=String(task.id).startsWith("auto:listen:")?"qualityHistory":"coachingHistory";
+    const state=window.crmGetLocalState?.();
+    const patch=(rows,item,link,merge=false)=>{
+      if(!Array.isArray(rows))return;
+      const index=rows.findIndex(row=>String(row?.id)===String(item.id)||
+        (link&&item[link]&&String(row?.[link]||"")===String(item[link])));
+      if(index<0)rows.unshift(item);
+      else if(merge)rows[index]={...rows[index],...item};
+      else rows[index]=item;
+    };
+    const entries=[[sourceKey,record,sourceKey==="qualityHistory"?"qualityTaskId":"coachingTaskId"],
+      ["tasks",task,null,true],...(history?[["taskHistory",history,"taskId"]]:[])];
+    for(const [key,item,link,merge] of entries){
+      patch(state?.[key],item,link,merge);
+      const base=cloudBase.get(key);
+      if(Array.isArray(base))patch(base,item,link,merge);
+      try{if(Array.isArray(state?.[key]))storedOriginal.call(localStorage,"capsule_"+key,JSON.stringify(state[key]));}catch{}
+    }
+    renderRemoteStateChanges(entries.map(([key])=>key));
+    window.dispatchEvent(new CustomEvent("cc:daily-task-completed",{detail:{task,history,record}}));
+    return true;
+  };
+
   function renderRemoteStateChanges(keys){
     const set=new Set(keys);
     const employees=set.has("employees")||set.has("archivedEmployees")||[...set].some(key=>key.startsWith("local:cc_onboarding_steps_")||key==="onboardingHistory");
