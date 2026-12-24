@@ -29,7 +29,7 @@
   const conflicts = (candidate,other) => overlaps(candidate,other) &&
     (!other.trainerId||candidate.trainerId===other.trainerId||
      (candidate.employeeIds||[]).some(id=>(other.employeeIds||[]).map(String).includes(String(id))));
-  let rows=[], options={employees:[],trainers:[],taxonomy:[]}, recordings=[], library=[], tab="upcoming", mode="week", anchor=today(), dialog, revision=0, channel, busy=false, returnDraft=null;
+  let rows=[], options={employees:[],trainers:[],taxonomy:[]}, recordings=[], library=[], tab="upcoming", mode="week", anchor=today(), dialog, revision=0, channel, supportRefreshTimer=null, busy=false, returnDraft=null;
   let mountedAccount=null,accessEpoch=0;
   const suspended=new Map();
   const account=()=>window.crmCurrentProfile?.()?.id||null;
@@ -56,6 +56,20 @@
     if(seq!==revision||!current(t))return false;
     rows=agenda||[];options=opts;recordings=recorded||[];library=lib.data||[];render();renderQuality();return true;
   }
+  async function refreshSupportState() {
+    const t=token(),{data,error}=await db().from("crm_training_library").select("*").order("title").limit(500);
+    verify(t);if(error)throw Error(error.message);library=data||[];
+    const edit=$("[data-st-library-form]",dialog);
+    if(edit?.dataset.id){
+      const result=await db().from("crm_training_materials").select("id,name,mime_type").eq("training_id",edit.dataset.id);
+      verify(t);if(result.error)throw Error(result.error.message);
+      const host=$("[data-st-files]",edit);if(host)host.innerHTML=(result.data||[]).map(x=>`<button type="button" data-st-file="${esc(x.id)}">${esc(x.name)}</button>`).join("");
+    }
+    const host=$("[data-st-materials]",dialog);
+    if(host?.dataset.library){const selected=[...host.querySelectorAll('[name="materialRecording"]:checked')].map(x=>x.value);await loadMaterials(host,host.dataset.library,selected);verify(t)}
+    if(active())render();
+  }
+  const scheduleSupportRefresh=()=>{clearTimeout(supportRefreshTimer);supportRefreshTimer=setTimeout(()=>void safe(refreshSupportState),120)};
   function card(s) {
     return `<button class="st-card" data-st-open="${esc(s.id)}"><span>${esc(s.time||"—")} · ${esc(s.duration||60)} min</span><strong>${esc(s.title)}</strong><small>${esc((s.employeeIds||[]).map(person).join(" · "))}</small><i>${esc(status(s))}</i></button>`;
   }
@@ -196,6 +210,34 @@
       <label class="st-field"><span>Ajouter un vocal au support réutilisable</span><input type="file" data-st-audio accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm"></label>
       <button type="button" data-st-upload>Importer et sélectionner</button>`;
   }
+  async function fileDigest(file) {
+    if(!window.crypto?.subtle)throw Error("Le navigateur ne peut pas vérifier le fichier sélectionné.");
+    const bytes=await file.arrayBuffer(),hash=await window.crypto.subtle.digest("SHA-256",bytes);
+    return [...new Uint8Array(hash)].map(x=>x.toString(16).padStart(2,"0")).join("");
+  }
+  const safeFileName=file=>String(file.name||"support").replace(/[\\/]/g,"_").slice(-120)||"support";
+  const duplicateUpload=error=>error?.code==="Duplicate"||String(error?.statusCode||error?.status||"")==="409"||/resource already exists|already exists|duplicate/i.test(String(error?.message||""));
+  const stableJson=value=>JSON.stringify(value,(key,item)=>item&&typeof item==="object"&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(k=>[k,item[k]])):item);
+  async function ensureTrainingMaterial(trainingId,file,digest,t) {
+    const path=`${trainingId}/sha256-${digest}-${safeFileName(file)}`,mime=file.type||"application/octet-stream",owner=window.crmCurrentProfile().id;
+    const matches=row=>row&&String(row.training_id)===String(trainingId)&&row.storage_path===path&&row.name===file.name&&Number(row.size_bytes)===Number(file.size)&&row.mime_type===mime;
+    const existing=await db().from("crm_training_materials").select("id,training_id,name,storage_path,mime_type,size_bytes").eq("storage_path",path).maybeSingle();
+    verify(t);
+    if(existing.error)throw Error(existing.error.message);
+    if(existing.data){if(!matches(existing.data))throw Error("Un support portant le même identifiant existe avec un contenu différent.");return existing.data.id}
+    const upload=await db().storage.from("crm-training-files").upload(path,file,{contentType:mime,upsert:false});
+    verify(t);
+    if(upload.error&&!duplicateUpload(upload.error))throw Error(upload.error.message);
+    const insert=await db().from("crm_training_materials").insert({training_id:trainingId,name:file.name,storage_path:path,mime_type:mime,size_bytes:file.size,created_by:owner}).select("id,training_id,name,storage_path,mime_type,size_bytes").single();
+    verify(t);
+    if(insert.error){
+      const recovered=await db().from("crm_training_materials").select("id,training_id,name,storage_path,mime_type,size_bytes").eq("storage_path",path).maybeSingle();
+      verify(t);
+      if(recovered.error||!matches(recovered.data))throw Error("Fichier chargé, rattachement non confirmé. Tu peux réessayer sans créer de doublon.");
+      return recovered.data.id;
+    }
+    return insert.data.id;
+  }
   async function uploadAudio(button) {
     const t=token();
     const host=button.closest("[data-st-materials]"),id=host.dataset.library,file=$("[data-st-audio]",host)?.files[0];
@@ -203,16 +245,11 @@
     if(file.size>52428800||!file.type.startsWith("audio/"))throw Error("Vocal audio de 50 Mo maximum requis.");
     button.disabled=true;
     try {
-      const path=id+"/"+crypto.randomUUID()+"-"+file.name.replace(/[\\/]/g,"_");
-      const upload=await db().storage.from("crm-training-files").upload(path,file,{contentType:file.type,upsert:false});
-      verify(t);
-      if(upload.error)throw Error(upload.error.message);
-      const meta=await db().from("crm_training_materials").insert({training_id:id,name:file.name,storage_path:path,mime_type:file.type,size_bytes:file.size,created_by:window.crmCurrentProfile().id}).select("id").single();
-      verify(t);
-      if(meta.error)throw Error("Vocal chargé mais non rattaché : "+meta.error.message);
+      const digest=await fileDigest(file);verify(t);
+      const materialId=await ensureTrainingMaterial(id,file,digest,t);
       await call("crm_training_approve_content",{p_training:id});
       const selected=[...host.querySelectorAll('[name="materialRecording"]:checked')].map(x=>x.value);
-      await loadMaterials(host,id,[...selected,meta.data.id]);
+      await loadMaterials(host,id,[...selected,materialId]);
       toast("Vocal ajouté au support.");
     } finally {button.disabled=false}
   }
@@ -373,7 +410,7 @@
     const t=token();
     const l=library.find(x=>x.id===id)||{},c=l.content||{};
     const doc=(state().docs||[]).find(d=>d.path===documentPath);
-    modal(id?"Support de formation":"Créer un support",`<form data-st-library-form data-id="${esc(id)}">
+    modal(id?"Support de formation":"Créer un support",`<form data-st-library-form data-id="${esc(id)}" data-intent-id="${esc(id||crypto.randomUUID())}">
       ${field("Titre",`<input name="title" value="${esc(l.title||draft.title||doc?.name?.replace(/\.pdf$/i,"")||"")}" required maxlength="160" minlength="2">`)}
       ${field("Problématiques associées",`<select name="keys" multiple required>${options.taxonomy.map(x=>`<option value="${esc(x.key)}" ${(l.taxonomy_keys||draft.taxonomyKeys||[]).includes(x.key)?"selected":""}>${esc(x.label)}</option>`).join("")}</select>`)}
       ${field("Explications",`<textarea name="explanations" rows="4">${esc(c.explanations||"")}</textarea>`)}
@@ -383,6 +420,8 @@
         .map(d=>({id:d.path,name:d.name}))],c.document_path||documentPath||""))}
       ${field("Ajouter un PDF ou un vocal privé",'<input type="file" name="files" multiple accept="application/pdf,audio/*">')}
       <div data-st-files></div><footer><button type="submit" class="btn primary">Enregistrer le support</button></footer></form>`);
+    const form=$("[data-st-library-form]",dialog);
+    if(form){form.dataset.expectedUpdatedAt=l.updated_at||"";form.dataset.contentSnapshot=JSON.stringify(c)}
     if(id)void safe(async()=>{
       const {data,error}=await db().from("crm_training_materials").select("id,name,mime_type").eq("training_id",id);
       verify(t);
@@ -392,8 +431,10 @@
   }
   async function saveLibrary(form) {
     const t=token();
-    const fd=new FormData(form),id=form.dataset.id,old=library.find(x=>x.id===id);
-    const content={...(old?.content||{}),explanations:fd.get("explanations"),examples:fd.get("examples")};
+    const fd=new FormData(form),id=form.dataset.id||"",intentId=form.dataset.intentId||crypto.randomUUID(),fileList=[...form.elements.files.files];
+    if(fileList.some(file=>file.size>52428800))throw Error("Chaque support doit faire moins de 50 Mo.");
+    const filePlans=[];for(const file of fileList){filePlans.push({file,digest:await fileDigest(file)});verify(t)}
+    const content={...(JSON.parse(form.dataset.contentSnapshot||"{}")),explanations:fd.get("explanations"),examples:fd.get("examples")};
     const selectedPath=String(fd.get("documentPath")||"");
     if(selectedPath&&selectedPath!==content.document_path) {
       const doc=(state().docs||[]).find(d=>d.path===selectedPath&&d.category==="formation");
@@ -407,22 +448,42 @@
       if(signed.error)throw Error("PDF privé inaccessible : "+signed.error.message);
       content.document_path=selectedPath;content.document_name=doc.name;
     }
-    const values={title:String(fd.get("title")).trim(),taxonomy_keys:fd.getAll("keys"),content,updated_at:new Date().toISOString()};
-    const result=id?await db().from("crm_training_library").update(values).eq("id",id).select("id").single():
-      await db().from("crm_training_library").insert({...values,created_by:window.crmCurrentProfile().id}).select("id").single();
-    verify(t);
-    if(result.error)throw Error(result.error.message);
-    const trainingId=result.data.id;
-    for(const file of form.elements.files.files) {
-      if(file.size>52428800)throw Error("Fichier supérieur à 50 Mo");
-      const path=trainingId+"/"+crypto.randomUUID()+"-"+file.name.replace(/[\\/]/g,"_");
-      const upload=await db().storage.from("crm-training-files").upload(path,file,{contentType:file.type,upsert:false});
+    const values={title:String(fd.get("title")).trim(),taxonomy_keys:fd.getAll("keys"),content,updated_at:new Date().toISOString()},owner=window.crmCurrentProfile().id;
+    const columns="id,created_by,updated_at,title,taxonomy_keys,content";
+    const sameValues=row=>row&&row.title===values.title&&stableJson(row.taxonomy_keys||[])===stableJson(values.taxonomy_keys)&&stableJson(row.content||{})===stableJson(values.content);
+    const sameDraft=row=>sameValues(row)&&String(row.created_by)===String(owner);
+    let row;
+    if(id){
+      const expected=form.dataset.expectedUpdatedAt;
+      if(!expected)throw Error("La version de ce support n’est pas connue. Ferme-le puis rouvre-le avant d’enregistrer.");
+      const result=await db().from("crm_training_library").update(values).eq("id",id).eq("updated_at",expected).select(columns).single();
       verify(t);
-      if(upload.error)throw Error(upload.error.message);
-      const meta=await db().from("crm_training_materials").insert({training_id:trainingId,name:file.name,storage_path:path,mime_type:file.type||"application/octet-stream",size_bytes:file.size,created_by:window.crmCurrentProfile().id});
+      if(result.error){
+        const recovered=await db().from("crm_training_library").select(columns).eq("id",id).maybeSingle();verify(t);
+        if(recovered.error||!sameValues(recovered.data))throw Error("Le support a changé depuis son ouverture. Rouvre-le avant de réessayer.");
+        row=recovered.data;
+      }else row=result.data;
+    }else{
+      const check=await db().from("crm_training_library").select(columns).eq("id",intentId).maybeSingle();
       verify(t);
-      if(meta.error)throw Error("Support chargé mais non rattaché : "+meta.error.message);
+      if(check.error)throw Error(check.error.message);
+      if(check.data){if(!sameDraft(check.data))throw Error("Cette sauvegarde a changé dans un autre onglet. Le brouillon est conservé.");row=check.data}
+      else {
+        const inserted=await db().from("crm_training_library").insert({...values,id:intentId,created_by:owner}).select(columns).single();
+        verify(t);
+        if(inserted.error){
+          const recovered=await db().from("crm_training_library").select(columns).eq("id",intentId).maybeSingle();
+          verify(t);
+          if(recovered.error||!sameDraft(recovered.data))throw Error("Le support n’a pas été confirmé. Le même brouillon peut être repris sans créer de doublon.");
+          row=recovered.data;
+        }else row=inserted.data;
+      }
+      form.dataset.id=intentId;
     }
+    form.dataset.expectedUpdatedAt=row.updated_at||values.updated_at;
+    form.dataset.contentSnapshot=JSON.stringify(row.content||content);
+    const trainingId=row.id;
+    for(const plan of filePlans)await ensureTrainingMaterial(trainingId,plan.file,plan.digest,t);
     await call("crm_training_approve_content",{p_training:trainingId});
     return trainingId;
   }
@@ -508,7 +569,9 @@
     const t=token();
     channel=db().channel("simplified-training-"+crypto.randomUUID()).on("postgres_changes",
       {event:"*",schema:"public",table:"crm_state",filter:"state_key=eq.trainingAgenda"},
-      ()=>{if(current(t))void safe(refresh)}).subscribe();
+      ()=>{if(current(t))void safe(refresh)})
+      .on("postgres_changes",{event:"*",schema:"public",table:"crm_training_library"},scheduleSupportRefresh)
+      .on("postgres_changes",{event:"*",schema:"public",table:"crm_training_materials"},scheduleSupportRefresh).subscribe();
   }
   function restoreSuspended(){
     const t=token(),list=suspended.get(t.id);if(!list?.length)return;
@@ -552,6 +615,20 @@
         if(!active()||tab!=="quality")return;
         const host=$("#profileContent");if(!host)return;
         const records=(state().trainingHistory||[]).filter(h=>h.employeeId!=null&&String(h.employeeId)===String(id));
+        const known=new Set(records.map(h=>String(h.eventId||h.sessionId||h.trainingSessionId||"")+":"+String(h.employeeId)));
+        const supplemental=(state().trainingAgenda||[]).filter(s=>s.managedSchedule&&s.status==="completed"&&
+          [...(s.employeeIds||[]),...(s.presentEmployeeIds||[])].some(personId=>String(personId)===String(id))&&
+          !known.has(String(s.id)+":"+String(id))).map(s=>{
+            const followup=s.followup?.[String(id)],present=(s.presentEmployeeIds||[]).some(personId=>String(personId)===String(id));
+            const proof=(state().qualityHistory||[]).find(x=>String(x.id)===String(followup?.observationId))||
+              (state().qualityHistory||[]).find(x=>String(x.trainingSessionId)===String(s.id)&&String(x.employeeId)===String(id));
+            return {eventId:s.id,employeeId:id,title:s.title||s.librarySnapshot?.title||"Formation",date:s.actualDate||s.date||"",
+              status:!present?"Absent · reste à former":followup?.outcome==="acquired"?"Acquis":followup?.outcome==="rework"?"À retravailler":"Suivi à documenter",
+              trainer:followup?.reviewedBy||"",details:proof?.notes||"",coveredContent:s.librarySnapshot?.description||"",
+              observations:proof?.notes||"",notes:followup?.outcome||"",librarySnapshot:s.librarySnapshot||null};
+          });
+        records.push(...supplemental);
+        records.sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
         if(!records.length)return;
         const section=document.createElement("section");section.id="ccProfileTrainingHistory";section.className="panel";
         section.innerHTML=`<div class="panel-head"><div class="panel-title">Historique des formations</div></div>
@@ -680,6 +757,8 @@
     libraryEditor(linked.data?.id||"",path);
   };
   window.crmRenderFormationAgenda=mount;
+  window.ccOpenSimpleTrainingLibrary=()=>{if(!active())return false;window.crmGo?.("formationAgenda");tab="supports";render();return true};
+  window.ccSimpleTrainingRefreshQuality=()=>{if(active())renderQuality()};
   $("#nav")?.addEventListener("click",e=>{if(e.target.closest('[data-page="formationAgenda"]'))queueMicrotask(render)});
   window.addEventListener("cc:crm-cloud-ready",mount);
   window.addEventListener("focus",()=>{if(allowed())void safe(refresh)});

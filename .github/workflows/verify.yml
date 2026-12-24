@@ -86,4 +86,17 @@ jobs:
           node tests/formation-mount-browser.mjs
           node tests/synthesis-groups-browser.mjs
           node tests/synthesis-live-browser.mjs
+      - name: Test training documents and reviews with PostgreSQL, PostgREST and Chromium
+        env:
+          TRAINING_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/capsule_test
+          TRAINING_POSTGREST_DOCKER: "1"
+          TRAINING_BROWSER: "1"
+        run: |
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/training-recipe" pg@8.16.3 playwright@1.55.0
+          export PG_MODULE="$RUNNER_TEMP/training-recipe/node_modules/pg/lib/index.js"
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/training-recipe/node_modules/playwright/index.mjs"
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
+          docker pull postgrest/postgrest:v12.2.3
+          node tests/training-simplified-postgres.mjs
+          node tests/training-full-index-browser.mjs
 

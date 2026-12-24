@@ -9,7 +9,7 @@ const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href)
 let html=await readFile(path.join(root,"index.html"),"utf8");
 html=html.replace(/<script\b[^>]*\bsrc=["'][^"']+["'][^>]*><\/script>/gi,"");
 const setup=`<script>
-window.crmCanPage=()=>true;window.crmCurrentRole=()=>"chef_plateau";window.crmGo=go;
+window.crmCanPage=()=>true;window.crmCurrentRole=()=>"chef_plateau";window.crmCurrentProfile=()=>({id:"fixture-chef"});window.crmGo=go;
 document.querySelector("#authGate").hidden=true;
 window.ccOccupationalTrack={valid:x=>x||""};
 const fixtureRows=["detail","review","task"].map(id=>({etag:"v1",session:{id,managedSchedule:true,status:"completed",title:id,actualDate:"2026-12-22",employeeIds:["1"],employeeNames:["A"],presentEmployeeIds:["1"],taxonomyKeys:["quality:objection"],followup:{}}}));
@@ -33,7 +33,7 @@ const server=createServer(async(req,res)=>{
  if(u.pathname==="/"){res.writeHead(200,{"content-type":"text/html; charset=utf-8"}).end(html);return}
  const file=path.resolve(root,"."+u.pathname);
  if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return}
- try{res.writeHead(200,{"content-type":u.pathname.endsWith(".js")?"text/javascript":"text/css"}).end(await readFile(file))}
+ try{const content=await readFile(file);res.writeHead(200,{"content-type":u.pathname.endsWith(".js")?"text/javascript":"text/css"}).end(content)}
  catch{res.writeHead(404).end()}
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
@@ -52,7 +52,7 @@ try{
  await page.locator('#modalForm button[type="submit"]').click();
  await page.waitForFunction(()=>fixtureCalls.length===1);
  await page.locator('[data-st-tab="review"]').click();
- await page.locator('.st-card').filter({hasText:"review"}).locator('[data-st-review]').click();
+ await page.locator('[data-st-review="review"]').click();
  await page.locator('#modalForm [name="notes"]').fill("Observation entrée");
  await page.locator('#modalForm [name="category"]').press("Enter");
  await page.waitForFunction(()=>fixtureCalls.length===2);

@@ -1,13 +1,13 @@
 // Called only with a disposable local PostgreSQL database and PostgREST.
 import {readFile,mkdir} from "node:fs/promises";
-import {spawn} from "node:child_process";
+import {spawn,spawnSync} from "node:child_process";
 import {createServer} from "node:http";
 import {createServer as socketServer} from "node:net";
 import {createHmac} from "node:crypto";
 import path from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import assert from "node:assert/strict";
-if(!process.env.TRAINING_PG_PORT||!process.env.POSTGREST_BIN||!process.env.PLAYWRIGHT_MODULE||!process.env.CHROME_BIN)
+if(!process.env.TRAINING_PG_URL||(!process.env.POSTGREST_BIN&&!process.env.TRAINING_POSTGREST_DOCKER)||!process.env.PLAYWRIGHT_MODULE||!process.env.CHROME_BIN)
   throw Error("Recette navigateur locale incomplète");
 const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
@@ -19,10 +19,20 @@ const token=(n,role)=>{
   return body+"."+createHmac("sha256",secret).update(body).digest("base64url");
 };
 const tokens={formation:token(1,"responsable_formation"),quality:token(2,"chef_plateau"),rh:token(3,"rh")};
-const rest=spawn(process.env.POSTGREST_BIN,[],{windowsHide:true,stdio:["ignore","pipe","pipe"],env:{...process.env,
+const {default:pg}=await import(pathToFileURL(process.env.PG_MODULE).href);
+const storageDb=new pg.Client({connectionString:process.env.TRAINING_PG_URL});
+await storageDb.connect();
+let loseUploadReply=true,loseMetadataReply=true;
+const dockerName="capsule-training-"+crypto.randomUUID();
+const restEnv={...process.env,
  Path:process.env.PG_BIN+path.delimiter+(process.env.Path||process.env.PATH),
- PGRST_DB_URI:"postgres://authenticator@127.0.0.1:"+process.env.TRAINING_PG_PORT+"/postgres",
- PGRST_DB_SCHEMAS:"public",PGRST_DB_ANON_ROLE:"anon",PGRST_JWT_SECRET:secret,PGRST_SERVER_HOST:"127.0.0.1",PGRST_SERVER_PORT:String(port)}});
+ PGRST_DB_URI:process.env.TRAINING_PG_URL,
+ PGRST_DB_SCHEMAS:"public",PGRST_DB_ANON_ROLE:"anon",PGRST_JWT_SECRET:secret,PGRST_SERVER_HOST:"127.0.0.1",PGRST_SERVER_PORT:String(port)};
+const rest=process.env.TRAINING_POSTGREST_DOCKER
+ ?spawn("docker",["run","--rm","--network","host","--name",dockerName,
+   ...["PGRST_DB_URI","PGRST_DB_SCHEMAS","PGRST_DB_ANON_ROLE","PGRST_JWT_SECRET","PGRST_SERVER_HOST","PGRST_SERVER_PORT"].flatMap(k=>["-e",k]),
+   "postgrest/postgrest:v12.2.3"],{stdio:["ignore","pipe","pipe"],env:restEnv})
+ :spawn(process.env.POSTGREST_BIN,[],{windowsHide:true,stdio:["ignore","pipe","pipe"],env:restEnv});
 let restLog="";for(const stream of [rest.stdout,rest.stderr])stream.on("data",c=>{restLog=(restLog+c).slice(-2000)});
 rest.on("exit",c=>{restLog+=" exit="+c});
 let browser,server;
@@ -38,7 +48,7 @@ try {
   window.closeModal=()=>{document.querySelector("#nativeModal").hidden=true};
   const who=new URLSearchParams(location.search).get("who")||"formation";
   window.crmCurrentRole=()=>({formation:"responsable_formation",quality:"chef_plateau",rh:"rh"})[who];
-  window.crmCanPage=()=>who!=="rh";window.crmCurrentProfile=()=>({id:"00000000-0000-0000-0000-000000000001"});
+  window.crmCanPage=()=>who!=="rh";window.crmCurrentProfile=()=>({id:"00000000-0000-0000-0000-00000000000"+({formation:1,quality:2,rh:3})[who]});
   window.crmGetLocalState=()=>({qualityHistory:[]});window.crmToast=()=>{};
   window.crmSupabase={rpc:async(name,args)=>{const r=await fetch("/api/rpc/"+name+"?who="+who,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(args)});const d=await r.json();return r.ok?{data:d}:{error:d}},
    from:table=>{let method="GET",body,params=new URLSearchParams(),single=false;
@@ -49,6 +59,10 @@ try {
        insert(v){method="POST";body=v;return this},update(v){method="PATCH";body=v;return this},
        single(){single=true;return run()},maybeSingle(){single=true;return run()},limit(){return run()},
        then(resolve,reject){return run().then(resolve,reject)}}},
+   storage:{from:bucket=>({upload:async(path,file)=>{
+     const r=await fetch("/storage?bucket="+bucket+"&path="+encodeURIComponent(path),{method:"POST",headers:{"content-type":file.type},body:file});
+     const d=await r.json();return r.ok?{data:d}:{error:d};
+   }})},
    channel:()=>({on(){return this},subscribe(){return this}}),removeChannel:()=>{}};
   document.addEventListener("click",e=>{const b=e.target.closest("[data-page]");if(b){document.querySelectorAll(".screen").forEach(s=>s.classList.toggle("active",s.id==="screen-"+b.dataset.page))}});
   </script><script src="/src/training-simplified.js"></script>`;
@@ -57,12 +71,26 @@ try {
       const u=new URL(req.url,"http://localhost"),who=u.searchParams.get("who")||"formation";
       if(u.pathname==="/"){res.setHeader("content-type","text/html; charset=utf-8");res.end(html);return}
       if(u.pathname==="/favicon.ico"){res.writeHead(204).end();return}
+      if(u.pathname==="/storage"&&req.method==="POST"){
+        const bucket=u.searchParams.get("bucket"),name=u.searchParams.get("path");
+        if(bucket!=="crm-training-files"||!name)throw Error("storage fixture");
+        let size=0;for await(const chunk of req)size+=chunk.length;
+        const exists=await storageDb.query("select 1 from storage.objects where bucket_id=$1 and name=$2",[bucket,name]);
+        if(exists.rowCount){res.writeHead(409,{"content-type":"application/json"}).end(JSON.stringify({code:"Duplicate",message:"Already exists"}));return}
+        await storageDb.query("insert into storage.objects values ($1,$2,$3)",[bucket,name,JSON.stringify({mimetype:req.headers["content-type"],size})]);
+        if(loseUploadReply){loseUploadReply=false;res.writeHead(503,{"content-type":"application/json"}).end(JSON.stringify({message:"Réponse interrompue"}));return}
+        res.writeHead(200,{"content-type":"application/json"}).end("{}");return;
+      }
       if(u.pathname.startsWith("/api/")){
         if(!tokens[who])throw Error("role");
         const chunks=[];for await(const c of req)chunks.push(c);
-        const response=await fetch("http://127.0.0.1:"+port+u.pathname.slice(4),{method:req.method,
+        const query=new URLSearchParams(u.searchParams);query.delete("who");
+        const response=await fetch("http://127.0.0.1:"+port+u.pathname.slice(4)+(query.size?"?"+query:""),{method:req.method,
           headers:{authorization:"Bearer "+tokens[who],"content-type":"application/json",Prefer:"return=representation"},
           ...(["GET","HEAD"].includes(req.method)?{}:{body:Buffer.concat(chunks)})});
+        if(u.pathname==="/api/crm_training_materials"&&req.method==="POST"&&response.ok&&loseMetadataReply){
+          loseMetadataReply=false;res.writeHead(503,{"content-type":"application/json"}).end(JSON.stringify({message:"Réponse interrompue"}));return;
+        }
         res.writeHead(response.status,{"content-type":"application/json"});res.end(await response.text());return;
       }
       if(!["/src/training-simplified.js","/src/training-simplified.css"].includes(u.pathname))throw Error("path");
@@ -83,13 +111,13 @@ try {
   await first.goto(url+"?who=formation");await second.goto(url+"?who=quality");
   await first.locator('[data-page="formationAgenda"]').click();
   const screenshot=async(page,name)=>{if(process.env.TRAINING_SCREENSHOT_DIR){await mkdir(process.env.TRAINING_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.TRAINING_SCREENSHOT_DIR,name+".png"),fullPage:true})}};
-  await first.locator('[data-st-tab="agenda"]').click();await screenshot(first,"agenda-local");
+  await first.locator('.st-tabs [data-st-tab="agenda"]').click();await screenshot(first,"agenda-local");
   await first.setViewportSize({width:390,height:844});
   await first.locator('[data-st-day]').first().waitFor();
   assert.equal(await first.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
   await screenshot(first,"agenda-mobile-local");
   await first.setViewportSize({width:1280,height:800});
-  await first.locator('[data-st-tab="upcoming"]').click();
+  await first.locator('.st-tabs [data-st-tab="upcoming"]').click();
   await first.locator("[data-st-new]").click();
   await screenshot(first,"programmation-locale");
   await first.locator('[name="title"]').fill("Séance navigateur");
@@ -103,13 +131,13 @@ try {
   assert.equal(await first.locator('[name="time"]').inputValue(),"12:00");
   assert.deepEqual(await first.locator('[name="employeeIds"]').evaluate(el=>[...el.selectedOptions].map(o=>o.value)),["1","2"]);
   await first.locator('[data-st-schedule] button[type="submit"]').click();
-  await first.locator('[data-st-open]').filter({hasText:"Séance navigateur"}).waitFor();
+  await first.locator('tr').filter({hasText:"Séance navigateur"}).locator('[data-st-open]').waitFor();
   await second.evaluate(()=>window.dispatchEvent(new Event("focus")));
   await second.locator('[data-page="formationAgenda"]').click();
-  await second.locator('[data-st-open]').filter({hasText:"Séance navigateur"}).click();
+  await second.locator('tr').filter({hasText:"Séance navigateur"}).locator('[data-st-open]').click();
   await second.locator('[name="present"][value="2"]').uncheck();
   await second.locator('[data-st-complete] button[type="submit"]').click();
-  await second.locator('[data-st-tab="history"]').click();
+  await second.locator('.st-tabs [data-st-tab="history"]').click();
   await second.locator('[data-st-open]').filter({hasText:"Séance navigateur"}).click();
   await second.locator('dialog[open] [data-st-review]').first().click();
   assert.equal(await second.locator('dialog.st-dialog[open]').count(),0);
@@ -123,7 +151,7 @@ try {
   const response=await reviewResponse;
   assert.equal(response.status(),200,await response.text());
   await second.locator('#nativeModal').waitFor({state:"hidden"});
-  await second.locator('[data-st-tab="history"]').click();
+  await second.locator('.st-tabs [data-st-tab="history"]').click();
   await second.locator('[data-st-open]').filter({hasText:"Séance navigateur"}).click();
   await second.locator('[data-st-evidence]').waitFor();
   await second.locator('[data-st-retrain]').waitFor();
@@ -132,7 +160,22 @@ try {
   await second.locator('dialog').last().getByText("Contenu pédagogique",{exact:false}).waitFor();
   const denied=await fetch("http://127.0.0.1:"+port+"/rpc/crm_training_schedule_read",{method:"POST",headers:{authorization:"Bearer "+tokens.rh,"content-type":"application/json"},body:"{}"});
   assert.equal(denied.status,403);
-  console.log("OK : Chrome, deux rôles, PostgREST réel, séance et validation individuelle ; RH refusé");
+  // A lost upload response and a lost metadata response must reuse the same file and support.
+  await first.locator('.st-tabs [data-st-tab="supports"]').click();
+  await first.locator('[data-st-lib-new]').click();
+  const form=first.locator('[data-st-library-form]');
+  await form.locator('[name="title"]').fill("Support importé");
+  await form.locator('[name="keys"]').selectOption(["quality:objection"]);
+  await form.locator('[name="files"]').setInputFiles({name:"cours.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-fixture")});
+  await form.locator('button[type="submit"]').click();
+  await first.waitForFunction(()=>document.querySelector('[data-st-library-form]')?.dataset.id);
+  await form.locator('button[type="submit"]').click();
+  await form.waitFor({state:"hidden"});
+  const saved=await storageDb.query("select count(*)::int n from crm_training_materials where name='cours.pdf'");
+  const objects=await storageDb.query("select count(*)::int n from storage.objects where bucket_id='crm-training-files' and name like '%cours.pdf'");
+  assert.equal(saved.rows[0].n,1);assert.equal(objects.rows[0].n,1);
+  console.log("OK : Chrome, deux rôles, PostgREST réel, séance et validation ; import simulé avec deux réponses perdues, un seul fichier et rattachement ; RH refusé");
 } finally {
-  await browser?.close();server?.close();rest.kill();
+  await browser?.close();server?.close();rest.kill();await storageDb.end();
+  if(process.env.TRAINING_POSTGREST_DOCKER)spawnSync("docker",["rm","-f",dockerName],{stdio:"ignore",timeout:15000});
 }
