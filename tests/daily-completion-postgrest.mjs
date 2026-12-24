@@ -141,4 +141,12 @@ test("daily completion: permissions, failure, retry, concurrency, legacy clients
     assert.equal(r.status,409,JSON.stringify([key,r]));
     assert.ok((await state(key)).length>0);
   }
+  const extra={...listens[0],id:listens[0].id.replace(/:1$/,":99")};
+  assert.equal((await request("/crm_state?state_key=eq.tasks",{method:"PATCH",body:{payload:[extra,...tasks]}})).status,204);
+  const withoutId=record(extra);delete withoutId.id;
+  const beforeMalformed=await state("qualityHistory");
+  assert.equal((await request("/crm_state?state_key=eq.qualityHistory",{method:"PATCH",body:{payload:[withoutId,...beforeMalformed]}})).status,204);
+  const noStableId=await complete(extra,record(extra));
+  assert.equal(noStableId.status,409,JSON.stringify(noStableId));
+  assert.deepEqual((await state("qualityHistory"))[0],withoutId);
 });

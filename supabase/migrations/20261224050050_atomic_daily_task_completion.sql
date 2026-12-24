@@ -112,7 +112,7 @@ begin
     raise exception 'Compte rendu à associer introuvable' using errcode='PT409';
   end if;
   if v_count=1 then
-    if nullif(v_existing->>'trainingSessionId','') is not null or
+    if nullif(v_existing->>'id','') is null or nullif(v_existing->>'trainingSessionId','') is not null or
        (nullif(v_existing->>'employeeId','') is not null and v_existing->>'employeeId'<>v_employee) or
        v_existing->>'employee' is distinct from v_task->>'employee' or
        (nullif(v_existing->>v_link,'') is not null and v_existing->>v_link<>p_task_id) or
