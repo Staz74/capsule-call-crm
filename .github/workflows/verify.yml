@@ -86,4 +86,5 @@ jobs:
           node tests/formation-mount-browser.mjs
           node tests/synthesis-groups-browser.mjs
           node tests/synthesis-live-browser.mjs
+          node tests/recruitment-board-browser.mjs
 
