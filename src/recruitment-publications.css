@@ -1,37 +1,81 @@
 .cc-pub,.cc-pub-dialog{
-  --pub-text:var(--ink,#f5f5f5);
-  --pub-muted:var(--muted,#b8aaa7);
-  --pub-line:var(--line,#3d3333);
-  --pub-panel:color-mix(in srgb,var(--bg,#171414) 94%,var(--ink,#f5f5f5) 6%);
-  --pub-field:color-mix(in srgb,var(--bg,#171414) 89%,var(--ink,#f5f5f5) 11%);
+  --pub-text:var(--v2-text,#fbf1f0);
+  --pub-muted:var(--v2-muted,#c1abb2);
+  --pub-line:var(--v2-line,#604450);
+  --pub-line-soft:var(--v2-line-soft,#49333d);
+  --pub-panel:var(--v2-surface,#21171f);
+  --pub-card:var(--v2-surface-2,#2a1e27);
+  --pub-field:var(--v2-surface-3,#34252f);
+  --pub-accent:var(--v2-pink,#f2a6bb);
   color:var(--pub-text);
 }
-.cc-pub{display:grid;gap:12px}
+.cc-pub{display:grid;gap:12px;padding:16px}
+body.cc-v2 #ccRecruitmentRoot .cc-rec-panel.cc-pub{
+  background:linear-gradient(135deg,#351a35,#241426 85%);
+  border:1px solid #75405f;
+  border-radius:15px;
+  box-shadow:inset 0 1px #ff9bca12;
+}
+body.cc-v2 #ccRecruitmentRoot .cc-pub>header{
+  padding:0 0 12px;
+  background:transparent;
+  border-bottom:1px solid var(--pub-line-soft);
+}
 .cc-pub h3,.cc-pub h4,.cc-pub p{margin:0}
-.cc-pub h3{margin-top:8px;font-size:1.04rem}
-.cc-pub-actions,.cc-pub-badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.cc-pub-actions label,.cc-pub-dialog label{display:grid;gap:5px;font-size:.88rem}
-.cc-pub select,.cc-pub-dialog input,.cc-pub-dialog select,.cc-pub-dialog textarea{background:var(--pub-field);color:var(--pub-text);border:1px solid var(--pub-line);border-radius:9px;padding:8px;max-width:100%}
-.cc-pub-channel,.cc-pub-history{border:1px solid var(--pub-line);border-radius:13px;background:var(--pub-panel);color:var(--pub-text);min-width:0}
-.cc-pub-channel>summary{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px;cursor:pointer;flex-wrap:wrap}
-.cc-pub-channel summary small,.cc-pub small{color:var(--pub-muted)}
+.cc-pub h3{margin-top:8px;font-size:1.04rem;color:var(--pub-accent)}
+.cc-pub h4{font-size:.95rem}
+.cc-pub-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cc-pub-actions label,.cc-pub-dialog label{display:grid;gap:5px;font-size:.88rem;color:var(--pub-muted)}
+.cc-pub select,.cc-pub-dialog input,.cc-pub-dialog select,.cc-pub-dialog textarea{
+  background:var(--pub-field);color:var(--pub-text);border:1px solid var(--pub-line);
+  border-radius:9px;padding:8px;max-width:100%;color-scheme:dark;
+}
+.cc-pub-channel,.cc-pub-history{
+  border:1px solid var(--pub-line-soft);border-radius:13px;
+  background:var(--pub-card);color:var(--pub-text);min-width:0;
+}
+.cc-pub-channel>summary{
+  display:flex;justify-content:space-between;align-items:center;gap:12px;
+  padding:14px;cursor:pointer;list-style:none;
+}
+.cc-pub-channel>summary::-webkit-details-marker{display:none}
+.cc-pub-channel>summary::after{
+  content:"";width:8px;height:8px;flex:0 0 8px;margin-right:4px;
+  border-right:2px solid var(--pub-accent);border-bottom:2px solid var(--pub-accent);
+  transform:rotate(45deg);
+}
+.cc-pub-channel[open]>summary::after{transform:rotate(225deg)}
+.cc-pub-channel>summary:hover,.cc-pub-history>summary:hover{color:var(--pub-accent)}
+.cc-pub-channel summary small,.cc-pub small,.cc-pub-note{color:var(--pub-muted)}
 .cc-pub-channel summary small{display:block;margin-top:4px}
-.cc-pub-badges i{font-style:normal;font-size:.75rem;border-radius:20px;padding:5px 9px;background:#57304f;color:#ffd2eb}
-.cc-pub-badges i[data-state=todo]{background:#57341d;color:#ffdb9d}
-.cc-pub-badges i[data-state=done]{background:#254936;color:#bceacb}
-.cc-pub-badges i[data-state=review]{background:#39305d;color:#ded0ff}
-.cc-pub-body,.cc-pub-job{display:grid;gap:9px;padding:12px 14px;border-top:1px solid var(--pub-line);min-width:0;overflow-wrap:anywhere}
-.cc-pub-btn,.cc-pub-dialog button{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid var(--pub-line);border-radius:9px;padding:7px 12px;color:var(--pub-text);background:var(--pub-field);font:inherit;text-decoration:none}
-.cc-pub-btn:hover,.cc-pub-dialog button:hover{border-color:#f45cb5}
-.cc-pub-history{padding:10px 12px}
+.cc-pub-body{display:grid;gap:10px;padding:12px 14px;border-top:1px solid var(--pub-line-soft);min-width:0;overflow-wrap:anywhere}
+.cc-pub-note{font-size:.88rem}
+.cc-pub-btn,.cc-pub-dialog button{
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+  border:1px solid var(--pub-line);border-radius:9px;padding:7px 12px;
+  color:var(--pub-text);background:var(--pub-field);font:inherit;text-decoration:none;
+}
+.cc-pub-btn:hover,.cc-pub-dialog button:hover{border-color:var(--pub-accent);color:#fff8f5}
+.cc-pub-history{padding:10px 12px;background:var(--pub-panel)}
 .cc-pub-history>summary{cursor:pointer}
-.cc-pub-dialog{width:min(480px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;border:1px solid var(--pub-line);border-radius:18px;background:var(--pub-panel);padding:20px;box-shadow:0 12px 50px #10071b80}
+.cc-pub-history[open]>summary{margin-bottom:10px}
+.cc-pub-history-actions{display:grid;gap:8px;padding:10px 0;border-top:1px solid var(--pub-line-soft)}
+.cc-pub-dialog{
+  width:min(480px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;
+  border:1px solid var(--pub-line);border-radius:18px;background:var(--pub-panel);
+  padding:20px;box-shadow:0 12px 50px #10071b80;
+}
 .cc-pub-dialog::backdrop{background:#10081999}
 .cc-pub-dialog form,.cc-pub-job-fields{display:grid;gap:11px}
 .cc-pub-dialog header,.cc-pub-dialog footer{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .cc-pub-job-fields{border-top:1px solid var(--pub-line);padding-top:10px}
 .cc-pub-dialog label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px}
-.cc-pub-error{color:var(--red,#e59aa3);margin:0}
-.cc-pub :focus-visible,.cc-pub-dialog :focus-visible{outline:2px solid var(--purple,#e9c4ca);outline-offset:2px}
-@media(max-width:600px){.cc-pub-channel>summary,.cc-pub-body,.cc-pub-job{padding:10px}.cc-pub-actions{align-items:flex-start}.cc-pub-dialog{padding:14px}}
+.cc-pub-error{color:#ff9dad;margin:0}
+.cc-pub :focus-visible,.cc-pub-dialog :focus-visible{outline:2px solid var(--pub-accent);outline-offset:2px}
+@media(max-width:600px){
+  .cc-pub{padding:10px}
+  .cc-pub-channel>summary,.cc-pub-body{padding:10px}
+  .cc-pub-actions{align-items:flex-start}
+  .cc-pub-dialog{padding:14px}
+}
 .cc-pub-dialog [hidden],.cc-pub [hidden]{display:none!important}

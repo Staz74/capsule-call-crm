@@ -10,7 +10,6 @@
     const parts=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now).map(p=>[p.type,p.value]));
     return parts.year+"-"+parts.month+"-"+parts.day;
   };
-  const label={todo:"À faire cette semaine",review:"En validation",done:"Fait",blocked:"Bloqué",paused:"En pause",reserve:"Réserve",budget:"Budget à valider"};
   const stateLabel={active:"Actif",paused:"En pause",reserve:"Réserve",budget:"Budget à valider"};
   const eventLabel={review:"Déposée / en validation",new:"Nouvelle annonce publiée",renewed:"Même annonce renouvelée",blocked:"Publication bloquée"};
   function status(channel,job,today=day()){
@@ -42,20 +41,20 @@
         const ads=data.campaigns.filter(a=>js.some(j=>j.id===a.channel_job_id));
         const filtered=ads.filter(a=>adFilter==="all"||a.status===(adFilter==="active"?"active":"ended"));
         const adDetail=a=>campaignDetail(a,c.kind)+(c.kind==="facebook"?btn("comments",a.id,"Commentaires du post"):"");
+        const lastPublication=[ev.find(e=>e.event_type!=="blocked")?.event_on,...ads.map(a=>a.published_on)].filter(Boolean).sort().at(-1);
         return `<details class="cc-pub-channel" data-pub-channel="${esc(c.id)}" ${opened.has(c.id)?"open":""}>
-          <summary><span><b>${esc(c.name)}</b><small>${esc(c.country)} · ${esc(js.filter(j=>j.enabled).map(j=>j.job).join(" / "))}</small></span>
-          <span class="cc-pub-badges">${js.map(j=>`<i data-state="${status(c,j,today())}">${esc(j.job)} · ${label[status(c,j,today())]}</i>`).join("")}</span></summary>
-          <div class="cc-pub-body"><p>${esc(c.reference_note||"Aucun repère renseigné")}</p>
-          <p>Dernier dépôt ou publication · ${format([ev.find(e=>e.event_type!=="blocked")?.event_on,...ads.map(a=>a.published_on)].filter(Boolean).sort().at(-1))}</p>
+          <summary><span><b>${esc(c.name)}</b><small>${esc(c.country)}${js.some(j=>j.enabled)?" · "+esc(js.filter(j=>j.enabled).map(j=>j.job).join(" / ")):""}</small></span></summary>
+          <div class="cc-pub-body">${c.reference_note?`<p class="cc-pub-note">${esc(c.reference_note)}</p>`:""}
+          ${lastPublication?`<p class="cc-pub-note">Dernier dépôt ou publication · ${format(lastPublication)}</p>`:""}
           <div class="cc-pub-actions"><a class="cc-pub-btn" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">Ouvrir ${c.kind==="facebook"?"le groupe":"le site"} ↗</a>${btn("edit",c.id,"Modifier le canal")}</div>
-          ${js.map(j=>`<div class="cc-pub-job"><b>${esc(j.job)}</b><small> · Tous les ${j.cadence_days} jours${c.state==="active"&&j.enabled&&c.state==="active"&&j.enabled&&j.next_due_on?" · Prochain point "+format(j.next_due_on):""}</small>
-          ${j.blocked_reason?`<p>Motif · ${esc(j.blocked_reason)}</p>`:""} ${btn("record",j.id,"Noter la publication")} ${btn("block",j.id,"Signaler un blocage")}</div>`).join("")}
           <h4>Annonces du canal</h4>${js.filter(j=>j.enabled).map(j=>btn("new-ad",j.id,"＋ Nouvelle annonce")).join("")}
           ${filtered.filter(a=>a.status==="active").map(adDetail).join("")||"<small>Aucune annonce active dans ce filtre.</small>"}
           <details class="cc-pub-history"><summary>Anciennes annonces (${filtered.filter(a=>a.status!=="active").length})</summary>${filtered.filter(a=>a.status!=="active").map(adDetail).join("")||"<small>Aucune ancienne annonce.</small>"}</details>
-          <details class="cc-pub-history"><summary>Historique des publications</summary>${ev.map(e=>`<p>${format(e.event_on)} · ${esc(eventLabel[e.event_type])}${e.reason?" · "+esc(e.reason):""}</p>`).join("")||"<small>Aucun dépôt noté.</small>"}</details></div></details>`;
+          <details class="cc-pub-history"><summary>Historique des publications</summary>
+          ${ev.map(e=>`<p>${format(e.event_on)} · ${esc(eventLabel[e.event_type])}${e.reason?" · "+esc(e.reason):""}</p>`).join("")||"<small>Aucun dépôt noté.</small>"}
+          ${js.map(j=>`<div class="cc-pub-history-actions"><b>${esc(j.job)}</b><div class="cc-pub-actions">${btn("record",j.id,"Noter la publication")} ${btn("block",j.id,"Signaler un blocage")}</div></div>`).join("")}</details></div></details>`;
       }
-      return `<section class="cc-rec-panel cc-pub"><header><div><h2>Annonces de recrutement</h2><p>Les rappels de publication, par canal et par métier.</p></div>${btn("add","","＋ Ajouter un canal")}</header>
+      return `<section class="cc-rec-panel cc-pub"><header><div><h2>Annonces de recrutement</h2><p>Canaux et annonces par métier.</p></div>${btn("add","","＋ Ajouter un canal")}</header>
         <div class="cc-pub-actions"><label>Pays <select data-pub-country><option value="">Tous les pays</option>${countries.map(c=>`<option ${c===country?"selected":""}>${esc(c)}</option>`).join("")}</select></label>
         <label>Annonces <select data-pub-filter>${[["all","Toutes"],["active","Actives"],["inactive","Inactives"]].map(([k,v])=>`<option value="${k}" ${k===adFilter?"selected":""}>${v}</option>`).join("")}</select></label>
         </div>
