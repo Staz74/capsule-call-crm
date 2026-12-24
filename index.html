@@ -992,19 +992,21 @@ function renderDash(){
  const inWeek=d=>{if(!d)return false;const x=new Date(d+"T12:00:00");return x>=monday&&x<=sunday};
  const active=employees.filter(e=>["Actif","Autonome"].includes(e.status)).length,beginner=employees.filter(e=>e.status==="Débutant").length,onboarding=employees.filter(e=>e.status==="En onboarding").length;
   const eligible=employees.filter(e=>["Actif","En onboarding","Débutant","Autonome"].includes(e.status)&&stageKeyForEmployee(e));
- const target=eligible.reduce((n,e)=>n+Number(controlRules.quality[stageKeyForEmployee(e)]?.listens||0),0);
+ const qualityRules=controlRules?.quality;
+ const target=qualityRules&&eligible.every(e=>qualityRules[stageKeyForEmployee(e)]?.listens!=null&&Number.isFinite(Number(qualityRules[stageKeyForEmployee(e)].listens)))
+   ?eligible.reduce((n,e)=>n+Number(qualityRules[stageKeyForEmployee(e)].listens),0):null;
  const done=qualityHistory.filter(x=>inWeek(x.date)&&eligible.some(e=>e.name===x.employee)).length;
  const open=tasks.filter(t=>!/termin|done|complete|annul|cancel/i.test(String(t.status||"")));
  const todayKey=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}-${String(today.getDate()).padStart(2,"0")}`;
  const late=open.filter(t=>t.due&&t.due<todayKey).length;
  $("#activeMetric").textContent=active;$("#beginnerMetric").textContent=beginner;$("#onboardingMetric").textContent=onboarding;
- $("#listensMetric").textContent=`${done} / ${target}`;$("#listensMeta").textContent=`${Math.max(0,target-done)} écoute(s) restante(s) sur les objectifs hebdomadaires`;
+ $("#listensMetric").textContent=target===null?"—":`${done} / ${target}`;$("#listensMeta").textContent=target===null?"Objectif qualité indisponible pour ce compte.":`${Math.max(0,target-done)} écoute(s) restante(s) sur les objectifs hebdomadaires`;
  $("#lateMetric").textContent=late;
  const recent=activeEmployees().sort((a,b)=>String(b.date||"").localeCompare(String(a.date||""))).slice(0,5);
  $("#dashEmployees").innerHTML=recent.map(e=>`<tr><td>${person(e)}</td><td>${pill(e.status)}</td><td><div style="display:flex;gap:7px;align-items:center"><div class="mini"><span style="width:${employeeOnboardingProgress(e).percent}%"></span></div>${employeeOnboardingProgress(e).percent}%</div></td><td>${esc(e.manager||"—")}</td></tr>`).join("")||`<tr><td colspan="4">Aucun collaborateur enregistré.</td></tr>`;
  $("#navcount").textContent=activeEmployees().length;$("#empfoot").textContent=activeEmployees().length+" collaborateur(s) actif(s)";
  const alerts=[];if(late)alerts.push(["!","Actions en retard",`${late} tâche(s) ont dépassé leur échéance.`,"tasks"]);
- const remaining=Math.max(0,target-done);if(remaining)alerts.push(["◇","Écoutes à réaliser",`${remaining} écoute(s) restent à effectuer cette semaine.`,"quality"]);
+ const remaining=target===null?null:Math.max(0,target-done);if(remaining)alerts.push(["◇","Écoutes à réaliser",`${remaining} écoute(s) restent à effectuer cette semaine.`,"quality"]);
  if(!alerts.length)alerts.push(["✓","Tout est à jour","Aucune action urgente détectée.","tasks"]);
  $("#alertCount").textContent=alerts.length;
  $("#dashAlerts").innerHTML=alerts.map(([ico,title,desc,page])=>`<div class="event"><div class="eventico">${ico}</div><div><b>${esc(title)}</b><small>${esc(desc)}</small></div><button class="link" data-go="${page}">Ouvrir</button></div>`).join("");
