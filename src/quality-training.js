@@ -105,7 +105,7 @@
   document.addEventListener("click",e=>{
     const associate=e.target.closest("[data-qt-associate]");if(associate){void openDocumentTraining(associate.dataset.qtAssociate).catch(onError);return}
     const open=e.target.closest("[data-qt-document]");if(open){void openDocumentSupport(open.dataset.qtDocument).catch(onError);return}
-    if(e.target.closest("[data-qt-library]")){documentSource=null;window.crmGo?.("quality");window.activateQualityTab?.("library");return}
+    if(e.target.closest("[data-qt-library]")){documentSource=null;if(window.ccOpenSimpleTrainingLibrary?.())return;window.crmGo?.("formationAgenda");return}
     if(e.target.closest("[data-qt-new],[data-qt-edit],[data-qt-cancel],[data-qt-create-for]"))documentSource=null;
     if(e.target.closest('[data-page="documents"]'))setTimeout(installDocumentsLink,0);
   });

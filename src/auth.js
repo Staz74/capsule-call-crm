@@ -2235,11 +2235,12 @@
     if(set.has("reports")||set.has("meetings")){window.renderReports?.();window.crmRenderSynthesis?.();if(set.has("meetings"))window.crmRenderFormationAgenda?.();}
     if(set.has("docs"))window.renderDocs?.();
     if(set.has("controlRules"))window.renderControlModule?.();
-    if(set.has("trainingAgenda"))window.crmRenderFormationAgenda?.();
+    if(set.has("trainingAgenda")){window.crmRenderFormationAgenda?.();window.crmRefreshTrainingHistoryProfile?.();}
     if(set.has("trainingThemes"))window.crmRenderSynthesisThemes?.();
     // Re-render once for each batch of synthesis inputs, under the current page permission.
     if(["trainingObservationArchiveInitialized","trainingObservationArchive","synthesisActions","taskHistory","trainingThemes"].some(key=>set.has(key)) && window.crmCanPage?.("synthesis"))window.crmRenderSynthesis?.();
     if(set.has("trainingHistory")){window.crmRefreshTrainingHistoryProfile?.();window.crmRenderFormationAgenda?.();}
+    if(set.has("qualityHistory")){window.ccSimpleTrainingRefreshQuality?.();window.crmRefreshTrainingHistoryProfile?.();}
     if(set.has("appPermissions"))window.crmApplyPermissions?.(currentProfile?.role);
     window.dispatchEvent(new Event("cc:dashboard-data-updated"));
   }
