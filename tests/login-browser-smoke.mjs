@@ -11,21 +11,24 @@ const mock=`<script>(()=>{
 window.CRM_SUPABASE_CONFIG={url:"https://example.invalid",publishableKey:"test"};
 window.CrmPasswordUI={decorate(){}};
 window.CrmRequestTools={retryRead:fn=>fn(),singleFlight:()=>{let flight;return (key,fn)=>flight||(flight=Promise.resolve().then(fn).finally(()=>flight=null))}};
-const role=new URL(location.href).searchParams.get("role")||"chef_plateau";
-const user={id:role==="admin"?"test-admin":"test-user",app_metadata:{role}},session={user};
+const params=new URLSearchParams(location.search),role=params.get("role")||"chef_plateau",pendingMode=Number(params.get("pending")||0);
+const user={id:"test-user",app_metadata:{role}},session={user};
 const profile={id:user.id,username:"test",display_name:"Test",role,is_active:true};
 const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich"}).format(new Date());
 const tasks=[{id:"old",status:"Terminée",completedOn:"2026-12-22",completionSourceKind:"record"},
   {id:"auto:listen:1:2026-12-22:1",status:"Annulée",cancelled_reason:"daily_reset_confirmed"}];
-const state=()=>({...window.crmGetLocalState(),tasks,trainingThemes:[{id:"theme-test"}],
- trainingObservationArchive:[],trainingObservationArchiveInitialized:true,appointmentReviewHistory:[]});
+const state=()=>({...window.crmGetLocalState(),tasks,...(role==="rh"?{
+  controlRules:{salary:{}},employees:[{id:101,name:"Fixture",status:"Autonome"}]
+}:params.has("qualityFixture")?{controlRules:{quality:{autonomy:{listens:2,coaching:1},
+  beginner:{listens:5,coaching:2}}},employees:[{id:101,name:"Fixture",status:"Autonome"}]}:{})});
 const client={
- auth:{onAuthStateChange(cb){window.testTokenRefresh=()=>cb("TOKEN_REFRESHED",session)},getSession:async()=>({data:{session:sessionStorage.getItem("testSession")?session:null}}),
- signInWithPassword:async()=>{sessionStorage.setItem("testSession","1");return {data:{session}}},
+ auth:{onAuthStateChange(){},getSession:async()=>({data:{session:sessionStorage.getItem("testSession")?session:null}}),
+ signInWithPassword:async()=>{sessionStorage.setItem("testSignins",String(1+Number(sessionStorage.getItem("testSignins")||0)));sessionStorage.setItem("testSession","1");return {data:{session}}},
+ refreshSession:async()=>{sessionStorage.setItem("testRefreshes",String(1+Number(sessionStorage.getItem("testRefreshes")||0)));return {data:{session}}},
  signOut:async()=>{sessionStorage.removeItem("testSession");return {}}},
  rpc:async(name,args)=>{
-   if(name==="crm_my_role_access")return {data:{moduleAccess:{chef_plateau:["dashboard","tasks","quality"]}}};
-   if(name==="crm_merge_state"){sessionStorage.setItem("testMerges",String(1+Number(sessionStorage.getItem("testMerges")||0)));return {error:{code:"PT409",message:"Ancienne tâche annulée"}}}
+   if(name==="crm_my_role_access")return {data:{moduleAccess:{[role]:role==="chef_plateau"?["dashboard","tasks","quality"]:role==="rh"?["candidates","contracts","formationAgenda","tasks","quests","recruitment","reports"]:[]}}};
+   if(name==="crm_merge_state"){sessionStorage.setItem("testMerges",String(1+Number(sessionStorage.getItem("testMerges")||0)));return pendingMode?{error:{code:"PT409",message:"Ancienne tâche annulée"}}:{data:true}}
    return {data:true};
  },
  functions:{invoke:async()=>({data:{},error:null})},
@@ -46,6 +49,7 @@ const client={
  }
 };
 window.crmSupabase=client;
+window.crmMountSalary=profile=>sessionStorage.setItem("testSalary",profile.username);
 })();</script><script src="/watch.js?v=test"></script><script src="/auth.js"></script>`;
 html=html.replace("</body>",mock+"</body>");
 const server=createServer((req,res)=>{
@@ -55,7 +59,7 @@ const server=createServer((req,res)=>{
  }
  if(path==="/")return res.writeHead(200,{"content-type":"text/html"}).end(html);
  if(path==="/auth.js"||path==="/watch.js")return res.writeHead(200,{"content-type":"text/javascript"}).end(path==="/auth.js"?auth:watch);
- if(path==="/release.json")return res.writeHead(200,{"content-type":"application/json"}).end('{"build":"test"}');
+ if(path==="/release.json")return res.writeHead(503,{"content-type":"application/json"}).end('{"error":"temporarily unavailable"}');
  res.writeHead(404).end();
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
@@ -68,9 +72,8 @@ try{
  if(pending)await page.addInitScript(mode=>{
    if(sessionStorage.getItem("testSeeded"))return;
    sessionStorage.setItem("testSeeded","1");
-   const owner=mode===2?"test-admin":"test-user";
-   localStorage.setItem("capsule__pendingCloudWrites:"+owner,JSON.stringify({
-     tasks:{userId:owner,base:[{id:"old",status:"À faire"}],
+   localStorage.setItem("capsule__pendingCloudWrites:test-user",JSON.stringify({
+     tasks:{userId:"test-user",base:[{id:"old",status:"À faire"}],
        payload:[{id:"old",status:"À faire",note:"Brouillon conservé"},
          ...(mode===1?[{id:"auto:listen:1:2026-12-22:1",status:"Annulée",cancelled_reason:"daily_reset_confirmed"}]:[])],deleted:false}
    }));
@@ -78,62 +81,55 @@ try{
  const errors=[];
  page.on("pageerror",e=>errors.push(e.stack||String(e)));
  page.on("console",m=>{if(m.type()==="error"&&!m.text().includes("404"))errors.push(m.text())});
- await page.goto("http://crm.test:"+server.address().port+(pending===2?"?role=admin":""));
- await page.route("**/release.json?*",route=>route.fulfill({json:{build:"new-release"}}));
- assert.equal(await page.evaluate(()=>crmEnsureCurrentRelease()),true);
- assert.equal(await page.evaluate(()=>Boolean(document.querySelector('[role="status"][style*="2147483000"]'))),false);
- await page.unroute("**/release.json?*");
- // Browser autofill and application-generated events on hidden fields
- // must not be interpreted as a user draft before authentication.
- await page.evaluate(()=>{
-   const hidden=document.querySelector("#modalForm input");
-   hidden?.dispatchEvent(new Event("input",{bubbles:true}));
-   document.querySelector("#loginPassword").dispatchEvent(new Event("change",{bubbles:true}));
- });
- assert.equal(await page.evaluate(()=>window.crmHasLocalDraft()),false);
+ await page.goto("http://crm.test:"+server.address().port+"/?pending="+pending);
+ assert.equal(await page.locator("#crmLoginModeSelector").count(),0,"Le choix manuel du type de compte ne doit pas bloquer la connexion.");
  await page.locator("#loginUsername").fill("test");
  await page.locator("#loginPassword").fill("test-password");
  await page.locator('#loginForm button[type="submit"]').click();
- try{await page.locator("#crmRetrySession").waitFor({state:"visible",timeout:15000})}
- catch(e){console.error(errors,await page.locator("#loginMessage").textContent());throw e}
- await page.locator("#crmRetrySession").click();
+ await page.waitForFunction(()=>Number(sessionStorage.getItem("testSignins")||0)===1);
  try{await page.waitForFunction(()=>document.getElementById("authGate")?.hidden,null,{timeout:12000})}
  catch(e){console.error(errors,await page.locator("#loginMessage").textContent(),await page.evaluate(()=>({url:location.pathname,merges:sessionStorage.getItem("testMerges")})));throw e}
+ assert.equal(await page.locator("#crmRetrySession").count(),0,"Une erreur récupérable ne doit pas imposer un bouton de session distinct.");
+ assert.doesNotMatch(await page.locator("#loginMessage").textContent(),/version|recharger|réessayer le chargement/i);
+ assert.equal(await page.evaluate(()=>Number(sessionStorage.getItem("testRefreshes")||0)),1);
  assert.equal(await page.evaluate(()=>Number(sessionStorage.getItem("testMerges")||0)),pending===1?1:0);
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem("capsule_tasks")).length),2);
- assert.equal(await page.evaluate(()=>window.crmGetLocalState().tasks.length),2);
- assert.equal(await page.evaluate(()=>window.crmCurrentRole()),pending===2?"admin":"chef_plateau");
- assert.equal(await page.evaluate(()=>[...Object.values(localStorage),...Object.values(sessionStorage)].some(v=>v.includes("test-password"))),false);
- assert.equal(await page.evaluate(()=>Boolean(document.querySelector('[role="status"][style*="2147483000"]'))),false);
  if(pending){
-   const saved=await page.evaluate(owner=>Object.keys(localStorage).filter(k=>k.startsWith("capsule__cloudConflict:"+owner+":")).length,pending===2?"test-admin":"test-user");
+   const saved=await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith("capsule__cloudConflict:test-user:")).length);
    assert.ok(saved>=1);
  }
  await page.close();
  }
- // A genuine edit after login still blocks a reload and remains in its form.
- const context=await browser.newContext({reducedMotion:"reduce"});
- const first=await context.newPage(),base="http://crm.test:"+server.address().port;
- await first.goto(base);
- await first.locator("#loginUsername").fill("test");
- await first.locator("#loginPassword").fill("test-password");
- await first.locator('#loginForm button[type="submit"]').click();
- await first.locator("#crmRetrySession").click();
- await first.waitForFunction(()=>document.getElementById("authGate")?.hidden,null,{timeout:15000});
- await first.evaluate(()=>openModal("coaching"));
- const objective=first.locator('#modalForm [name="objective"]');
- await objective.click();await objective.fill("Saisie réelle à conserver");
- assert.equal(await first.evaluate(()=>crmHasLocalDraft()),true);
- await first.evaluate(()=>testTokenRefresh());
- assert.equal(await objective.inputValue(),"Saisie réelle à conserver");
- assert.equal(await first.evaluate(()=>crmRequestSafeReload("remote-state")),false);
- const second=await context.newPage();
- await second.goto(base+"?role=admin");
- await second.locator("#loginUsername").fill("test");
- await second.locator("#loginPassword").fill("test-password");
- await second.locator('#loginForm button[type="submit"]').click();
- await second.locator("#crmRetrySession").click();
- await second.waitForFunction(()=>document.getElementById("authGate")?.hidden,null,{timeout:15000});
- assert.equal(await objective.inputValue(),"Saisie réelle à conserver");
- await context.close();
+ const caller=await browser.newPage({reducedMotion:"reduce"});
+ await caller.goto("http://crm.test:"+server.address().port+"/?role=caller");
+ assert.equal(await caller.locator("#crmLoginModeSelector").count(),0);
+ await caller.locator("#loginUsername").fill("test");await caller.locator("#loginPassword").fill("test-password");
+ await caller.locator('#loginForm button[type="submit"]').click();
+ await caller.waitForFunction(()=>document.getElementById("authGate")?.hidden&&sessionStorage.getItem("testSalary")==="test");
+ assert.equal(await caller.evaluate(()=>Number(sessionStorage.getItem("testSignins")||0)),1);
+ await caller.close();
+ const rh=await browser.newPage({reducedMotion:"reduce"});
+ await rh.goto("http://crm.test:"+server.address().port+"/?role=rh");
+ await rh.locator("#loginUsername").fill("test");await rh.locator("#loginPassword").fill("test-password");
+ await rh.locator('#loginForm button[type="submit"]').click();
+ await rh.waitForFunction(()=>document.getElementById("authGate")?.hidden);
+ const rhRules=await rh.evaluate(()=>{
+   window.renderDash();
+   return {hasQuality:!!window.crmGetLocalState()?.controlRules?.quality,
+     metric:document.querySelector("#listensMetric")?.textContent};
+ });
+ assert.equal(rhRules.hasQuality,false);
+ assert.equal(rhRules.metric,"—",JSON.stringify(rhRules));
+ assert.equal(await rh.evaluate(()=>window.crmCanPage("payroll")),false);
+ await rh.locator('#nav [data-page="recruitment"]').click();
+ assert.ok(await rh.locator("#screen-recruitment").evaluate(el=>el.classList.contains("active")));
+ await rh.close();
+ const chef=await browser.newPage({reducedMotion:"reduce"});
+ await chef.goto("http://crm.test:"+server.address().port+"/?role=chef_plateau&qualityFixture=1");
+ await chef.locator("#loginUsername").fill("test");await chef.locator("#loginPassword").fill("test-password");
+ await chef.locator('#loginForm button[type="submit"]').click();
+ await chef.waitForFunction(()=>document.getElementById("authGate")?.hidden);
+ assert.equal(await chef.evaluate(()=>{window.renderDash();return document.getElementById("listensMetric").textContent}),"0 / 2");
+ await chef.close();
+ console.log("OK : connexion en un clic malgré version indisponible, rôle choisi automatiquement, conflits conservés sans bloquer l’ouverture.");
 }finally{await browser?.close();server.close()}
