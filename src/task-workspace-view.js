@@ -91,11 +91,16 @@
     });
   }
   function summarize(tasks,today,completedHistory=[]){
-    const rows=(tasks||[]).filter(task=>!cancelled(task));
     const identity=task=>String(task?.legacyOriginalId||task?.taskId||task?.id||"");
+    const all=tasks||[],canonicalIds=new Set(all.map(identity).filter(Boolean));
+    const rows=all.filter(task=>!cancelled(task));
+    const journals=(completedHistory||[]).map(t=>!t?.status&&t?.taskId&&completionDate(t)
+      ?{...t,status:"done"}:t).filter(t=>done(t)&&completionDate(t)===today);
+    const historicalDue=task=>String(task?.due_at||task?.due||"").slice(0,10)||
+      /^auto:(?:listen|coach):[^:]+:(\d{4}-\d{2}-\d{2}):\d+$/.exec(String(task?.taskId||""))?.[1]||"";
     const dueToday=[],dueIds=new Map();
-    for(const task of [...rows,...(completedHistory||[]).filter(t=>done(t)&&completionDate(t)===today)]){
-      if(cancelled(task)||String(task?.due_at||"").slice(0,10)!==today)continue;
+    for(const task of [...rows,...journals.filter(t=>!canonicalIds.has(identity(t)))]){
+      if(cancelled(task)||(String(task?.due_at||"").slice(0,10)||historicalDue(task))!==today)continue;
       const id=identity(task);
       if(id&&dueIds.has(id)){const i=dueIds.get(id);if(done(task)&&!done(dueToday[i]))dueToday[i]=task;continue;}
       if(id)dueIds.set(id,dueToday.length);dueToday.push(task);
@@ -108,10 +113,10 @@
     });
     const seen=new Set(completedRows.flatMap(task=>[String(task?.id||""),String(task?.legacyOriginalId||"")]).filter(Boolean));
     const historyKeys=new Set();
-    const extraHistory=(completedHistory||[]).filter(task=>done(task)&&completionDate(task)===today).filter(task=>{
+    const extraHistory=journals.filter(task=>{
       const id=String(task?.legacyOriginalId||task?.taskId||task?.id||"");
       const key=id||`history:${task?.title||""}:${completionDate(task)}`;
-      if(seen.has(id)||historyKeys.has(key))return false;
+      if(seen.has(id)||canonicalIds.has(id)||historyKeys.has(key))return false;
       historyKeys.add(key);return true;
     });
     const completedDueToday=dueToday.filter(done).length;

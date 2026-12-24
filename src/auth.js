@@ -52,7 +52,7 @@
     global: { fetch: crmAuthFetch }
   });
   window.crmSupabase = client;
-  let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
+  let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, cloudSessionEpoch=0, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
   let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false, liveCollaboratorPollRunning = false, liveRealtimeConnected = false, liveCollaboratorLastPollAt = 0;
   const liveCollaboratorRefreshKeys = new Set();
   let remoteRefreshGeneration=0;
@@ -669,7 +669,7 @@
     const wasActive = Boolean(currentUser || cloudReady);
     if (!wasActive) return;
     pendingSessionUserId = currentUser?.id || pendingSessionUserId;
-    currentUser = currentProfile = null;
+    cloudSessionEpoch++;currentUser = currentProfile = null;
     cloudReady = false;
     window.crmRenderFormationAgenda?.();
     setSync("Reconnexion requise", true);
@@ -1297,6 +1297,8 @@
     if (changedKeys.length) {
       const { data: payloadRows } = await window.CrmRequestTools.retryRead(() => read(() => client.from("crm_state_secure")
         .select("state_key,payload,updated_at").in("state_key", changedKeys)));
+      if(changedKeys.some(key=>!(payloadRows||[]).some(row=>row.state_key===key)))
+        throw new Error("Projection serveur incomplète. Réessaie le chargement.");
       for (const row of payloadRows || []) remote.set(row.state_key, row.payload);
     }
     if (currentUser?.id !== syncIdentity || currentProfile?.role !== syncRole) throw new Error("Compte modifié pendant la synchronisation.");
@@ -1569,6 +1571,7 @@
   window.crmCurrentProfile = () => currentProfile;
   window.crmClearLocalCacheKeys = keys => { for (const key of Array.isArray(keys)?keys:[]) { try { storedOriginal.call(localStorage, "capsule_"+String(key), "[]"); } catch {} } };
   window.crmCloudIsReady = () => cloudReady;
+  window.crmSessionEpoch = () => cloudSessionEpoch;
   window.crmCanPage = () => false;
 
   function renderAccountList(users) {
@@ -2170,25 +2173,31 @@
       if(!row||key==="taskHistory")return row;
       const {observedAt,employeeId,qualityTaskId,coachingTaskId,...content}=row;return content;
     };
-    const patch=(rows,item,link,merge=false,local=false,key="")=>{
+    const patch=(rows,item,link,merge=false,local=false,key="",checkOnly=false)=>{
       if(!Array.isArray(rows))return;
       const matches=[];
       rows.forEach((row,index)=>{if(String(row?.id)===String(item.id)||
         (link&&item[link]&&String(row?.[link]||"")===String(item[link])))matches.push(index)});
-      if(!matches.length){rows.unshift(item);return;}
+      if(!matches.length){if(!checkOnly)rows.unshift(item);return true;}
       // Retain a divergent local version before replacing duplicates or an
       // unconfirmed edit. Never discard it when local storage is unavailable.
-      const divergent=merge?matches.slice(1).some(i=>canonical(rows[i])!==canonical(rows[matches[0]])):
+      const divergent=merge?(matches.slice(1).some(i=>canonical(rows[i])!==canonical(rows[matches[0]]))||
+        (key==="tasks"&&rows[matches[0]]?.status!==item.status&&
+          ["Terminée","Annulée"].includes(rows[matches[0]]?.status))):
         matches.some(i=>canonical(comparable(rows[i],key))!==canonical(comparable(item,key)));
       if(local&&divergent&&
-        !recordCloudConflict(key,cloudBase.get(key),rows,identity,false,true))return;
+        !recordCloudConflict(key,cloudBase.get(key),rows,identity,false,true))return false;
+      if(checkOnly)return true;
       const index=matches[0];rows[index]=merge?{...rows[index],...item}:item;
       for(const i of matches.slice(1).reverse())rows.splice(i,1);
+      return true;
     };
     const entries=[[sourceKey,record,sourceKey==="qualityHistory"?"qualityTaskId":"coachingTaskId"],
       ["tasks",task,null,true],...(history?[["taskHistory",history,"taskId"]]:[])];
+    for(const [key,item,link,merge] of entries)
+      if(patch(state?.[key],item,link,merge,true,key,true)===false)return false;
     for(const [key,item,link,merge] of entries){
-      patch(state?.[key],item,link,merge,true,key);
+      patch(state?.[key],item,link,merge);
       const base=cloudBase.get(key);
       if(Array.isArray(base))patch(base,item,link,merge);
       try{if(Array.isArray(state?.[key]))storedOriginal.call(localStorage,"capsule_"+key,JSON.stringify(state[key]));}catch{}
@@ -2232,10 +2241,11 @@
   window.crmRefreshScheduleTasks = async () => {
     const identity=String(currentUser?.id||"");
     if(!identity||!cloudReady||cloudKeyHasLocalWork("tasks"))return false;
-    const generation=++scheduleRefreshGeneration,version=localWriteVersion;
+    const generation=++scheduleRefreshGeneration,version=localWriteVersion,epoch=cloudSessionEpoch,role=currentProfile?.role;
     const {data,error}=await client.from("crm_state_secure").select("payload,updated_at").eq("state_key","tasks").maybeSingle();
     if(error)throw error;
-    if(identity!==String(currentUser?.id||"")||generation!==scheduleRefreshGeneration||version!==localWriteVersion||
+    if(!cloudReady||epoch!==cloudSessionEpoch||role!==currentProfile?.role||identity!==String(currentUser?.id||"")||generation!==scheduleRefreshGeneration||version!==localWriteVersion||
+      (liveStateVersions.has("tasks")&&data?.updated_at&&String(data.updated_at)<String(liveStateVersions.get("tasks")))||
       !Array.isArray(data?.payload)||cloudKeyHasLocalWork("tasks"))return false;
     applyRemotePayloadToMemory("tasks",data.payload);
     cloudBase.set("tasks",data.payload);
@@ -3263,7 +3273,7 @@ function setupTaskBoardEnhancements() {
       return false;
     }
     if (currentUser?.id !== user.id) { ownRoleAccess = null; ownRoleOwner = null; appliedRoleAccess = null; }
-    currentUser = user; currentProfile = profile; pendingSessionUserId = user.id;
+    cloudSessionEpoch++;currentUser = user; currentProfile = profile; pendingSessionUserId = user.id;
     window.CrmLoginCinematic?.identify(profile.display_name || profile.username);
     if (profile.role === "caller") return await activateCaller(profile);
     sessionStorage.removeItem("ccCallerCacheCleared");

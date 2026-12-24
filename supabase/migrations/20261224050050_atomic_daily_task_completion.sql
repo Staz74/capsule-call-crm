@@ -3,7 +3,7 @@
 -- commit the source, journal and task together under the caller's existing RLS.
 -- Archive visibility varies by role. This narrowly scoped helper returns no
 -- employee data and locks both lists until the caller's transaction ends.
-create or replace function public.crm_assert_daily_employee_active(p_id text,p_name text)
+create or replace function public.crm_assert_daily_employee_active(p_id text,p_name text,p_unique_name boolean default false)
 returns void language plpgsql security definer set search_path = '' as $function$
 declare v_role text:=(select auth.jwt())->'app_metadata'->>'role'; r record;
   active_rows jsonb; archived_rows jsonb; employee jsonb; n integer;
@@ -26,9 +26,13 @@ begin
      coalesce(employee->>'archivedAt','')<>'' or exists(select 1 from jsonb_array_elements(archived_rows) a where a->>'id'=p_id) then
     raise exception 'Collaborateur inactif ou archivé' using errcode='PT409';
   end if;
+  if p_unique_name and (select count(*) from jsonb_array_elements(active_rows||archived_rows) e
+    where lower(trim(coalesce(e->>'name','')))=lower(trim(coalesce(p_name,''))))<>1 then
+    raise exception 'Identité du compte rendu ambiguë' using errcode='PT409';
+  end if;
 end $function$;
-revoke all on function public.crm_assert_daily_employee_active(text,text) from public,anon;
-grant execute on function public.crm_assert_daily_employee_active(text,text) to authenticated;
+revoke all on function public.crm_assert_daily_employee_active(text,text,boolean) from public,anon;
+grant execute on function public.crm_assert_daily_employee_active(text,text,boolean) to authenticated;
 
 create or replace function public.crm_complete_daily_task_record(
   p_task_id text, p_kind text, p_record jsonb, p_complete boolean default true
@@ -106,10 +110,15 @@ begin
   if v_count>1 then raise exception 'Comptes rendus concurrents' using errcode='PT409'; end if;
   if v_count=1 then
     if nullif(v_existing->>'trainingSessionId','') is not null or
+       (nullif(v_existing->>'employeeId','') is not null and v_existing->>'employeeId'<>v_employee) or
+       v_existing->>'employee' is distinct from v_task->>'employee' or
        (nullif(v_existing->>v_link,'') is not null and v_existing->>v_link<>p_task_id) or
        (v_existing - array['id','observedAt','employeeId','qualityTaskId','coachingTaskId']) is distinct from
        (p_record - array['id','observedAt','employeeId','qualityTaskId','coachingTaskId']) then
       raise exception 'Un autre compte rendu existe pour cette tâche' using errcode='PT409';
+    end if;
+    if nullif(v_existing->>'employeeId','') is null then
+      perform public.crm_assert_daily_employee_active(v_employee,v_task->>'employee',true);
     end if;
     v_record := v_existing || jsonb_build_object(v_link,p_task_id);
   else
@@ -205,6 +214,10 @@ begin
     end if;
     select value into v_new from jsonb_array_elements(new.payload)
       where value->>v_link=v_old->>v_link and value->>'id'=v_old->>'id' limit 1;
+    if (select count(*) from jsonb_array_elements(new.payload) x
+      where x->>v_link=v_old->>v_link or x->>'id'=v_old->>'id')<>1 then
+      raise exception 'Compte rendu quotidien ambigu' using errcode='PT409';
+    end if;
     if v_new is distinct from v_old then
       -- An observation still in progress may be corrected by an authorized
       -- editor. Preserve its identity and lock the task/journal before deciding.
@@ -244,8 +257,10 @@ begin
           and value->>'cancelled_reason' not in ('archive_review_confirmed','schedule_review_confirmed')))
   loop
     select value into n from jsonb_array_elements(new.payload) where value->>'id'=o->>'id' limit 1;
-    if n is null or n->'status' is distinct from o->'status' or n->'employeeId' is distinct from o->'employeeId'
+    if (select count(*) from jsonb_array_elements(new.payload) x where x->>'id'=o->>'id')<>1
+       or n is null or n->'status' is distinct from o->'status' or n->'employeeId' is distinct from o->'employeeId'
        or n->'completionSourceId' is distinct from o->'completionSourceId'
+       or n->'completionSourceKind' is distinct from o->'completionSourceKind'
        or n->'cancelled_reason' is distinct from o->'cancelled_reason' then
       raise exception 'Tâche quotidienne protégée' using errcode='PT409';
     end if;

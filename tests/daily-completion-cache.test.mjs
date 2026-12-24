@@ -41,3 +41,23 @@ test("Chaque forme de saisie en attente force une lecture serveur",async()=>{
 test("Un autre compte ne réutilise pas le cache",async()=>{
   assert.deepEqual(await run({scope:false}),{value:'["server"]',requests:["tasks"]});
 });
+
+test("Une lecture de tâches tardive ne rétablit ni une ancienne session ni une ancienne version",async()=>{
+  const start=auth.indexOf("  let scheduleRefreshGeneration="),end=auth.indexOf("  window.addEventListener(\"cc:local-drafts-cleared\"",start);
+  const source=auth.slice(start,end);assert.ok(end>start);
+  for(const change of ["epoch","role","ready","version","unchanged"]){
+    let resolve,applied=0;
+    const response=new Promise(r=>resolve=r),context={window:{},currentUser:{id:"u"},currentProfile:{role:"chef_plateau"},
+      cloudReady:true,cloudSessionEpoch:1,localWriteVersion:1,cloudKeyHasLocalWork:()=>false,
+      liveStateVersions:new Map([["tasks","2026-12-24T12:00:00Z"]]),cloudBase:new Map(),
+      applyRemotePayloadToMemory:()=>applied++,renderRemoteStateChanges(){},
+      client:{from:()=>({select(){return this},eq(){return this},maybeSingle:()=>response})}};
+    vm.runInNewContext(source,context);
+    const pending=context.window.crmRefreshScheduleTasks();
+    if(change==="epoch")context.cloudSessionEpoch++;
+    if(change==="role")context.currentProfile.role="rh";
+    if(change==="ready")context.cloudReady=false;
+    resolve({data:{payload:[],updated_at:change==="version"?"2026-12-24T11:00:00Z":"2026-12-24T12:00:00Z"}});
+    assert.equal(await pending,change==="unchanged",change);assert.equal(applied,change==="unchanged"?1:0,change);
+  }
+});

@@ -867,13 +867,18 @@ async function commitDailyRecord(kind,record,taskId,complete=true){
  if(!ref||ref.kind!==kind||!identity||!client||String(record.date||"").slice(0,10)!==ref.day||
     record.listenType==="appointment_validation")throw Error("Cette tâche ne correspond pas au compte rendu.");
  const link=kind==="quality"?"qualityTaskId":"coachingTaskId";
+ const task=tasks.find(t=>String(t.id)===String(taskId)),epoch=window.crmSessionEpoch?.();
+ if(!task||record.trainingSessionId||String(record.employee||"")!==String(task.employee||"")||
+   (record.employeeId!=null&&String(record.employeeId)!==String(ref.employeeId))||
+   (record[link]!=null&&String(record[link])!==String(taskId))||(!complete&&(!record.id||kind!=="quality")))
+   throw Error("Ce compte rendu ne correspond pas à cette tâche.");
  const payload={...record,employeeId:ref.employeeId,[link]:String(taskId)};
- if(!record[link])payload.id="daily:"+String(taskId);
+ if(complete&&!record[link])payload.id="daily:"+String(taskId);
  const key=identity+":"+taskId+":"+complete;
  const signature=JSON.stringify(payload);
  const prior=dailyCompletionFlights.get(key);
  if(prior){if(prior.signature!==signature)throw Error("Une autre saisie est déjà en cours pour cette tâche.");return prior.promise}
- const sameSession=()=>String(window.crmCurrentProfile?.()?.id||"")===identity&&window.crmCurrentRole?.()===role&&window.crmCloudIsReady?.();
+ const sameSession=()=>window.crmSessionEpoch?.()===epoch&&String(window.crmCurrentProfile?.()?.id||"")===identity&&window.crmCurrentRole?.()===role&&window.crmCloudIsReady?.();
  const transient=error=>!error||["PT503","55P03","57014","PGRST000","PGRST001","PGRST002"].includes(error.code)||
    (error.status!=null&&[0,429,502,503,504].includes(Number(error.status)))||error.name==="TypeError";
  const send=async()=>{
@@ -901,10 +906,15 @@ async function commitDailyRecord(kind,record,taskId,complete=true){
        throw Error(response.error.message||"Enregistrement non confirmé. La saisie reste ouverte.");
      }
      const result=response.data;
-     if(!result?.record?.id||String(result?.task?.id)!==String(taskId)||
-       (complete&&(!result.history?.id||result.task.status!=="Terminée"||String(result.task.completionSourceId)!==String(result.record.id))))
+     if(!result?.record?.id||String(result.record[link])!==String(taskId)||
+       (result.record.employeeId!=null?String(result.record.employeeId)!==String(ref.employeeId):result.record.employee!==task.employee)||
+       String(result?.task?.id)!==String(taskId)||String(result.task.employeeId)!==String(ref.employeeId)||
+       (!complete&&String(result.record.id)!==String(record.id))||(!complete&&result.task.status!=="En cours")||
+       (complete&&(!result.history?.id||String(result.history.taskId)!==String(taskId)||
+         String(result.history.details?.[kind]?.id??result.history.details?.sourceId)!==String(result.record.id)||
+         result.task.status!=="Terminée"||String(result.task.completionSourceId)!==String(result.record.id))))
        throw Error("Confirmation incomplète. La saisie reste ouverte.");
-     if(!window.crmApplyDailyCompletion?.(result,identity,role))throw Error("La session a changé après l’enregistrement.");
+     if(!window.crmApplyDailyCompletion?.(result,identity,role))throw Error("Enregistrement confirmé, affichage à synchroniser. La saisie reste ouverte.");
      return result.record;
     }
    }finally{window.ccDailyCompletionInFlight=Math.max(0,(window.ccDailyCompletionInFlight||1)-1)}

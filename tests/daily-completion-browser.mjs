@@ -67,8 +67,10 @@ const server=createServer(async(req,res)=>{
   const task=snapshot.tasks.find(t=>t.id===args.p_task_id),key=args.p_kind==="quality"?"qualityHistory":"coachingHistory";
   if(!task||task.status==="Annulée"){res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({error:{code:"PT409",message:"Tâche annulée"}}));return;}
   const link=args.p_kind==="quality"?"qualityTaskId":"coachingTaskId";
-  let record=snapshot[key].find(r=>r[link]===task.id);
+  let record=snapshot[key].find(r=>r[link]===task.id||r.id===args.p_record.id);
   if(!record){record={...args.p_record,id:"daily:"+task.id};snapshot[key].unshift(record);}
+  else record[link]=task.id;
+  if(!args.p_complete){task.status="En cours";res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:{record,task,history:null},error:null}));return;}
   task.status="Terminée";task.completionSourceId=record.id;task.completionSourceKind="record";
   let history=snapshot.taskHistory.find(h=>h.taskId===task.id);
   if(!history){history={id:"daily-history:"+task.id,taskId:task.id,title:task.title,completedAt:new Date().toISOString(),details:{sourceId:record.id}};snapshot.taskHistory.unshift(history);}
@@ -122,7 +124,19 @@ try{
   await b.evaluate(()=>window.ccSyncFixture());
   assert.equal(await b.locator('[data-task-detail^="legacy:auto:listen:"]').count(),1); // remaining uncompleted slot
   assert.equal(await b.locator('[data-task-detail^="legacy:auto:coach:"]').count(),0);
-  const cancelled=listen.replace(/:1$/,":7");
+  const linkedTask=listen.replace(/:1$/,":7");
+  snapshot.tasks.find(t=>t.id===linkedTask).status="En cours";
+  snapshot.qualityHistory.push({id:"existing-quality",date:due,employee:"Profil Recette",employeeId:101,listenType:"progression",category:"Qualification",notes:"Preuve existante"});
+  await a.evaluate(()=>window.ccSyncFixture());
+  await a.locator(`[data-task-detail="legacy:${linkedTask}"]`).click();
+  await a.locator("[data-quality-existing]").selectOption("existing-quality");
+  await a.locator("[data-quality-link]").click();
+  await a.locator("[data-quality-finish]").click();
+  await a.waitForFunction(id=>crmGetLocalState().tasks.find(t=>t.id===id)?.status==="Terminée",linkedTask);
+  assert.equal(snapshot.qualityHistory.filter(r=>r.id==="existing-quality"&&r.qualityTaskId===linkedTask).length,1);
+  const cancelled=listen.replace(/:1$/,":8");
+  snapshot.tasks.push({...snapshot.tasks[0],id:cancelled,status:"À faire"});
+  await a.evaluate(()=>window.ccSyncFixture());
   await a.locator(`[data-task-detail="legacy:${cancelled}"]`).click();
   await a.locator('#modalForm [name="notes"]').fill("Saisie à conserver");
   snapshot.tasks.find(t=>t.id===cancelled).status="Annulée";

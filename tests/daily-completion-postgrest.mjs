@@ -84,10 +84,15 @@ test("daily completion: permissions, failure, retry, concurrency, legacy clients
   }
   // An existing observation can be linked and then completed without duplicating it.
   const existing={...record(listens[4]),id:"existing-observation"};
-  delete existing.qualityTaskId;
+  delete existing.qualityTaskId;delete existing.employeeId;
   const sources=await state("qualityHistory");
   const patch=await request("/crm_state?state_key=eq.qualityHistory",{method:"PATCH",body:{payload:[existing,...sources]}});
   assert.equal(patch.status,204,JSON.stringify(patch));
+  const wrong={...existing,employeeId:999};
+  assert.equal((await request("/crm_state?state_key=eq.qualityHistory",{method:"PATCH",body:{payload:[wrong,...sources]}})).status,204);
+  const wrongIdentity=await complete(listens[4],{...existing},false);
+  assert.equal(wrongIdentity.status,409,JSON.stringify(wrongIdentity));
+  assert.equal((await request("/crm_state?state_key=eq.qualityHistory",{method:"PATCH",body:{payload:[existing,...sources]}})).status,204);
   const linked=await complete(listens[4],existing,false);
   assert.equal(linked.status,200,JSON.stringify(linked));assert.equal(linked.data.task.status,"En cours");
   const edited={...linked.data.record,notes:"Correction autorisée en cours"};
@@ -118,6 +123,14 @@ test("daily completion: permissions, failure, retry, concurrency, legacy clients
     ["taskHistory",history.find(t=>t.taskId===listens[0].id),t=>({...t,summary:"ancien onglet"})]
   ]){
     const r=await request("/rpc/crm_merge_state",{method:"POST",jwt:admin,body:{p_state_key:key,p_base:[old],p_next:[changed(old)]}});
+    assert.equal(r.status,409,JSON.stringify([key,r]));
+  }
+  // Appending a second copy after the protected original must also be rejected.
+  for(const [key,rows,id] of [["tasks",tasks,listens[0].id],["qualityHistory",quality,quality.find(r=>r.qualityTaskId===listens[0].id).id],
+    ["taskHistory",history,history.find(r=>r.taskId===listens[0].id).id]]){
+    const original=rows.find(r=>r.id===id);
+    const r=await request("/crm_state?state_key=eq."+key,{method:"PATCH",jwt:admin,
+      body:{payload:[...rows,{...original,notes:"Copie contradictoire",status:"À faire"}]}});
     assert.equal(r.status,409,JSON.stringify([key,r]));
   }
   for(const key of ["tasks","qualityHistory","coachingHistory","taskHistory"]){
