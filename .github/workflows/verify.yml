@@ -75,6 +75,7 @@ jobs:
           export PLAYWRIGHT_MODULE="$RUNNER_TEMP/coaching-browser/node_modules/playwright/index.mjs"
           export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
           node tests/task-coaching-browser.mjs
+          node tests/daily-completion-browser.mjs
       - name: Test release and remote-state races in Chromium
         run: |
           npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/release-browser" playwright@1.55.0
