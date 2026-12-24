@@ -108,6 +108,9 @@ begin
   select count(*),(jsonb_agg(s)->0) into v_count,v_existing from jsonb_array_elements(v_sources) s
     where s->>v_link=p_task_id or (nullif(p_record->>'id','') is not null and s->>'id'=p_record->>'id');
   if v_count>1 then raise exception 'Comptes rendus concurrents' using errcode='PT409'; end if;
+  if not p_complete and v_count=0 then
+    raise exception 'Compte rendu à associer introuvable' using errcode='PT409';
+  end if;
   if v_count=1 then
     if nullif(v_existing->>'trainingSessionId','') is not null or
        (nullif(v_existing->>'employeeId','') is not null and v_existing->>'employeeId'<>v_employee) or

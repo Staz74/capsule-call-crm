@@ -64,6 +64,9 @@ test("daily completion: permissions, failure, retry, concurrency, legacy clients
   const training={...record(listens[0]),id:"training-example",trainingSessionId:"session-recette"};
   delete training.qualityTaskId;
   const originalQuality=await state("qualityHistory");
+  const missing=await complete(listens[0],{...record(listens[0]),id:"missing-existing"},false);
+  assert.equal(missing.status,409,JSON.stringify(missing));
+  assert.deepEqual(await state("qualityHistory"),originalQuality);
   assert.equal((await request("/crm_state?state_key=eq.qualityHistory",{method:"PATCH",body:{payload:[training,...originalQuality]}})).status,204);
   const implicit=await request("/rpc/crm_daily_source_record",{method:"POST",body:{t:listens[0],
     employees:await state("employees"),archived:await state("archivedEmployees",admin),quality:[training],coaching:[],reports:[]}});
