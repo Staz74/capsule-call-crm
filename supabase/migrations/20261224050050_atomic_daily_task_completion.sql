@@ -1,6 +1,35 @@
 -- Daily quality/coaching completions must not depend on a browser merging three
 -- entire state arrays. Serialize against the existing schedule generator and
 -- commit the source, journal and task together under the caller's existing RLS.
+-- Archive visibility varies by role. This narrowly scoped helper returns no
+-- employee data and locks both lists until the caller's transaction ends.
+create or replace function public.crm_assert_daily_employee_active(p_id text,p_name text)
+returns void language plpgsql security definer set search_path = '' as $function$
+declare v_role text:=(select auth.jwt())->'app_metadata'->>'role'; r record;
+  active_rows jsonb; archived_rows jsonb; employee jsonb; n integer;
+begin
+  if (select auth.uid()) is null or public.crm_role_can_write_state(v_role,'tasks') is not true or
+     public.crm_role_can_write_state(v_role,'qualityHistory') is not true then
+    raise exception 'Accès refusé' using errcode='42501';
+  end if;
+  begin
+    for r in select state_key,payload from public.crm_state where state_key in ('employees','archivedEmployees')
+      order by state_key for share nowait loop
+      if r.state_key='employees' then active_rows:=r.payload; else archived_rows:=r.payload; end if;
+    end loop;
+  exception when lock_not_available then raise exception 'Fiches occupées, réessaie' using errcode='PT503'; end;
+  if jsonb_typeof(active_rows) is distinct from 'array' or jsonb_typeof(archived_rows) is distinct from 'array' then
+    raise exception 'État des collaborateurs indisponible' using errcode='PT409';
+  end if;
+  select count(*),(jsonb_agg(e)->0) into n,employee from jsonb_array_elements(active_rows) e where e->>'id'=p_id;
+  if n<>1 or employee->>'name' is distinct from p_name or coalesce(employee->>'status','') not in ('Débutant','Autonome') or
+     coalesce(employee->>'archivedAt','')<>'' or exists(select 1 from jsonb_array_elements(archived_rows) a where a->>'id'=p_id) then
+    raise exception 'Collaborateur inactif ou archivé' using errcode='PT409';
+  end if;
+end $function$;
+revoke all on function public.crm_assert_daily_employee_active(text,text) from public,anon;
+grant execute on function public.crm_assert_daily_employee_active(text,text) to authenticated;
+
 create or replace function public.crm_complete_daily_task_record(
   p_task_id text, p_kind text, p_record jsonb, p_complete boolean default true
 ) returns jsonb
@@ -65,6 +94,7 @@ begin
      (v_kind='coach' and nullif(trim(p_record->>'objective'),'') is null) then
     raise exception 'Tâche absente, annulée ou différente du compte rendu' using errcode='PT409';
   end if;
+  perform public.crm_assert_daily_employee_active(v_employee,v_task->>'employee');
   if nullif(p_record->>v_link,'') is not null and p_record->>v_link<>p_task_id then
     raise exception 'Compte rendu lié à une autre tâche' using errcode='PT409';
   end if;
@@ -157,7 +187,7 @@ grant execute on function public.crm_complete_daily_task_record(text,text,jsonb,
 -- its journal. Unrelated records and ordinary tasks remain editable as before.
 create or replace function public.crm_guard_daily_completion_evidence()
 returns trigger language plpgsql security invoker set search_path = '' as $function$
-declare v_old jsonb; v_new jsonb; v_link text;
+declare v_old jsonb; v_new jsonb; v_link text; v_tasks jsonb; v_journal jsonb; v_task jsonb;
 begin
   if old.state_key not in ('qualityHistory','coachingHistory','taskHistory') then return new; end if;
   if jsonb_typeof(old.payload) is distinct from 'array' then return new; end if;
@@ -172,6 +202,21 @@ begin
     select value into v_new from jsonb_array_elements(new.payload)
       where value->>v_link=v_old->>v_link and value->>'id'=v_old->>'id' limit 1;
     if v_new is distinct from v_old then
+      -- An observation still in progress may be corrected by an authorized
+      -- editor. Preserve its identity and lock the task/journal before deciding.
+      if old.state_key in ('qualityHistory','coachingHistory') and v_new is not null and
+        (v_new - array['notes','positives','corrections','followup','score','category','evaluator','coach','objective','content','result','observedAt'])
+          is not distinct from
+        (v_old - array['notes','positives','corrections','followup','score','category','evaluator','coach','objective','content','result','observedAt']) then
+        begin
+          select payload into v_tasks from public.crm_state where state_key='tasks' for share nowait;
+          select payload into v_journal from public.crm_state where state_key='taskHistory' for share nowait;
+        exception when lock_not_available then raise exception 'Enregistrement simultané, réessaie' using errcode='PT503'; end;
+        select t into v_task from jsonb_array_elements(coalesce(v_tasks,'[]')) t where t->>'id'=v_old->>v_link;
+        if v_task->>'status'='En cours' and jsonb_typeof(v_journal)='array' and not exists(
+          select 1 from jsonb_array_elements(v_journal) h where h->>'taskId'=v_old->>v_link
+        ) then continue; end if;
+      end if;
       raise exception 'Compte rendu quotidien protégé' using errcode='PT409';
     end if;
   end loop;
@@ -205,3 +250,17 @@ begin
 end $function$;
 create trigger crm_guard_daily_completion_task before update of payload on public.crm_state
 for each row when (new.state_key='tasks') execute function public.crm_guard_daily_completion_task();
+
+-- Deleting a whole state row bypasses UPDATE guards. Protect the four nonempty
+-- collections; ordinary item edits still use UPDATE under the existing RLS.
+create or replace function public.crm_guard_daily_state_delete()
+returns trigger language plpgsql security invoker set search_path='' as $function$
+begin
+  if jsonb_typeof(old.payload) is distinct from 'array' or jsonb_array_length(old.payload)>0 then
+    raise exception 'État quotidien protégé' using errcode='PT409';
+  end if;
+  return old;
+end $function$;
+create trigger crm_guard_daily_state_delete before delete on public.crm_state
+for each row when (old.state_key in ('tasks','qualityHistory','coachingHistory','taskHistory'))
+execute function public.crm_guard_daily_state_delete();

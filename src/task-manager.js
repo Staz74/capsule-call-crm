@@ -304,6 +304,8 @@
       throw new Error("Ouvre cette écoute depuis Formations · À valider.");
     }
     if(task.legacyHistoryEntry){openLegacyHistoryDetail(task);return}
+    if(task.legacyTaskSource&&/^auto:(listen|coach):/.test(String(task.legacyOriginalId))&&!canEditDailyTask(task.legacyTask))
+      throw Error("Cette tâche n’est plus accessible ou le collaborateur est archivé.");
     if(task.legacyTaskSource&&task.legacyTask?.action==="quality"&&String(task.legacyOriginalId).startsWith("auto:listen:")){
       openDailyQualityTask(task);return;
     }
@@ -412,19 +414,24 @@
       try{const path=`${task.id}/${crypto.randomUUID()}-${file.name.replace(/[\\/]/g,"_")}`;const {error:uploadError}=await supabase().storage.from("crm-task-files").upload(path,file,{contentType:file.type||"application/octet-stream",upsert:false});if(uploadError)throw uploadError;const attachments=[...files,{name:file.name,path,size:file.size,type:file.type||"application/octet-stream"}];await updateTask(task,{metadata:{...(task.metadata||{}),attachments}},"attachment","Pièce jointe ajoutée.");await openTaskDetail(id)}catch(error){setNotice(error.message||"Téléversement impossible.",true)}
     });
   }
+  function canEditDailyTask(source){
+    const state=window.crmGetLocalState?.()||{},id=String(source?.employeeId??"");
+    const active=(state.employees||[]).filter(e=>String(e.id)===id);
+    return !!id&&["admin","chef_plateau","responsable_formation","directeur_operationnel","imperator"].includes(role())&&
+      !!window.crmCanPage?.("quality")&&active.length===1&&["Débutant","Autonome"].includes(active[0].status)&&!active[0].archivedAt&&
+      !(state.archivedEmployees||[]).some(e=>String(e.id)===id)&&!/termin|annul|cancel/i.test(String(source?.status||""));
+  }
   function openDailyQualityTask(task){
     const source=task.legacyTask, state=window.crmGetLocalState?.()||{};
     const records=(state.qualityHistory||[]).filter(record=>String(record.qualityTaskId||"")===String(source.id));
     // A new daily listen opens the existing form directly. The single
     // Terminer action saves the evidence and closes the task atomically.
-    if(source.status==="À faire"&&!records.length){window.openTaskAction?.(source.id);return;}
+    const canEdit=canEditDailyTask(source);
+    if(canEdit&&source.status==="À faire"&&!records.length){window.openTaskAction?.(source.id);return;}
     const available=(state.qualityHistory||[]).filter(record=>!record.qualityTaskId&&record.listenType==="progression"&&
       (record.employeeId!=null?String(record.employeeId)===String(source.employeeId):
         record.employee===source.employee&&(state.employees||[]).filter(e=>e.name===record.employee).length===1)&&
       String(record.date||"").slice(0,10)===String(source.due||"").slice(0,10));
-    const canEdit=["admin","chef_plateau","responsable_formation","directeur_operationnel","imperator"].includes(role())&&
-      !/termin|annul|cancel/i.test(String(source.status||""))&&
-      (state.employees||[]).some(e=>String(e.id)===String(source.employeeId));
     const rows=records.map(record=>`<div class="cc-manager-event"><b>${esc(record.category||"Écoute")}</b><span>${esc(record.notes||"")}</span><small>${esc(record.date||"")}</small></div>`).join("");
     const existingOptions=canEdit&&source.status==="En cours"&&available.length?`<label class="cc-manager-edit-label">Écoute déjà enregistrée<select data-quality-existing><option value="">Choisir une écoute</option>${available.map(record=>`<option value="${esc(record.id)}">${esc(record.date)} · ${esc(record.category)}</option>`).join("")}</select></label><button class="btn" type="button" data-quality-link>Associer cette écoute</button>`:"";
     const modal=modalShell(source.title||"Écoute qualité",`<p class="cc-manager-muted">Écoute quotidienne · ${esc(source.employee||"Collaborateur")} · ${esc(dateLabel(source.due))}</p><p data-quality-status role="status" hidden></p><div class="cc-manager-events">${rows||'<p class="cc-manager-muted">Aucune écoute enregistrée pour cette tâche.</p>'}</div>${existingOptions}`,

@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import vm from "node:vm";
+
+const auth=await readFile(new URL("../src/auth.js",import.meta.url),"utf8");
+const helper=auth.slice(auth.indexOf("  function cloudKeyHasLocalWork("),auth.indexOf("  const cloudSaveQueued ="));
+const start=auth.indexOf("  async function syncState() {");
+const end=auth.indexOf("    cloudBase.clear();",start);
+assert.ok(helper.includes("cloudIntentKeys(owner)")&&end>start);
+const sync=auth.slice(start,end)+"\nreturn {remote,changedKeys};\n}";
+
+async function run({dirty="",scope=true}={}){
+  const queued=new Map(),running=new Map(),queues=new Map(),failed=new Map(),pending={},intents=new Set();
+  const key="tasks",owner="chef";
+  if(dirty==="queued")queued.set(key,{});
+  if(dirty==="running")running.set(key,{});
+  if(dirty==="queue")queues.set(key,{});
+  if(dirty==="failed")failed.set(key,{});
+  if(dirty==="pending")pending[key]={userId:owner};
+  if(dirty==="intent")intents.add(key);
+  const requests=[],cacheScope=JSON.stringify([owner,"admin",null,[]]);
+  const storage={capsule__stateCacheScope:scope?cacheScope:"other",capsule__stateUpdatedAt:'{"tasks":"v1"}',capsule_tasks:'["local"]'};
+  const client={from(table){return {select(){return this},neq(){return Promise.resolve({data:[{state_key:key,updated_at:"v1"}]})},
+    in(_,keys){requests.push(...keys);return Promise.resolve({data:[{state_key:key,payload:["server"],updated_at:"v1"}]})}}}};
+  const context={currentUser:{id:owner},currentProfile:{role:"admin"},appliedRoleAccess:[],client,
+    localStorage:{getItem:k=>storage[k]??null},removedOriginal:{call(){}},setSync(){},
+    window:{CrmRequestTools:{retryRead:fn=>fn()},crmGetLocalState:()=>({})},
+    cloudSaveQueued:queued,cloudSaveRunning:running,queues,failedCloudSaves:failed,
+    readPendingCloudWrites:()=>pending,cloudIntentKeys:()=>intents};
+  vm.runInNewContext(helper+sync+"\nthis.runSync=syncState;",context);
+  const result=await context.runSync();return {value:JSON.stringify(result.remote.get(key)),requests};
+}
+test("Un cache propre peut réutiliser la version serveur",async()=>{
+  assert.deepEqual(await run(),{value:'["local"]',requests:[]});
+});
+test("Chaque forme de saisie en attente force une lecture serveur",async()=>{
+  for(const dirty of ["queued","running","queue","failed","pending","intent"])
+    assert.deepEqual(await run({dirty}),{value:'["server"]',requests:["tasks"]},dirty);
+});
+test("Un autre compte ne réutilise pas le cache",async()=>{
+  assert.deepEqual(await run({scope:false}),{value:'["server"]',requests:["tasks"]});
+});

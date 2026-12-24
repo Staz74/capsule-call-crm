@@ -45,6 +45,22 @@ test("daily completion: permissions, failure, retry, concurrency, legacy clients
     const r=await complete(listens[0],record(listens[0]),true,jwt);
     assert.ok([401,403,404].includes(r.status),JSON.stringify(r));
   }
+  for(const task of initial.filter(t=>/auto:listen:10[23]:/.test(t.id))){
+    const r=await complete(task,record(task));
+    assert.equal(r.status,409,JSON.stringify(r));
+  }
+  assert.equal(initial.filter(t=>/auto:listen:10[23]:/.test(t.id)).length,2);
+  const locking=request("/rpc/test_hold_employee_archive_lock",{method:"POST",body:{}});
+  let held=false;
+  for(let i=0;i<60&&!held;i++){
+    const r=await request("/rpc/test_employee_archive_lock_held",{method:"POST",body:{}});
+    assert.equal(r.status,200,JSON.stringify(r));held=r.data===true;
+    if(!held)await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  assert.ok(held,"Le verrou d’archivage doit être actif.");
+  const locked=await complete(listens[0],record(listens[0]));
+  assert.equal(locked.status,503,JSON.stringify(locked));
+  assert.equal((await locking).status,204);
   for(const task of listens.slice(0,4)){
     const r=await complete(task,record(task));assert.equal(r.status,200,JSON.stringify(r));
     assert.equal(r.data.task.status,"Terminée");assert.equal(r.data.history.taskId,task.id);
@@ -64,9 +80,13 @@ test("daily completion: permissions, failure, retry, concurrency, legacy clients
   assert.equal(patch.status,204,JSON.stringify(patch));
   const linked=await complete(listens[4],existing,false);
   assert.equal(linked.status,200,JSON.stringify(linked));assert.equal(linked.data.task.status,"En cours");
-  const done=await complete(listens[4],linked.data.record);
+  const edited={...linked.data.record,notes:"Correction autorisée en cours"};
+  const current=await state("qualityHistory");
+  const edit=await request("/crm_state?state_key=eq.qualityHistory",{method:"PATCH",body:{payload:current.map(r=>r.id===edited.id?edited:r)}});
+  assert.equal(edit.status,204,JSON.stringify(edit));
+  const done=await complete(listens[4],edited);
   assert.equal(done.status,200,JSON.stringify(done));
-  const retry=await complete(listens[4],{...linked.data.record,observedAt:"different"});
+  const retry=await complete(listens[4],{...edited,observedAt:"different"});
   assert.equal(retry.status,200,JSON.stringify(retry));assert.equal(retry.data.record.id,"existing-observation");
   const contenders=await Promise.all(["A","B"].map(note=>complete(listens[11],record(listens[11],note))));
   assert.equal(contenders.filter(r=>r.status===200).length,1,JSON.stringify(contenders));
@@ -89,5 +109,10 @@ test("daily completion: permissions, failure, retry, concurrency, legacy clients
   ]){
     const r=await request("/rpc/crm_merge_state",{method:"POST",jwt:admin,body:{p_state_key:key,p_base:[old],p_next:[changed(old)]}});
     assert.equal(r.status,409,JSON.stringify([key,r]));
+  }
+  for(const key of ["tasks","qualityHistory","coachingHistory","taskHistory"]){
+    const r=await request("/crm_state?state_key=eq."+key,{method:"DELETE",jwt:admin});
+    assert.equal(r.status,409,JSON.stringify([key,r]));
+    assert.ok((await state(key)).length>0);
   }
 });

@@ -24,6 +24,7 @@ const tasks=["listen","coach"].map((kind,i)=>({id:`auto:${kind}:101:${due}:1`,du
 for(let slot=2;slot<=6;slot++)for(const template of tasks.slice(0,2)){
   tasks.push({...template,id:template.id.replace(/:1$/,":"+slot)});
 }
+tasks.push({...tasks[0],id:tasks[0].id.replace(/:1$/,":7")});
 const snapshot={employees:[{id:101,name:"Profil Recette",status:"Débutant",occupation:"Appointment setter LPP"}],
   tasks,taskHistory:[],qualityHistory:[],coachingHistory:[]};
 let failures=1,requests=0,lostResponse=true;
@@ -35,6 +36,9 @@ const server=createServer(async(req,res)=>{
       .replace("</body>",`<script>
         const cloudReady=true,currentUser={id:"chef"},currentProfile={id:"chef",role:"chef_plateau"},cloudBase=new Map();
         const storedOriginal=Storage.prototype.setItem;
+        const sameCloudPayload=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+        function recordCloudConflict(key,base,rows){if(window.failConflictStore)return false;
+          (window.savedConflicts??=[]).push({key,rows:structuredClone(rows)});return true}
         window.crmCurrentProfile=()=>currentProfile;window.crmCurrentRole=()=>currentProfile.role;
         window.crmCloudIsReady=()=>true;window.crmCanPage=()=>true;window.ccVisibleTasksForRole=x=>x;
         document.querySelector("#authGate").hidden=true;
@@ -61,6 +65,7 @@ const server=createServer(async(req,res)=>{
   const args=JSON.parse(Buffer.concat(chunks).toString());requests++;
   if(failures-->0){res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({error:{code:"PT503",message:"Essai temporaire"}}));return;}
   const task=snapshot.tasks.find(t=>t.id===args.p_task_id),key=args.p_kind==="quality"?"qualityHistory":"coachingHistory";
+  if(!task||task.status==="Annulée"){res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({error:{code:"PT409",message:"Tâche annulée"}}));return;}
   const link=args.p_kind==="quality"?"qualityTaskId":"coachingTaskId";
   let record=snapshot[key].find(r=>r[link]===task.id);
   if(!record){record={...args.p_record,id:"daily:"+task.id};snapshot[key].unshift(record);}
@@ -85,9 +90,14 @@ try{
   const listen="auto:listen:101:"+due+":1",coach="auto:coach:101:"+due+":1";
   await a.locator(`[data-task-detail="legacy:${listen}"]`).click();
   await a.locator('#modalForm [name="notes"]').fill("Écoute de recette");
+  for(const [field,value] of [["positives","Point positif"],["corrections","Correction"],["followup","Suivi"]])
+    await a.locator(`#modalForm [name="${field}"]`).fill(value);
   await a.locator('#modalForm button[type="submit"]').click();
   await a.waitForFunction(()=>!document.querySelector("#modalbg").classList.contains("open"));
   assert.equal(requests,2);assert.equal(snapshot.qualityHistory.length,1);
+  assert.equal(snapshot.qualityHistory[0].positives,"Point positif");
+  assert.equal(snapshot.qualityHistory[0].corrections,"Correction");
+  assert.equal(snapshot.qualityHistory[0].followup,"Suivi");
   assert.equal(await a.locator(`[data-task-detail="legacy:${listen}"]`).count(),0);
   await b.evaluate(()=>window.ccSyncFixture());
   await b.evaluate(()=>{window.crmGo("tasks");window.renderTasks();});
@@ -110,7 +120,25 @@ try{
   assert.equal(snapshot.taskHistory.length,12);
   assert.equal(new Set(snapshot.taskHistory.map(h=>h.taskId)).size,12);
   await b.evaluate(()=>window.ccSyncFixture());
-  assert.equal(await b.locator('[data-task-detail^="legacy:auto:listen:"]').count(),0);
+  assert.equal(await b.locator('[data-task-detail^="legacy:auto:listen:"]').count(),1); // remaining uncompleted slot
   assert.equal(await b.locator('[data-task-detail^="legacy:auto:coach:"]').count(),0);
+  const cancelled=listen.replace(/:1$/,":7");
+  await a.locator(`[data-task-detail="legacy:${cancelled}"]`).click();
+  await a.locator('#modalForm [name="notes"]').fill("Saisie à conserver");
+  snapshot.tasks.find(t=>t.id===cancelled).status="Annulée";
+  await a.locator('#modalForm button[type="submit"]').click();
+  await a.waitForFunction(()=>document.querySelector("[data-daily-completion-status]")?.textContent.includes("annulée"));
+  assert.equal(await a.locator('#modalForm [name="notes"]').inputValue(),"Saisie à conserver");
+  assert.equal(snapshot.qualityHistory.filter(r=>r.qualityTaskId===cancelled).length,0);
+  const duplicates=await b.evaluate(()=>{
+    const state=crmGetLocalState(),record=state.qualityHistory[0],task=state.tasks.find(t=>t.id===record.qualityTaskId);
+    state.qualityHistory.push({...record,notes:"Version locale différente"});
+    const result={record,task,history:null};
+    window.failConflictStore=true;crmApplyDailyCompletion(result,"chef","chef_plateau");
+    const retained=state.qualityHistory.filter(r=>r.qualityTaskId===task.id).length;
+    window.failConflictStore=false;crmApplyDailyCompletion(result,"chef","chef_plateau");
+    return {retained,remaining:state.qualityHistory.filter(r=>r.qualityTaskId===task.id).length,backups:window.savedConflicts.length};
+  });
+  assert.deepEqual(duplicates,{retained:2,remaining:1,backups:1});
   console.log("Chromium : 12 clôtures, dont 10 reprises, deux contextes et réponse perdue ; transport simulé.");
 }finally{await browser?.close();server.close();}

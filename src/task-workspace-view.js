@@ -47,9 +47,15 @@
   function ownerMatches(task,profile,role){
     const id=String(profile?.id||"");
     const normalize=value=>String(value||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
-    const names=new Set([profile?.username,profile?.display_name,role].map(normalize).filter(Boolean));
+    const aliases={admin:["Administrateur","Direction"],chef_plateau:["Chef de plateau","Responsable Production"],
+      responsable_formation:["Responsable formation et qualité","Responsable Qualité"],rh:["RH","Responsable Recrutement"],
+      directeur_operationnel:["Directeur opérationnel","Direction"],imperator:["Imperator","Direction"]};
+    const names=new Set([profile?.username,profile?.display_name,role,...(aliases[role]||[])].map(normalize).filter(Boolean));
     if(task?.legacyOriginalId)return [task.assigned_to_role,task.owner].some(value=>names.has(normalize(value)))||String(task.assigned_to_role||"")===role;
-    return String(task?.assigned_to_profile_id||"")===id||String(task?.creator_id||"")===id||(task?.participant_ids||[]).map(String).includes(id);
+    if(!id)return false;
+    const assigned=String(task?.assigned_to_profile_id||"");
+    return (assigned?assigned===id:String(task?.assigned_to_role||"")===role)||
+      String(task?.creator_id||"")===id||(task?.participant_ids||[]).map(String).includes(id);
   }
   function filterTasks(tasks,options={}){
     const day=String(options.today||"");
@@ -64,7 +70,7 @@
         if(!ownerMatches(task,options.profile,options.role)||isCancelled)return false;
         if(isDone&&completionDate(task)!==day)return false;
       }else if(mode==="today"){
-        if(String(task?.due_at||"").slice(0,10)!==day||isCancelled)return false;
+        if((String(task?.due_at||"").slice(0,10)!==day&&!(isDone&&completionDate(task)===day))||isCancelled)return false;
       }else if(mode==="upcoming"){
         if(!(String(task?.due_at||"").slice(0,10)>day)||isDone||isCancelled)return false;
       }else if(mode==="overdue"){
@@ -86,7 +92,14 @@
   }
   function summarize(tasks,today,completedHistory=[]){
     const rows=(tasks||[]).filter(task=>!cancelled(task));
-    const dueToday=rows.filter(task=>String(task?.due_at||"").slice(0,10)===today);
+    const identity=task=>String(task?.legacyOriginalId||task?.taskId||task?.id||"");
+    const dueToday=[],dueIds=new Map();
+    for(const task of [...rows,...(completedHistory||[]).filter(t=>done(t)&&completionDate(t)===today)]){
+      if(cancelled(task)||!(String(task?.due_at||"").slice(0,10)===today||done(task)&&completionDate(task)===today))continue;
+      const id=identity(task);
+      if(id&&dueIds.has(id)){const i=dueIds.get(id);if(done(task)&&!done(dueToday[i]))dueToday[i]=task;continue;}
+      if(id)dueIds.set(id,dueToday.length);dueToday.push(task);
+    }
     const completedRows=rows.filter(task=>done(task)&&completionDate(task)===today);
     const seen=new Set(completedRows.flatMap(task=>[String(task?.id||""),String(task?.legacyOriginalId||"")]).filter(Boolean));
     const historyKeys=new Set();

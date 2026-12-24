@@ -25,7 +25,7 @@ function harness() {
     querySelector(selector) { return state.route && selector === '#screen-' + state.route + '.active' ? {} : null; } };
   const window = { crmSupabase: client, crmCloudIsReady: () => state.cloud, crmCurrentRole: () => state.role,
     crmGetLocalState: () => state.legacy || {},
-    crmCanPage: () => state.allowed, setTimeout: fn => { fn(); }, dispatchEvent() {} };
+    crmCanPage: () => state.allowed, setTimeout: fn => { fn(); }, dispatchEvent() {}, addEventListener() {} };
   const marker = '  window.addEventListener("cc:crm-cloud-ready",()=>{isolateRecruitmentRole()';
   assert.ok(source.includes(marker));
   vm.runInNewContext(source.slice(0, source.indexOf(marker)) + '\n window.testHooks={syncTaskRealtime,fetchTasks};\n})();',

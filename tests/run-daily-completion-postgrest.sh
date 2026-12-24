@@ -17,7 +17,8 @@ psql "$test_url" -v ON_ERROR_STOP=1 \
   -f tests/fixtures/daily-completion-schema.sql \
   -f tests/fixtures/daily-merge-function.sql \
   -f supabase/migrations/20261224050050_atomic_daily_task_completion.sql \
-  -f tests/fixtures/daily-completion-seed.sql >/dev/null
+  -f tests/fixtures/daily-completion-seed.sql \
+  -f tests/fixtures/daily-completion-lock.sql >/dev/null
 export POSTGREST_URL=http://127.0.0.1:33002
 export POSTGREST_JWT_SECRET=capsule-isolated-test-only-0123456789abcdef
 docker run -d --name "$container" --network host \
