@@ -34,7 +34,7 @@ const server=createServer(async(req,res)=>{
     const html=index.replace(/<script\b[^>]*\bsrc=["'][^"']+["'][^>]*><\/script>/gi,"")
       .replace("</head>",`<script>${occupation}\n${employee}</script></head>`)
       .replace("</body>",`<script>
-        const cloudReady=true,currentUser={id:"chef"},currentProfile={id:"chef",role:"chef_plateau"},cloudBase=new Map();
+        const cloudReady=true,currentUser={id:"chef"},currentProfile={id:"chef",role:"chef_plateau"},cloudBase=new Map();let scheduleRefreshGeneration=0;
         const storedOriginal=Storage.prototype.setItem;
         const sameCloudPayload=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
         function recordCloudConflict(key,base,rows){if(window.failConflictStore)return false;

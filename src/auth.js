@@ -2167,6 +2167,8 @@
     const state=window.crmGetLocalState?.();
     if(!Array.isArray(state?.[sourceKey])||!Array.isArray(state?.tasks)||
       (history&&!Array.isArray(state?.taskHistory)))return false;
+    // A tasks read started before this committed RPC must not re-open it.
+    scheduleRefreshGeneration++;
     const canonical=value=>JSON.stringify(value,(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)
       ?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b))):v);
     const comparable=(row,key)=>{

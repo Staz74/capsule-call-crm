@@ -61,3 +61,19 @@ test("Une lecture de tâches tardive ne rétablit ni une ancienne session ni une
     assert.equal(await pending,change==="unchanged",change);assert.equal(applied,change==="unchanged"?1:0,change);
   }
 });
+
+test("Une lecture lancée avant la clôture ne rouvre pas la tâche confirmée",async()=>{
+  const a=auth.indexOf("  window.crmApplyDailyCompletion ="),b=auth.indexOf("  function renderRemoteStateChanges(",a);
+  const c=auth.indexOf("  let scheduleRefreshGeneration="),d=auth.indexOf("  window.addEventListener(\"cc:local-drafts-cleared\"",c);
+  let resolve,applied=0;const response=new Promise(r=>resolve=r);
+  const id="auto:listen:101:2026-12-24:1",state={tasks:[{id,status:"À faire"}],qualityHistory:[],taskHistory:[]};
+  const context={window:{crmGetLocalState:()=>state,dispatchEvent(){}},currentUser:{id:"u"},currentProfile:{role:"chef_plateau"},
+    cloudReady:true,cloudSessionEpoch:1,localWriteVersion:1,cloudKeyHasLocalWork:()=>false,cloudBase:new Map(),liveStateVersions:new Map(),
+    storedOriginal:{call(){}},localStorage:{},recordCloudConflict:()=>true,CustomEvent:class{},renderRemoteStateChanges(){},
+    applyRemotePayloadToMemory:()=>applied++,client:{from:()=>({select(){return this},eq(){return this},maybeSingle:()=>response})}};
+  vm.runInNewContext(auth.slice(a,b)+auth.slice(c,d),context);
+  const pending=context.window.crmRefreshScheduleTasks();
+  assert.equal(context.window.crmApplyDailyCompletion({record:{id:"r",qualityTaskId:id},task:{id,status:"Terminée"}},"u","chef_plateau"),true);
+  resolve({data:{payload:[{id,status:"À faire"}],updated_at:"v1"}});
+  assert.equal(await pending,false);assert.equal(applied,0);assert.equal(state.tasks[0].status,"Terminée");
+});
