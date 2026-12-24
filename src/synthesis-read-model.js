@@ -41,6 +41,7 @@
     const all=[];
     (data.qualityHistory||[]).forEach((x,i)=>{
       const e=find(x);if(!e||normalize(label(x.category,""))==="pas besoin de formation")return;
+      if(String(x.trainingSessionId??"").trim()&&normalize(x.qualityOutcome)==="acquired")return;
       const key="quality:"+String(x.id??i),topic=label(x.category,label(x.notes,"Observation d’écoute").slice(0,100));
       all.push({id:key,key,source:"Écoute qualité",date:x.date,employee:nameOf(e),employeeId:String(e.id),
         topic,title:topic,text:text(x.notes)||"Aucune observation saisie.",meta:"Évaluateur : "+(text(x.evaluator)||"—")});

@@ -75,6 +75,17 @@ try{
       reports:m.active.filter(x=>x.source==="Rapport").map(x=>[x.id,x.key])};
   });
   assert.equal(extra.priority,"high");assert.deepEqual(extra.reports,[["rapport:r1:e1","Rapport / réunion:r1"],["rapport:r1:e2","Rapport / réunion:r1"]]);
+  const outcomes=await page.evaluate(()=>{
+    const base=crmGetLocalState(),training=[
+      {id:"trained-acquired",employee:"Alice Test",date:"2026-12-23",category:"Reformuler",
+        trainingSessionId:"session-1",qualityOutcome:"acquired"},
+      {id:"trained-rework",employee:"Alice Test",date:"2026-12-23",category:"Reformuler",
+        trainingSessionId:"session-1",qualityOutcome:"rework"}
+    ];
+    return CcSynthesisReadModel.build({...base,qualityHistory:[...base.qualityHistory,...training]},ccQualityObservationGroups).active
+      .filter(x=>x.id==="quality:trained-acquired"||x.id==="quality:trained-rework").map(x=>x.id);
+  });
+  assert.deepEqual(outcomes,["quality:trained-rework"]);
   assert.equal(await page.evaluate(()=>window.fixtureWrites),0);
   assert.equal(await page.locator(".sy-history").count(),2);
   assert.equal(await page.locator(".sy-other-action").count(),1);
