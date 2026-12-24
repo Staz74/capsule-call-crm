@@ -30,7 +30,7 @@ const fixture={
     {id:"c1",name:"Ikandra",country:"Madagascar",kind:"site",url:"https://example.org",state:"active",reference_note:"Quota à confirmer"},
     {id:"c2",name:"Groupe recrutement",country:"Sénégal",kind:"facebook",url:"https://facebook.com/groups/123",state:"active"}],
   crm_recruitment_channel_jobs:[
-    {id:"j1",channel_id:"c1",job:"Téléprospection",occupation:"teleprospection",enabled:true,cadence_days:7},
+    {id:"j1",channel_id:"c1",job:"Téléprospection",occupation:"teleprospection",enabled:true,cadence_days:7,progress:"blocked",next_due_on:"2026-12-28",blocked_reason:"Quota à confirmer"},
     {id:"j2",channel_id:"c1",job:"Conseiller",occupation:"conseiller",enabled:true,cadence_days:7},
     {id:"j3",channel_id:"c2",job:"Téléprospection",occupation:"teleprospection",enabled:true,cadence_days:7}],
   crm_recruitment_campaigns:[
@@ -38,7 +38,7 @@ const fixture={
     {id:"a2",channel_job_id:"j1",title:"Ancienne annonce",job_title:"Téléprospection",occupation:"teleprospection",platform:"Ikandra",status:"ended",published_on:"2026-12-01"},
     {id:"a3",channel_job_id:"j3",title:"Post Facebook",job_title:"Téléprospection",occupation:"teleprospection",platform:"Facebook",status:"active",facebook_comments_total:8},
     {id:"a4",channel_job_id:null,title:"Post non rattaché",job_title:"Conseiller",occupation:"conseiller",platform:"Facebook",status:"ended"}],
-  crm_recruitment_publication_events:[]
+  crm_recruitment_publication_events:[{id:"e1",job_id:"j1",event_type:"review",event_on:"2026-12-21",created_at:"2026-12-21T12:00:00Z"}]
 };
 const errors=[];
 async function open(role="rh",empty=false){
@@ -146,6 +146,12 @@ try{
   await dialog.waitFor({state:"hidden"});
   assert.equal(await page.evaluate(()=>window.recipe.calls.at(-1).args.p_job),"j1");
   await tile.getByRole("button",{name:"Gérer les annonces"}).click();
+  const history=board.locator('[data-pub-disclosure="events:c1"]');
+  await history.locator("summary").click();
+  assert.match(await history.textContent(),/Dernier dépôt ou publication · 21\/12\/2026/);
+  assert.match(await history.textContent(),/Tous les 7 jours/);
+  assert.match(await history.textContent(),/Prochain point · 28\/12\/2026/);
+  assert.match(await history.textContent(),/Motif du blocage · Quota à confirmer/);
   await board.locator("[data-pub-filter]").selectOption("inactive");
   await board.getByText("Anciennes annonces (1)").click();
   assert.equal(await board.getByText("Ancienne annonce",{exact:true}).isVisible(),true);

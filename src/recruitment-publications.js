@@ -90,6 +90,7 @@
       };
       const detail=c=>{
         const js=jobs(c.id),ads=linkedAds(c),ev=data.events.filter(e=>js.some(j=>String(j.id)===String(e.job_id))).sort((a,b)=>String(b.event_on).localeCompare(String(a.event_on)));
+        const lastDeposit=[...ev.filter(e=>e.event_type!=="blocked").map(e=>e.event_on),...ads.map(a=>a.published_on)].filter(Boolean).sort().at(-1);
         const filtered=ads.filter(a=>adFilter==="all"||a.status===(adFilter==="active"?"active":"ended"));
         const ad=a=>campaignDetail(a,c.kind)+(c.kind==="facebook"?btn("comments",a.id,"Commentaires du post"):"");
         return '<section class="cc-pub-detail"><header><h3>'+esc(c.name)+' · Annonces</h3>'+btn("manage",c.id,"Fermer")+'</header>'+
@@ -98,8 +99,15 @@
           '<h4>Annonces actives</h4>'+filtered.filter(a=>a.status==="active").map(ad).join("")+'<small '+(filtered.some(a=>a.status==="active")?"hidden":"")+'>Aucune annonce active.</small>'+
           '<details class="cc-pub-history" '+disclosure("old:"+c.id)+'><summary>Anciennes annonces ('+filtered.filter(a=>a.status!=="active").length+')</summary>'+filtered.filter(a=>a.status!=="active").map(ad).join("")+'</details>'+
           '<details class="cc-pub-history" '+disclosure("events:"+c.id)+'><summary>Historique et actions de publication</summary>'+
+          '<p>Dernier dépôt ou publication · '+format(lastDeposit)+'</p>'+
           (ev.map(e=>'<p>'+format(e.event_on)+' · '+esc(eventLabel[e.event_type]||e.event_type)+(e.reason?" · "+esc(e.reason):"")+'</p>').join("")||'<small>Aucun dépôt noté.</small>')+
-          js.map(j=>'<div class="cc-pub-actions"><b>'+esc(j.job)+'</b>'+btn("record",j.id,"Noter la publication")+btn("block",j.id,"Signaler un blocage")+'</div>').join("")+'</details></section>';
+          js.map(j=>{
+            const reminder=status(c,j,today());
+            return '<div class="cc-pub-job"><b>'+esc(j.job)+'</b><small>Cadence · Tous les '+esc(j.cadence_days)+' jours · Rappel · '+esc(reminder==="todo"?"À traiter":label[reminder]||stateLabel[reminder]||reminder)+'</small>'+
+              (c.state==="active"&&j.enabled&&j.next_due_on?'<small>Prochain point · '+format(j.next_due_on)+'</small>':"")+
+              (j.blocked_reason?'<p>Motif du blocage · '+esc(j.blocked_reason)+'</p>':"")+
+              '<div class="cc-pub-actions">'+btn("record",j.id,"Noter la publication")+btn("block",j.id,"Signaler un blocage")+'</div></div>';
+          }).join("")+'</details></section>';
       };
       const groups=countries.filter(c=>!country||c===country).map(name=>{
         const list=rows.filter(c=>c.country===name).sort((a,b)=>a.name.localeCompare(b.name,"fr"));
