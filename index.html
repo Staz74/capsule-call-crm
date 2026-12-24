@@ -864,8 +864,12 @@ function dailyCompletionNotice(message,bad=false){
 async function commitDailyRecord(kind,record,taskId,complete=true){
  const ref=dailyQualityKind(taskId),profile=window.crmCurrentProfile?.(),identity=String(profile?.id||"");
  const role=window.crmCurrentRole?.(),client=window.crmSupabase;
- if(!ref||ref.kind!==kind||!identity||!client||String(record.date||"").slice(0,10)!==ref.day||
-    record.listenType==="appointment_validation")throw Error("Cette tâche ne correspond pas au compte rendu.");
+ if(!ref||ref.kind!==kind)throw Error("Le type du compte rendu ne correspond pas à cette tâche.");
+ if(!identity||!client)throw Error("Session indisponible. La saisie reste ouverte.");
+ if(String(record.date||"").slice(0,10)!==ref.day)
+   throw Error("La date du compte rendu diffère de celle de l’obligation. La saisie reste ouverte.");
+ if(record.listenType==="appointment_validation")
+   throw Error("Une validation de rendez-vous ne clôture pas une écoute de progression.");
  const link=kind==="quality"?"qualityTaskId":"coachingTaskId";
  const task=tasks.find(t=>String(t.id)===String(taskId)),epoch=window.crmSessionEpoch?.();
  if(!task||record.trainingSessionId||String(record.employee||"")!==String(task.employee||"")||
@@ -970,6 +974,19 @@ function openTaskAction(id){
    for(const name of ["employee","date","evaluator","category","score","notes","coach","objective","content","result","listenType","positives","corrections","followup"])
     if(field(name)&&prior[name]!=null)field(name).value=String(prior[name]);
    if(field("coaching"))field("coaching").value=prior.coach==="À suivre"?"Oui":"Non";
+  }
+  // A daily obligation is bound to its scheduled day and evidence kind on
+  // the server. Keep those fields consistent before the user writes notes.
+  // Existing evidence is never silently converted to another day or kind.
+  const dateField=field("date"),typeField=field("listenType");
+  if(dateField&&(!prior||String(prior.date||"").slice(0,10)===daily.day)){
+   dateField.value=daily.day;dateField.readOnly=true;
+   const label=dateField.closest(".field")?.querySelector("label");
+   if(label)label.textContent="Date de l’obligation";
+  }
+  if(daily.kind==="quality"&&typeField&&(!prior||prior.listenType==="progression")){
+   typeField.value="progression";
+   for(const option of typeField.options)option.disabled=option.value!=="progression";
   }
   return;
  }

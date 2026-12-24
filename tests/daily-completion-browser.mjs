@@ -81,7 +81,8 @@ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
 let browser;
 try{
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true});
-  const contexts=await Promise.all([browser.newContext({viewport:{width:1600,height:1100}}),browser.newContext({viewport:{width:1600,height:1100}})]);
+  const contexts=await Promise.all(["Pacific/Kiritimati","America/Adak"].map(timezoneId=>
+    browser.newContext({viewport:{width:1600,height:1100},timezoneId})));
   for(const context of contexts)await context.addInitScript(data=>{
     for(const [key,value] of Object.entries(data))localStorage.setItem("capsule_"+key,JSON.stringify(value));
   },snapshot);
@@ -91,6 +92,10 @@ try{
   await a.evaluate(()=>{window.crmGo("tasks");window.renderTasks();});
   const listen="auto:listen:101:"+due+":1",coach="auto:coach:101:"+due+":1";
   await a.locator(`[data-task-detail="legacy:${listen}"]`).click();
+  assert.equal(await a.locator('#modalForm [name="date"]').inputValue(),due);
+  assert.equal(await a.locator('#modalForm [name="date"]').evaluate(el=>el.readOnly),true);
+  assert.equal(await a.locator('#modalForm [name="listenType"]').inputValue(),"progression");
+  assert.equal(await a.locator('#modalForm [name="listenType"] option[value="appointment_validation"]').isDisabled(),true);
   await a.locator('#modalForm [name="notes"]').fill("Écoute de recette");
   for(const [field,value] of [["positives","Point positif"],["corrections","Correction"],["followup","Suivi"]])
     await a.locator(`#modalForm [name="${field}"]`).fill(value);
@@ -105,6 +110,8 @@ try{
   await b.evaluate(()=>{window.crmGo("tasks");window.renderTasks();});
   assert.equal(await b.locator(`[data-task-detail="legacy:${listen}"]`).count(),0);
   await a.locator(`[data-task-detail="legacy:${coach}"]`).click();
+  assert.equal(await a.locator('#modalForm [name="date"]').inputValue(),due);
+  assert.equal(await a.locator('#modalForm [name="date"]').evaluate(el=>el.readOnly),true);
   await a.locator('#modalForm [name="objective"]').fill("Coaching de recette");
   await a.locator('#modalForm button[type="submit"]').click();
   await a.waitForFunction(()=>!document.querySelector("#modalbg").classList.contains("open"));
@@ -154,5 +161,11 @@ try{
     return {retained,remaining:state.qualityHistory.filter(r=>r.qualityTaskId===task.id).length,backups:window.savedConflicts.length};
   });
   assert.deepEqual(duplicates,{retained:2,remaining:1,backups:1});
+  // A voluntary quality record remains freely editable and can validate an appointment.
+  await a.evaluate(()=>{window.closeModal();window.crmGo("quality")});
+  await a.locator('#screen-quality [data-modal="quality"]').first().click();
+  assert.equal(await a.locator('#modalForm [name="date"]').evaluate(el=>el.readOnly),false);
+  await a.locator('#modalForm [name="listenType"]').selectOption("appointment_validation");
+  assert.equal(await a.locator('#modalForm [name="listenType"]').inputValue(),"appointment_validation");
   console.log("Chromium : 12 clôtures, dont 10 reprises, deux contextes et réponse perdue ; transport simulé.");
 }finally{await browser?.close();server.close();}
