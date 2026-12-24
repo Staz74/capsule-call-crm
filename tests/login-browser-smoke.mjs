@@ -22,6 +22,7 @@ const state=()=>({...window.crmGetLocalState(),tasks,trainingThemes:[{id:"theme-
 const client={
  auth:{onAuthStateChange(cb){window.testTokenRefresh=()=>cb("TOKEN_REFRESHED",session)},getSession:async()=>({data:{session:sessionStorage.getItem("testSession")?session:null}}),
  signInWithPassword:async()=>{sessionStorage.setItem("testSession","1");return {data:{session}}},
+ refreshSession:async()=>{sessionStorage.setItem("testRefreshes",String(1+Number(sessionStorage.getItem("testRefreshes")||0)));return {data:{session}}},
  signOut:async()=>{sessionStorage.removeItem("testSession");return {}}},
  rpc:async(name,args)=>{
    if(name==="crm_my_role_access")return {data:{moduleAccess:{chef_plateau:["dashboard","tasks","quality"]}}};
@@ -35,7 +36,7 @@ const client={
    const q={select(c){cols=c;return this},eq(k,v){filter=k;value=v;return this},neq(){mode="meta";return this},
      in(k,v){mode="rows";return this},limit(){return this},
      maybeSingle:async()=>{
-       if(table==="crm_profiles"){if(!sessionStorage.getItem("testProfile401")){sessionStorage.setItem("testProfile401","1");return {error:{status:401,message:"Token expired"}}}return {data:profile}}
+       if(table==="crm_profiles"){if(!sessionStorage.getItem("testProfile401")){sessionStorage.setItem("testProfile401","1");return {status:401,error:{message:"Token expired"}}}return {data:profile}}
        return {data:null};
      },
      then(resolve,reject){
@@ -46,6 +47,7 @@ const client={
  }
 };
 window.crmSupabase=client;
+window.crmMountSalary=profile=>sessionStorage.setItem("testSalary",profile.username);
 })();</script><script src="/watch.js?v=test"></script><script src="/auth.js"></script>`;
 html=html.replace("</body>",mock+"</body>");
 const server=createServer((req,res)=>{
@@ -83,6 +85,8 @@ try{
  assert.equal(await page.evaluate(()=>crmEnsureCurrentRelease()),true);
  assert.equal(await page.evaluate(()=>Boolean(document.querySelector('[role="status"][style*="2147483000"]'))),false);
  await page.unroute("**/release.json?*");
+ await page.route("**/release.json?*",route=>route.fulfill({status:503,json:{error:"indisponible"}}));
+ assert.equal(await page.locator("#crmLoginModeSelector").count(),0);
  // Browser autofill and application-generated events on hidden fields
  // must not be interpreted as a user draft before authentication.
  await page.evaluate(()=>{
@@ -94,11 +98,11 @@ try{
  await page.locator("#loginUsername").fill("test");
  await page.locator("#loginPassword").fill("test-password");
  await page.locator('#loginForm button[type="submit"]').click();
- try{await page.locator("#crmRetrySession").waitFor({state:"visible",timeout:15000})}
- catch(e){console.error(errors,await page.locator("#loginMessage").textContent());throw e}
- await page.locator("#crmRetrySession").click();
  try{await page.waitForFunction(()=>document.getElementById("authGate")?.hidden,null,{timeout:12000})}
  catch(e){console.error(errors,await page.locator("#loginMessage").textContent(),await page.evaluate(()=>({url:location.pathname,merges:sessionStorage.getItem("testMerges")})));throw e}
+ assert.equal(await page.locator("#crmRetrySession").count(),0);
+ assert.equal(await page.evaluate(()=>Number(sessionStorage.getItem("testRefreshes")||0)),1);
+ assert.doesNotMatch(await page.locator("#loginMessage").textContent(),/version|recharger|réessayer le chargement/i);
  assert.equal(await page.evaluate(()=>Number(sessionStorage.getItem("testMerges")||0)),pending===1?1:0);
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem("capsule_tasks")).length),2);
  assert.equal(await page.evaluate(()=>window.crmGetLocalState().tasks.length),2);
@@ -118,7 +122,6 @@ try{
  await first.locator("#loginUsername").fill("test");
  await first.locator("#loginPassword").fill("test-password");
  await first.locator('#loginForm button[type="submit"]').click();
- await first.locator("#crmRetrySession").click();
  await first.waitForFunction(()=>document.getElementById("authGate")?.hidden,null,{timeout:15000});
  await first.evaluate(()=>openModal("coaching"));
  const objective=first.locator('#modalForm [name="objective"]');
@@ -132,8 +135,16 @@ try{
  await second.locator("#loginUsername").fill("test");
  await second.locator("#loginPassword").fill("test-password");
  await second.locator('#loginForm button[type="submit"]').click();
- await second.locator("#crmRetrySession").click();
  await second.waitForFunction(()=>document.getElementById("authGate")?.hidden,null,{timeout:15000});
  assert.equal(await objective.inputValue(),"Saisie réelle à conserver");
  await context.close();
+ const caller=await browser.newPage({reducedMotion:"reduce"});
+ await caller.route("**/release.json?*",route=>route.fulfill({status:503,json:{error:"indisponible"}}));
+ await caller.goto(base+"?role=caller");
+ assert.equal(await caller.locator("#crmLoginModeSelector").count(),0);
+ await caller.locator("#loginUsername").fill("test");await caller.locator("#loginPassword").fill("test-password");
+ await caller.locator('#loginForm button[type="submit"]').click();
+ await caller.waitForFunction(()=>document.getElementById("authGate")?.hidden&&sessionStorage.getItem("testSalary")==="test",null,{timeout:15000});
+ await caller.close();
+ console.log("OK : connexion en un clic, rôles automatiques, renouvellement du jeton et brouillons conservés.");
 }finally{await browser?.close();server.close()}

@@ -182,6 +182,9 @@
     if(document.visibilityState==="hidden"||!window.crmFlushAllPending)return;
     try {
       const b=await read();
+      // The login form always remains usable. If the session screen changed
+      // while the version request was in flight, defer update UI until CRM is open.
+      if(loginVisible()){notice?.remove();notice=null;restoreButton=null;return}
       if(b!==build){latest=b;display();void reload()}
       else if(remote){display();void reload()}
       else {notice?.remove();notice=null;sessionStorage.removeItem("ccReleaseReloadAttempt")}

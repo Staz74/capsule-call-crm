@@ -52,7 +52,7 @@
     global: { fetch: crmAuthFetch }
   });
   window.crmSupabase = client;
-  let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, cloudSessionEpoch=0, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
+  let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, cloudSessionEpoch=0, bootstrapCodeVisible = false, accountCache = [];
   let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false, liveCollaboratorPollRunning = false, liveRealtimeConnected = false, liveCollaboratorLastPollAt = 0;
   const liveCollaboratorRefreshKeys = new Set();
   let remoteRefreshGeneration=0;
@@ -3246,7 +3246,7 @@ function setupTaskBoardEnhancements() {
     return activateOnce(session.user.id, () => activateSession(session));
   }
   async function activateSession(session) {
-    const user = session?.user;
+    let user = session?.user;
     if (!user) return false;
     let profileResult = null;
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -3256,8 +3256,21 @@ function setupTaskBoardEnhancements() {
         profileResult = { data: null, error: profileError };
       }
       if (!profileResult.error) break;
-      const status = Number(profileResult.error.status);
+      const status = Number(profileResult.status || profileResult.error.status);
       const message = String(profileResult.error.message || "");
+      if (status === 401 && attempt === 0 && typeof client.auth.refreshSession === "function") {
+        try {
+          const refreshed = await client.auth.refreshSession();
+          const nextSession = refreshed?.data?.session;
+          if (!refreshed?.error && nextSession?.user?.id === user.id) {
+            session = nextSession;
+            user = nextSession.user;
+            if (pendingLoginSession?.session?.user?.id === user.id)
+              pendingLoginSession = { ...pendingLoginSession, session:nextSession };
+            continue;
+          }
+        } catch (refreshError) { console.warn("CRM session refresh:", refreshError); }
+      }
       const transient = [408, 429, 500, 502, 503, 504].includes(status) || /fetch|network|timeout|temporar/i.test(message);
       if (!transient || attempt === 2) break;
       await new Promise((resolve) => window.setTimeout(resolve, (status === 429 ? 2000 : 400) * (attempt + 1)));
@@ -3437,16 +3450,6 @@ function setupTaskBoardEnhancements() {
   }
   function setupLoginModePicker() {
     installLoginAnimationStyles();
-    const pane=$("loginPane"),form=$("loginForm");
-    if(!pane||!form||$("crmLoginModeSelector"))return;
-    const switcher=document.createElement("div");switcher.id="crmLoginModeSelector";switcher.innerHTML='<button type="button" data-login-mode="staff" aria-pressed="true">Gestion du call</button><button type="button" data-login-mode="caller" aria-pressed="false">Accès collaborateur</button><p id="crmLoginModeHint">Connexion à l’espace de gestion de l’équipe.</p>';
-    form.insertAdjacentElement("beforebegin",switcher);
-    const apply=mode=>{
-      selectedLoginMode=mode;
-      switcher.querySelectorAll("[data-login-mode]").forEach(button=>button.setAttribute("aria-pressed",String(button.dataset.loginMode===mode)));
-      const hint=$("crmLoginModeHint");if(hint)hint.textContent=mode==="caller"?"Accès personnel à la page Mon salaire.":"Connexion à l’espace de gestion de l’équipe.";
-    };
-    switcher.addEventListener("click",event=>{const button=event.target.closest("[data-login-mode]");if(button)apply(button.dataset.loginMode)});
   }
   function renderProfileMonthlyMetrics() {
     if (!currentProfile || currentProfile.role === "caller") return;
@@ -3862,18 +3865,8 @@ function setupTaskBoardEnhancements() {
       form.dataset.submitting = "true";
       document.body.classList.add("auth-pending");
       setBusy(true);
-      showMessage("loginMessage", "Vérification de la version et de vos accès…", false);
+      showMessage("loginMessage", "Connexion en cours…", false);
       try {
-        try {
-          if (!window.crmEnsureCurrentRelease) throw new Error("Vérification de version indisponible. Recharge la page et réessaie.");
-          if (!await window.crmEnsureCurrentRelease()) {
-            showMessage("loginMessage", "Une nouvelle version est disponible. Appuie sur « Recharger le site » en haut à droite.", false);
-            setBusy(false); document.body.classList.remove("auth-pending"); return;
-          }
-        } catch (releaseError) {
-          showMessage("loginMessage", releaseError.message || "Impossible de vérifier la version. Réessaie.");
-          setBusy(false); document.body.classList.remove("auth-pending"); return;
-        }
         const result = pendingLoginSession?.username === username && pendingLoginSession?.passwordFieldUnchanged
           ? { data:{ session:pendingLoginSession.session }, error:null }
           : await client.auth.signInWithPassword({ email:usernameEmail(username), password });
@@ -3886,15 +3879,6 @@ function setupTaskBoardEnhancements() {
           return;
         }
         pendingLoginSession = { username, session:data.session, passwordFieldUnchanged:true };
-        const isCallerAccount = data.session?.user?.app_metadata?.role === "caller";
-        if ((selectedLoginMode === "caller") !== isCallerAccount) {
-          pendingLoginSession = null;
-          await client.auth.signOut({ scope: "local" });
-          showMessage("loginMessage", selectedLoginMode === "caller" ? "Ce compte n’est pas un accès collaborateur. Choisis Gestion du call." : "Ce compte est réservé à Mon salaire. Choisis Accès collaborateur.");
-          setBusy(false);
-          document.body.classList.remove("auth-pending");
-          return;
-        }
         showMessage("loginMessage", "Ouverture de votre espace…", false);
         window.CrmLoginCinematic?.start();
         const activated = await activate(data.session);
@@ -3908,9 +3892,7 @@ function setupTaskBoardEnhancements() {
         if (!activated) {
           window.CrmLoginCinematic?.cancel();
           setBusy(false);
-          if (pendingLoginSession) {
-            if (button) button.innerHTML = "Réessayer le chargement";
-          }
+          if (pendingLoginSession && button) button.textContent = "Se connecter";
           document.body.classList.remove("auth-pending", "workspace-entering");
         }
       } catch (error) {
@@ -4071,13 +4053,12 @@ function setupTaskBoardEnhancements() {
     });
     const { data: { session } } = await client.auth.getSession();
     if (session) {
-      try {
-        if (!window.crmEnsureCurrentRelease) throw new Error("Vérification de version indisponible. Recharge la page et réessaie.");
-        if (await window.crmEnsureCurrentRelease()) await activate(session);
-      } catch (releaseError) {
-        showMessage("loginMessage", releaseError.message || "Impossible de vérifier la version. Réessaie.");
+      try { await activate(session); }
+      catch (sessionError) {
+        console.error("CRM session recovery:", sessionError);
+        showMessage("loginMessage", "Impossible d’ouvrir la session. Réessaie.");
         document.body.classList.remove("auth-pending", "workspace-entering");
-      }
+      } finally { window.dispatchEvent(new Event("cc:login-finished")); }
     } else void checkBootstrapStatus();
   });
 })();
