@@ -52,7 +52,7 @@
     global: { fetch: crmAuthFetch }
   });
   window.crmSupabase = client;
-  let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
+  let currentUser = null, currentProfile = null, pendingSessionUserId = null, cloudReady = false, cloudSessionEpoch=0, bootstrapCodeVisible = false, accountCache = [], selectedLoginMode = "staff";
   let liveEmployeeStateVersion = null, liveCollaboratorRefreshPending = false, liveCollaboratorRefreshTimer = null, liveCollaboratorWatcherStarted = false, liveCollaboratorLogWarned = false, liveCollaboratorPollRunning = false, liveRealtimeConnected = false, liveCollaboratorLastPollAt = 0;
   const liveCollaboratorRefreshKeys = new Set();
   let remoteRefreshGeneration=0;
@@ -670,7 +670,7 @@
     const wasActive = Boolean(currentUser || cloudReady);
     if (!wasActive) return;
     pendingSessionUserId = currentUser?.id || pendingSessionUserId;
-    currentUser = currentProfile = null;
+    cloudSessionEpoch++;currentUser = currentProfile = null;
     cloudReady = false;
     window.crmRenderFormationAgenda?.();
     setSync("Reconnexion requise", true);
@@ -889,6 +889,11 @@
       keys.add(entry.key);
     }
     return keys;
+  }
+  function cloudKeyHasLocalWork(key) {
+    const owner=String(currentUser?.id||"");
+    return !!owner&&(cloudSaveQueued.has(key)||cloudSaveRunning.has(key)||queues.has(key)||
+      failedCloudSaves.has(key)||readPendingCloudWrites()[key]?.userId===owner||cloudIntentKeys(owner).has(key));
   }
   const cloudSaveQueued = new Map(), cloudSaveTimers = new Map(), cloudSaveFirstAt = new Map(), cloudSaveLastAt = new Map(), cloudSaveRunning = new Map();
   const CLOUD_SAVE_DEBOUNCE_MS = 750, CLOUD_SAVE_MAX_WAIT_MS = 4000, CLOUD_SAVE_MIN_INTERVAL_MS = 5000;
@@ -1283,7 +1288,9 @@
       const key = row.state_key;
       const storageKey = key.startsWith("local:") ? key.slice(6) : "capsule_" + key;
       const rawCached = localStorage.getItem(storageKey);
-      if (rawCached !== null && cachedVersions[key] === (row.updated_at || null)) {
+      // A matching server timestamp does not make a locally edited cache a
+      // server snapshot. Fetch the projection and preserve the local intent.
+      if (!cloudKeyHasLocalWork(key) && rawCached !== null && cachedVersions[key] === (row.updated_at || null)) {
         try { remote.set(key, JSON.parse(rawCached)); continue; } catch {}
       }
       changedKeys.push(key);
@@ -1291,6 +1298,8 @@
     if (changedKeys.length) {
       const { data: payloadRows } = await window.CrmRequestTools.retryRead(() => read(() => client.from("crm_state_secure")
         .select("state_key,payload,updated_at").in("state_key", changedKeys)));
+      if(changedKeys.some(key=>!(payloadRows||[]).some(row=>row.state_key===key)))
+        throw new Error("Projection serveur incomplète. Réessaie le chargement.");
       for (const row of payloadRows || []) remote.set(row.state_key, row.payload);
     }
     if (currentUser?.id !== syncIdentity || currentProfile?.role !== syncRole) throw new Error("Compte modifié pendant la synchronisation.");
@@ -1344,6 +1353,18 @@
     const linkedBrokerlinkEmails = new Set(crmEmployees.map((employee) => String(employee.brokerlinkEmail || employee.brokerlink_email || "").trim().toLowerCase()).filter(Boolean));
     for (const key of dataKeys) {
       if (key === "kpiRows" || (key === "appPermissions" && currentProfile?.role !== "admin")) continue;
+      if(cloudKeyHasLocalWork(key)){
+        // A recovered intent may exist without a cached server snapshot. At
+        // initial login only, hydrate the authorized projection separately;
+        // the pending/conflicting versions remain in their own journal.
+        const cacheKey="capsule_"+key;
+        if(!cloudReady&&localStorage.getItem(cacheKey)===null&&remote.has(key)){
+          const payload=remote.get(key);
+          storedOriginal.call(localStorage,cacheKey,JSON.stringify(payload));
+          if(Object.hasOwn(local,key))applyRemotePayloadToMemory(key,payload);
+        }
+        continue;
+      }
       if (remote.has(key)) {
         let localPayload = remote.get(key);
         if (key === "kpiRows" && Array.isArray(localPayload)) {
@@ -1406,6 +1427,7 @@
       // existing references in place so login never needs a draft-driven reload.
       for(const key of dataKeys){
         if(key==="kpiRows"||(key==="appPermissions"&&currentProfile?.role!=="admin"))continue;
+        if(cloudKeyHasLocalWork(key))continue;
         const raw=localStorage.getItem("capsule_"+key);
         if(raw===null)continue;
         // These extensions are read directly from storage by their modules.
@@ -1552,6 +1574,7 @@
   window.crmCurrentProfile = () => currentProfile;
   window.crmClearLocalCacheKeys = keys => { for (const key of Array.isArray(keys)?keys:[]) { try { storedOriginal.call(localStorage, "capsule_"+String(key), "[]"); } catch {} } };
   window.crmCloudIsReady = () => cloudReady;
+  window.crmSessionEpoch = () => cloudSessionEpoch;
   window.crmCanPage = () => false;
 
   function renderAccountList(users) {
@@ -2138,6 +2161,58 @@
     storedOriginal.call(localStorage,"capsule_"+key,JSON.stringify(state[key]));
   }
 
+  // The daily completion RPC has already committed these three rows. Patch only
+  // its records into this session; never flush or replace unrelated local edits.
+  window.crmApplyDailyCompletion = (result, identity, role) => {
+    if(!cloudReady || String(currentUser?.id||"")!==String(identity) || currentProfile?.role!==role) return false;
+    const {record,task,history}=result||{};
+    if(!record?.id||!task?.id)return false;
+    const sourceKey=String(task.id).startsWith("auto:listen:")?"qualityHistory":"coachingHistory";
+    const state=window.crmGetLocalState?.();
+    if(!Array.isArray(state?.[sourceKey])||!Array.isArray(state?.tasks)||
+      (history&&!Array.isArray(state?.taskHistory)))return false;
+    // A tasks read started before this committed RPC must not re-open it.
+    scheduleRefreshGeneration++;
+    const canonical=value=>JSON.stringify(value,(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)
+      ?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b))):v);
+    const comparable=(row,key)=>{
+      if(!row||key==="taskHistory")return row;
+      const {observedAt,employeeId,qualityTaskId,coachingTaskId,...content}=row;return content;
+    };
+    const patch=(rows,item,link,merge=false,local=false,key="",checkOnly=false)=>{
+      if(!Array.isArray(rows))return;
+      const matches=[];
+      rows.forEach((row,index)=>{if(String(row?.id)===String(item.id)||
+        (link&&item[link]&&String(row?.[link]||"")===String(item[link])))matches.push(index)});
+      if(!matches.length){if(!checkOnly)rows.unshift(item);return true;}
+      // Retain a divergent local version before replacing duplicates or an
+      // unconfirmed edit. Never discard it when local storage is unavailable.
+      const divergent=merge?(matches.slice(1).some(i=>canonical(rows[i])!==canonical(rows[matches[0]]))||
+        (key==="tasks"&&rows[matches[0]]?.status!==item.status&&
+          ["Terminée","Annulée"].includes(rows[matches[0]]?.status))):
+        matches.some(i=>canonical(comparable(rows[i],key))!==canonical(comparable(item,key)));
+      if(local&&divergent&&
+        !recordCloudConflict(key,cloudBase.get(key),rows,identity,false,true))return false;
+      if(checkOnly)return true;
+      const index=matches[0];rows[index]=merge?{...rows[index],...item}:item;
+      for(const i of matches.slice(1).reverse())rows.splice(i,1);
+      return true;
+    };
+    const entries=[[sourceKey,record,sourceKey==="qualityHistory"?"qualityTaskId":"coachingTaskId"],
+      ["tasks",task,null,true],...(history?[["taskHistory",history,"taskId"]]:[])];
+    for(const [key,item,link,merge] of entries)
+      if(patch(state?.[key],item,link,merge,true,key,true)===false)return false;
+    for(const [key,item,link,merge] of entries){
+      patch(state?.[key],item,link,merge);
+      const base=cloudBase.get(key);
+      if(Array.isArray(base))patch(base,item,link,merge);
+      try{if(Array.isArray(state?.[key]))storedOriginal.call(localStorage,"capsule_"+key,JSON.stringify(state[key]));}catch{}
+    }
+    renderRemoteStateChanges(entries.map(([key])=>key));
+    window.dispatchEvent(new CustomEvent("cc:daily-task-completed",{detail:{task,history,record}}));
+    return true;
+  };
+
   function renderRemoteStateChanges(keys){
     const set=new Set(keys);
     const employees=set.has("employees")||set.has("archivedEmployees")||[...set].some(key=>key.startsWith("local:cc_onboarding_steps_")||key==="onboardingHistory");
@@ -2170,13 +2245,16 @@
   }
 
   // Les obligations sont recalculées côté serveur. Ne jamais écraser une écriture locale en attente.
+  let scheduleRefreshGeneration=0;
   window.crmRefreshScheduleTasks = async () => {
     const identity=String(currentUser?.id||"");
-    if(!identity||!cloudReady||!await window.crmFlushState("tasks"))return false;
+    if(!identity||!cloudReady||cloudKeyHasLocalWork("tasks"))return false;
+    const generation=++scheduleRefreshGeneration,version=localWriteVersion,epoch=cloudSessionEpoch,role=currentProfile?.role;
     const {data,error}=await client.from("crm_state_secure").select("payload,updated_at").eq("state_key","tasks").maybeSingle();
     if(error)throw error;
-    if(identity!==String(currentUser?.id||"")||!Array.isArray(data?.payload)||cloudSaveQueued.has("tasks")
-      ||readPendingCloudWrites().tasks?.userId===identity)return false;
+    if(!cloudReady||epoch!==cloudSessionEpoch||role!==currentProfile?.role||identity!==String(currentUser?.id||"")||generation!==scheduleRefreshGeneration||version!==localWriteVersion||
+      (liveStateVersions.has("tasks")&&data?.updated_at&&String(data.updated_at)<String(liveStateVersions.get("tasks")))||
+      !Array.isArray(data?.payload)||cloudKeyHasLocalWork("tasks"))return false;
     applyRemotePayloadToMemory("tasks",data.payload);
     cloudBase.set("tasks",data.payload);
     liveStateVersions.set("tasks",data.updated_at||null);
@@ -3203,7 +3281,7 @@ function setupTaskBoardEnhancements() {
       return false;
     }
     if (currentUser?.id !== user.id) { ownRoleAccess = null; ownRoleOwner = null; appliedRoleAccess = null; }
-    currentUser = user; currentProfile = profile; pendingSessionUserId = user.id;
+    cloudSessionEpoch++;currentUser = user; currentProfile = profile; pendingSessionUserId = user.id;
     window.CrmLoginCinematic?.identify(profile.display_name || profile.username);
     if (profile.role === "caller") return await activateCaller(profile);
     sessionStorage.removeItem("ccCallerCacheCleared");

@@ -65,6 +65,10 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/capsule_test
         run: bash tests/run-task-postgrest.sh
+      - name: Test daily completion through PostgreSQL and PostgREST
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/capsule_test
+        run: bash tests/run-daily-completion-postgrest.sh
       - name: Test daily coaching forms in Chromium
         run: |
           npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/coaching-browser" playwright@1.55.0

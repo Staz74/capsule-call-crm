@@ -8,7 +8,17 @@
   const done=task=>task?.status==="done";
   const cancelled=task=>task?.status==="cancelled";
   const late=(task,today)=>!!task?.due_at&&String(task.due_at).slice(0,10)<today&&!done(task)&&!cancelled(task);
-  const completionDate=task=>String(task?.completed_at||task?.completedAt||task?.completedOn||"").slice(0,10);
+  const completionDate=task=>{
+    const value=task?.completedOn||task?.completed_on||task?.completed_at||task?.completedAt||"";
+    if(/^\d{4}-\d{2}-\d{2}T/.test(String(value))){
+      const date=new Date(value);
+      if(!Number.isNaN(date.getTime())){
+        const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Zurich",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date).map(x=>[x.type,x.value]));
+        return p.year+"-"+p.month+"-"+p.day;
+      }
+    }
+    return String(value).slice(0,10);
+  };
   const categoryKey=task=>{
     const source=`${task?.task_type||""} ${task?.origin||""} ${task?.related_entity_type||""}`.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
     if(task?.recurrence_root_id||task?.recurrence_rule?.frequency||source.includes("recurrence"))return "recurrence";
@@ -36,9 +46,16 @@
   function icon(name){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(iconPaths[name]||iconPaths.todo)+'</svg>';}
   function ownerMatches(task,profile,role){
     const id=String(profile?.id||"");
-    const name=String(profile?.username||profile?.display_name||role||"").toLocaleLowerCase("fr");
-    if(task?.legacyOriginalId)return [task.assigned_to_role,task.owner].some(value=>String(value||"").toLocaleLowerCase("fr")===name)||String(task.assigned_to_role||"")===role;
-    return String(task?.assigned_to_profile_id||"")===id||String(task?.creator_id||"")===id||(task?.participant_ids||[]).map(String).includes(id);
+    const normalize=value=>String(value||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
+    const aliases={admin:["Administrateur","Direction"],chef_plateau:["Chef de plateau","Responsable Production"],
+      responsable_formation:["Responsable formation et qualité","Responsable Qualité"],rh:["RH","Responsable Recrutement"],
+      directeur_operationnel:["Directeur opérationnel","Direction"],imperator:["Imperator","Direction"]};
+    const names=new Set([profile?.username,profile?.display_name,role,...(aliases[role]||[])].map(normalize).filter(Boolean));
+    if(task?.legacyOriginalId)return [task.assigned_to_role,task.owner].some(value=>names.has(normalize(value)))||String(task.assigned_to_role||"")===role;
+    if(!id)return false;
+    const assigned=String(task?.assigned_to_profile_id||"");
+    return (assigned?assigned===id:String(task?.assigned_to_role||"")===role)||
+      String(task?.creator_id||"")===id||(task?.participant_ids||[]).map(String).includes(id);
   }
   function filterTasks(tasks,options={}){
     const day=String(options.today||"");
@@ -53,7 +70,7 @@
         if(!ownerMatches(task,options.profile,options.role)||isCancelled)return false;
         if(isDone&&completionDate(task)!==day)return false;
       }else if(mode==="today"){
-        if(String(task?.due_at||"").slice(0,10)!==day||isCancelled)return false;
+        if((String(task?.due_at||"").slice(0,10)!==day&&!(isDone&&completionDate(task)===day))||isCancelled)return false;
       }else if(mode==="upcoming"){
         if(!(String(task?.due_at||"").slice(0,10)>day)||isDone||isCancelled)return false;
       }else if(mode==="overdue"){
@@ -74,15 +91,32 @@
     });
   }
   function summarize(tasks,today,completedHistory=[]){
-    const rows=(tasks||[]).filter(task=>!cancelled(task));
-    const dueToday=rows.filter(task=>String(task?.due_at||"").slice(0,10)===today);
-    const completedRows=rows.filter(task=>done(task)&&completionDate(task)===today);
+    const identity=task=>String(task?.legacyOriginalId||task?.taskId||task?.id||"");
+    const all=tasks||[],canonicalIds=new Set(all.map(identity).filter(Boolean));
+    const rows=all.filter(task=>!cancelled(task));
+    const journals=(completedHistory||[]).map(t=>!t?.status&&t?.taskId&&completionDate(t)
+      ?{...t,status:"done"}:t).filter(t=>done(t)&&completionDate(t)===today);
+    const historicalDue=task=>String(task?.due_at||task?.due||"").slice(0,10)||
+      /^auto:(?:listen|coach):[^:]+:(\d{4}-\d{2}-\d{2}):\d+$/.exec(identity(task))?.[1]||"";
+    const dueToday=[],dueIds=new Map();
+    for(const task of [...rows,...journals.filter(t=>!canonicalIds.has(identity(t)))]){
+      if(cancelled(task)||(String(task?.due_at||"").slice(0,10)||historicalDue(task))!==today)continue;
+      const id=identity(task);
+      if(id&&dueIds.has(id)){const i=dueIds.get(id);if(done(task)&&!done(dueToday[i]))dueToday[i]=task;continue;}
+      if(id)dueIds.set(id,dueToday.length);dueToday.push(task);
+    }
+    const completedIds=new Set();
+    const completedRows=rows.filter(task=>{
+      if(!done(task)||completionDate(task)!==today)return false;
+      const id=identity(task);if(id&&completedIds.has(id))return false;
+      if(id)completedIds.add(id);return true;
+    });
     const seen=new Set(completedRows.flatMap(task=>[String(task?.id||""),String(task?.legacyOriginalId||"")]).filter(Boolean));
     const historyKeys=new Set();
-    const extraHistory=(completedHistory||[]).filter(task=>done(task)&&completionDate(task)===today).filter(task=>{
+    const extraHistory=journals.filter(task=>{
       const id=String(task?.legacyOriginalId||task?.taskId||task?.id||"");
       const key=id||`history:${task?.title||""}:${completionDate(task)}`;
-      if(seen.has(id)||historyKeys.has(key))return false;
+      if(seen.has(id)||canonicalIds.has(id)||historyKeys.has(key))return false;
       historyKeys.add(key);return true;
     });
     const completedDueToday=dueToday.filter(done).length;
@@ -139,7 +173,8 @@
     const progress=options.checklistProgress?.get?.(String(task?.id))||checklistProgress(task);
     const quest=task?.quest_id?`<button class="cc-task-card-link" type="button" data-task-open-quest="${escapeHtml(task.quest_id)}">✦ Quête associée</button>`:"";
     const frequency=recurrenceFrequency(task,options.roots);
-    const quick=task.status==="todo"&&!task.legacyHistoryEntry&&(task.origin!=="Brokerlink"||task.legacyTaskSource)
+    const dailyQuality=task.legacyTaskSource&&/^auto:(listen|coach):/.test(String(task.legacyOriginalId||""));
+    const quick=!dailyQuality&&task.status==="todo"&&!task.legacyHistoryEntry&&(task.origin!=="Brokerlink"||task.legacyTaskSource)
       ?`<button class="cc-task-quick is-start" type="button" data-task-quick-status="in_progress" data-task-quick-id="${escapeHtml(task.id)}">▶ Commencer</button>`:"";
     const dotQuality=/^(training-effectiveness:|dot-listen:)/.test(String(task.source_key||""));
     return `<article class="cc-manager-task-card cc-task-card${dotQuality?" dot-quality":""} lane-${lane||"todo"}${lane==="overdue"?" late":""}${lane==="done"?" done":""}${lane==="cancelled"?" cancelled":""}" data-manager-task="${escapeHtml(task.id)}">

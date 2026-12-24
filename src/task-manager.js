@@ -77,7 +77,8 @@
     toolbar.hidden=false;
     const list=visibleTasks();
     view.syncOwnerOptions($("#ccTaskAssigneeFilter"),tasks,taskOwnerName);
-    const signature=[selectedFilter,$("#ccTaskSearch")?.value||"",$("#ccTaskCategoryFilter")?.value||"all",$("#ccTaskAssigneeFilter")?.value||"all",list.map(item=>`${item.id}:${item.version}:${item.status}:${item.due_at}:${item.priority}:${item.title}`).join("|")].join("::");
+    const signature=[selectedFilter,$("#ccTaskSearch")?.value||"",$("#ccTaskCategoryFilter")?.value||"all",$("#ccTaskAssigneeFilter")?.value||"all",list.map(item=>`${item.id}:${item.version}:${item.status}:${item.due_at}:${item.priority}:${item.title}`).join("|"),
+      legacyHistoryTasks.map(item=>`${item.id}:${item.completed_at}`).join("|")].join("::");
     // The legacy renderer can replace the board after a CRM state refresh.
     // Restore the four structured lanes even when the task data is unchanged.
     if(signature===lastCardSignature&&board.querySelectorAll(":scope > .cc-task-lane").length===4)return;
@@ -123,7 +124,8 @@
         return /annul|cancel/.test(normalized)?"cancelled":/termin|done|complete/.test(normalized)?"done":/cours|progress/.test(normalized)?"in_progress":"todo";
       };
       const legacyTasks=legacySource.filter(item=>!item.historyEntryId).filter(item=>!(normalizeLegacyStatus(item.status)==="done"&&historyIds.has(String(item.id)))).map(item=>({
-        id:"legacy:"+String(item.id),legacyOriginalId:item.id,legacyTask:item,legacyTaskSource:true,task_type:"operations",
+        id:"legacy:"+String(item.id),legacyOriginalId:item.id,legacyTask:item,legacyTaskSource:true,
+        task_type:String(item.id).startsWith("auto:listen:")?"quality":String(item.id).startsWith("auto:coach:")?"coaching":"operations",
         title:item.title||item.action||"Tâche historique",description:item.desc||item.description||"",creator_id:null,
         assigned_to_profile_id:null,assigned_to_role:item.assignedRole||item.assigned_to_role||null,owner:item.owner||"",
         participant_ids:[],due_at:String(item.due||item.due_at||"").slice(0,10)||null,
@@ -137,7 +139,8 @@
         const key=sourceTaskId||String(entry.id||("entry:"+entry.completedAt+":"+entry.title));if(seenHistory.has(key))continue;seenHistory.add(key);
         const completedAt=entry.completedAt||entry.completed_at||entry.completedOn||entry.completed_on||null;
         historyTasks.push({
-          id:"legacy-history:"+key,legacyOriginalId:sourceTaskId||String(entry.id||""),legacyHistoryEntry:entry,task_type:"operations",
+          id:"legacy-history:"+key,legacyOriginalId:sourceTaskId||String(entry.id||""),legacyHistoryEntry:entry,
+          task_type:sourceTaskId.startsWith("auto:listen:")?"quality":sourceTaskId.startsWith("auto:coach:")?"coaching":"operations",
           title:entry.title||entry.summary||"Action historique",description:entry.summary||entry.details?.summary||"",
           creator_id:null,assigned_to_profile_id:null,assigned_to_role:entry.owner||null,owner:entry.owner||"",
           participant_ids:[],due_at:String(entry.due||entry.due_at||"").slice(0,10)||null,
@@ -301,6 +304,8 @@
       throw new Error("Ouvre cette écoute depuis Formations · À valider.");
     }
     if(task.legacyHistoryEntry){openLegacyHistoryDetail(task);return}
+    if(task.legacyTaskSource&&/^auto:(listen|coach):/.test(String(task.legacyOriginalId))&&!canEditDailyTask(task.legacyTask))
+      throw Error("Cette tâche n’est plus accessible ou le collaborateur est archivé.");
     if(task.legacyTaskSource&&task.legacyTask?.action==="quality"&&String(task.legacyOriginalId).startsWith("auto:listen:")){
       openDailyQualityTask(task);return;
     }
@@ -409,30 +414,38 @@
       try{const path=`${task.id}/${crypto.randomUUID()}-${file.name.replace(/[\\/]/g,"_")}`;const {error:uploadError}=await supabase().storage.from("crm-task-files").upload(path,file,{contentType:file.type||"application/octet-stream",upsert:false});if(uploadError)throw uploadError;const attachments=[...files,{name:file.name,path,size:file.size,type:file.type||"application/octet-stream"}];await updateTask(task,{metadata:{...(task.metadata||{}),attachments}},"attachment","Pièce jointe ajoutée.");await openTaskDetail(id)}catch(error){setNotice(error.message||"Téléversement impossible.",true)}
     });
   }
+  function canEditDailyTask(source){
+    const state=window.crmGetLocalState?.()||{},id=String(source?.employeeId??"");
+    const active=(state.employees||[]).filter(e=>String(e.id)===id);
+    return !!id&&["admin","chef_plateau","responsable_formation","directeur_operationnel","imperator"].includes(role())&&
+      !!window.crmCanPage?.("quality")&&active.length===1&&["Débutant","Autonome"].includes(active[0].status)&&!active[0].archivedAt&&
+      !(state.archivedEmployees||[]).some(e=>String(e.id)===id)&&!/termin|annul|cancel/i.test(String(source?.status||""));
+  }
   function openDailyQualityTask(task){
     const source=task.legacyTask, state=window.crmGetLocalState?.()||{};
     const records=(state.qualityHistory||[]).filter(record=>String(record.qualityTaskId||"")===String(source.id));
-    const available=(state.qualityHistory||[]).filter(record=>!record.qualityTaskId&&record.listenType==="progression"&&
+    // A new daily listen opens the existing form directly. The single
+    // Terminer action saves the evidence and closes the task atomically.
+    const canEdit=canEditDailyTask(source);
+    if(canEdit&&source.status==="À faire"&&!records.length){window.openTaskAction?.(source.id);return;}
+    const available=(state.qualityHistory||[]).filter(record=>!record.qualityTaskId&&!record.trainingSessionId&&record.listenType==="progression"&&
       (record.employeeId!=null?String(record.employeeId)===String(source.employeeId):
         record.employee===source.employee&&(state.employees||[]).filter(e=>e.name===record.employee).length===1)&&
       String(record.date||"").slice(0,10)===String(source.due||"").slice(0,10));
-    const canEdit=["admin","chef_plateau","responsable_formation","directeur_operationnel","imperator"].includes(role())&&
-      !/termin|annul|cancel/i.test(String(source.status||""))&&
-      (state.employees||[]).some(e=>String(e.id)===String(source.employeeId));
     const rows=records.map(record=>`<div class="cc-manager-event"><b>${esc(record.category||"Écoute")}</b><span>${esc(record.notes||"")}</span><small>${esc(record.date||"")}</small></div>`).join("");
     const existingOptions=canEdit&&source.status==="En cours"&&available.length?`<label class="cc-manager-edit-label">Écoute déjà enregistrée<select data-quality-existing><option value="">Choisir une écoute</option>${available.map(record=>`<option value="${esc(record.id)}">${esc(record.date)} · ${esc(record.category)}</option>`).join("")}</select></label><button class="btn" type="button" data-quality-link>Associer cette écoute</button>`:"";
-    const modal=modalShell(source.title||"Écoute qualité",`<p class="cc-manager-muted">Écoute quotidienne · ${esc(source.employee||"Collaborateur")} · ${esc(dateLabel(source.due))}</p><div class="cc-manager-events">${rows||'<p class="cc-manager-muted">Aucune écoute enregistrée pour cette tâche.</p>'}</div>${existingOptions}`,
+    const modal=modalShell(source.title||"Écoute qualité",`<p class="cc-manager-muted">Écoute quotidienne · ${esc(source.employee||"Collaborateur")} · ${esc(dateLabel(source.due))}</p><p data-quality-status role="status" hidden></p><div class="cc-manager-events">${rows||'<p class="cc-manager-muted">Aucune écoute enregistrée pour cette tâche.</p>'}</div>${existingOptions}`,
       `<button class="btn" type="button" data-task-close>Fermer</button>${canEdit&&source.status==="À faire"?'<button class="btn" type="button" data-quality-start>Commencer</button>':""}${canEdit&&source.status==="En cours"?'<button class="btn" type="button" data-quality-record>Ajouter une écoute</button>':""}${canEdit&&records.length?'<button class="btn primary" type="button" data-quality-finish>Terminer</button>':""}`);
     modal.querySelector("[data-quality-start]")?.addEventListener("click",async event=>{
       event.currentTarget.disabled=true;
       try{window.moveTaskToInProgress?.(source.id);await window.ccConfirmTaskFormState([["tasks",source]]);
         openDailyQualityTask(task);lastCardSignature="";await fetchTasks(true)}
-      catch(error){setNotice(error.message,true);event.currentTarget.disabled=false}
+      catch(error){qualityNotice(modal,error.message);event.currentTarget.disabled=false}
     });
     modal.querySelector("[data-quality-link]")?.addEventListener("click",async()=>{
       const id=modal.querySelector("[data-quality-existing]")?.value,record=available.find(item=>String(item.id)===id);if(!record)return;
       try{await window.ccAssociateDailyQualityRecord(source.id,record.id);openDailyQualityTask(task)}
-      catch(error){setNotice(error.message,true)}
+      catch(error){qualityNotice(modal,error.message)}
     });
     modal.querySelector("[data-quality-record]")?.addEventListener("click",()=>{
       modal.style.display="none";modal.innerHTML="";window.openTaskAction?.(source.id);
@@ -447,8 +460,12 @@
         if(records.length!==1)throw Error("Plusieurs écoutes sont liées à cette tâche. Vérifie l’historique.");
         await window.ccFinishDailyQualityTask(source.id,records[0].id);
         modal.style.display="none";modal.innerHTML="";lastCardSignature="";await fetchTasks(true);
-      }catch(error){setNotice(error.message,true);button.disabled=false}
+      }catch(error){qualityNotice(modal,error.message);button.disabled=false}
     });
+  }
+  function qualityNotice(modal,message){
+    const node=modal?.querySelector("[data-quality-status]");
+    if(node){node.hidden=false;node.textContent=message||"Enregistrement non confirmé."}
   }
   window.ccReopenDailyQualityTask=async id=>{
     await fetchTasks(true);
@@ -841,10 +858,55 @@
   const previousRenderTasks=window.renderTasks;
   if(typeof previousRenderTasks==="function"){
     window.renderTasks=function(...args){
-      if(canUse()){lastCardSignature="";return render();}
+      if(canUse()){refreshLegacyCopies();lastCardSignature="";return render();}
       return previousRenderTasks.apply(this,args);
     };
   }
+  // Legacy cards are copies. Refresh them from the shared state on completion
+  // and on remote state changes, without waiting for another network fetch.
+  function refreshLegacyCopies(){
+    if(!canUse()||role()==="rh")return;
+    const state=window.crmGetLocalState?.()||{},history=Array.isArray(state.taskHistory)?state.taskHistory:[];
+    const historyIds=new Set();for(const h of history){const id=String(h.taskId||h.task_id||"");if(id)historyIds.add(id)}
+    const source=window.ccVisibleTasksForRole?.(state.tasks||[])||state.tasks||[];
+    const normalize=value=>{const s=String(value||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();return /annul|cancel/.test(s)?"cancelled":/termin|done|complete/.test(s)?"done":/cours|progress/.test(s)?"in_progress":"todo"};
+    const legacy=source.filter(item=>!item.historyEntryId&&!(normalize(item.status)==="done"&&historyIds.has(String(item.id)))).map(item=>({
+      id:"legacy:"+String(item.id),legacyOriginalId:item.id,legacyTask:item,legacyTaskSource:true,
+      task_type:String(item.id).startsWith("auto:listen:")?"quality":String(item.id).startsWith("auto:coach:")?"coaching":"operations",
+      title:item.title||item.action||"Tâche historique",description:item.desc||item.description||"",creator_id:null,
+      assigned_to_profile_id:null,assigned_to_role:item.assignedRole||item.assigned_to_role||null,owner:item.owner||"",
+      participant_ids:[],due_at:String(item.due||item.due_at||"").slice(0,10)||null,
+      priority:["low","normal","high","urgent"].includes(item.priority)?item.priority:"normal",
+      status:normalize(item.status),origin:item.source||"Historique",version:Number(item.version)||1,
+      metadata:{},outcome:item.summary||"",cancelled_reason:item.cancelled_reason||item.cancelledReason||""
+    }));
+    const seen=new Set();
+    legacyHistoryTasks=[...history].sort((a,b)=>String(b.completedAt||b.completedOn||"").localeCompare(String(a.completedAt||a.completedOn||"")))
+      .flatMap(entry=>{
+        const id=String(entry.taskId||entry.task_id||""),key=id||String(entry.id||"");
+        if(!key||seen.has(key))return [];seen.add(key);
+        return [{id:"legacy-history:"+key,legacyOriginalId:id||String(entry.id),legacyHistoryEntry:entry,
+          task_type:id.startsWith("auto:listen:")?"quality":id.startsWith("auto:coach:")?"coaching":"operations",
+          title:entry.title||entry.summary||"Action historique",description:entry.summary||"",
+          creator_id:null,assigned_to_profile_id:null,assigned_to_role:entry.owner||null,owner:entry.owner||"",
+          participant_ids:[],due_at:String(entry.due||entry.due_at||"").slice(0,10)||null,
+          completed_at:entry.completedAt||entry.completed_at||entry.completedOn||entry.completed_on||null,
+          completedOn:entry.completedOn||entry.completed_on,status:"done",priority:"normal",origin:entry.source||"Historique",version:1,metadata:{}}];
+      });
+    tasks=[...structuredTasks,...legacy];
+    lastCardSignature="";
+  }
+  window.addEventListener("cc:daily-task-completed",event=>{
+    refreshLegacyCopies();
+    const entry=event.detail?.history;
+    if(entry&&canUse()&&!legacyHistoryTasks.some(t=>String(t.legacyOriginalId)===String(entry.taskId))){
+      legacyHistoryTasks.unshift({id:"legacy-history:"+entry.taskId,legacyOriginalId:entry.taskId,legacyHistoryEntry:entry,
+        task_type:String(entry.taskId).startsWith("auto:listen:")?"quality":"coaching",title:entry.title,
+        owner:entry.owner,assigned_to_role:entry.owner,completed_at:entry.completedAt,completedOn:entry.completedOn,
+        status:"done",origin:entry.source||"Contrôle quotidien",version:1,metadata:{}});
+    }
+    render();window.renderTaskHistory?.();
+  });
   window.ccOpenTaskCreateForQuest=questId=>void openCreateTask(String(questId||""));
   window.ccOpenTaskCreateForAppointment=({id,metric}={})=>void openCreateTask("",{title:"Investigation qualité · "+String(metric||"Rendez-vous"),description:"Rendez-vous Brokerlink : "+String(id||"")+". Vérifier deux cas représentatifs et un cas de comparaison avant de confirmer une lacune."});
   window.addEventListener("cc:crm-cloud-ready",()=>{isolateRecruitmentRole();window.setTimeout(()=>{if(canUse())void refresh()},500)});

@@ -46,7 +46,7 @@ function fixture(role="rh") {
     currentUser:{id:"u"},currentProfile:{role},cloudReady:true,
     storedOriginal:{call:(_,k,v)=>storage.setItem(k,v)},removedOriginal:{call:(_,k)=>storage.removeItem(k)},
     dataKeys:["appPermissions","tasks"],cloudBase:new Map(),liveStateVersions:new Map(),
-    setSync(){},normalizeTaskList:x=>x,replayPendingCloudWrites:async()=>true,currentKpiCacheScope:()=>"",
+    setSync(){},cloudKeyHasLocalWork:()=>false,normalizeTaskList:x=>x,replayPendingCloudWrites:async()=>true,currentKpiCacheScope:()=>"",
     ensureKpiCacheScope:()=>false,refreshRemoteKpiRows:async()=>{},startKpiCachePolling(){},
     scheduleRemoteStateRefresh:k=>events.push("refresh:"+k),pauseCloudForSessionIssue(){events.push("paused");context.currentUser=null;context.cloudReady=false},
     Event:class{},console:{warn(){},error(){}},location:{reload(){events.push("reload")}}});
