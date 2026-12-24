@@ -428,7 +428,7 @@
     // Terminer action saves the evidence and closes the task atomically.
     const canEdit=canEditDailyTask(source);
     if(canEdit&&source.status==="À faire"&&!records.length){window.openTaskAction?.(source.id);return;}
-    const available=(state.qualityHistory||[]).filter(record=>!record.qualityTaskId&&record.listenType==="progression"&&
+    const available=(state.qualityHistory||[]).filter(record=>!record.qualityTaskId&&!record.trainingSessionId&&record.listenType==="progression"&&
       (record.employeeId!=null?String(record.employeeId)===String(source.employeeId):
         record.employee===source.employee&&(state.employees||[]).filter(e=>e.name===record.employee).length===1)&&
       String(record.date||"").slice(0,10)===String(source.due||"").slice(0,10));

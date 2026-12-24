@@ -1715,7 +1715,7 @@ function offerTaskFormRecoveryExport(form){
 
 window.ccAssociateDailyQualityRecord=async (taskId,recordId)=>{
  const record=qualityHistory.find(r=>String(r.id)===String(recordId));
- if(!record||record.listenType!=="progression")throw Error("Écoute de progression manquante.");
+ if(!record||record.listenType!=="progression"||record.trainingSessionId)throw Error("Écoute de progression manquante.");
  return await commitDailyRecord("quality",record,taskId,false);
 };
 window.ccFinishDailyQualityTask=async (taskId,recordId)=>{

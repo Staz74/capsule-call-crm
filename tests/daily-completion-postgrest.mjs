@@ -17,8 +17,8 @@ async function request(path,{jwt=chef,method="GET",body}={}){
     ...(body!==undefined?{"Content-Type":"application/json"}:{})},body:body===undefined?undefined:JSON.stringify(body)});
   const text=await res.text();return {status:res.status,data:text?JSON.parse(text):null};
 }
-async function state(key){
-  const r=await request("/crm_state?state_key=eq."+key+"&select=payload");
+async function state(key,jwt=chef){
+  const r=await request("/crm_state?state_key=eq."+key+"&select=payload",{jwt});
   assert.equal(r.status,200,JSON.stringify(r));return r.data[0].payload;
 }
 async function complete(task,record,complete=true,jwt=chef){
@@ -61,6 +61,16 @@ test("daily completion: permissions, failure, retry, concurrency, legacy clients
   const locked=await complete(listens[0],record(listens[0]));
   assert.equal(locked.status,503,JSON.stringify(locked));
   assert.equal((await locking).status,204);
+  const training={...record(listens[0]),id:"training-example",trainingSessionId:"session-recette"};
+  delete training.qualityTaskId;
+  const originalQuality=await state("qualityHistory");
+  assert.equal((await request("/crm_state?state_key=eq.qualityHistory",{method:"PATCH",body:{payload:[training,...originalQuality]}})).status,204);
+  const implicit=await request("/rpc/crm_daily_source_record",{method:"POST",body:{t:listens[0],
+    employees:await state("employees"),archived:await state("archivedEmployees",admin),quality:[training],coaching:[],reports:[]}});
+  assert.equal(implicit.status,200,JSON.stringify(implicit));assert.equal(implicit.data,null);
+  const forbidden=await complete(listens[0],{...training,trainingSessionId:undefined},false);
+  assert.equal(forbidden.status,409,JSON.stringify(forbidden));
+  assert.deepEqual((await state("qualityHistory"))[0],training);
   for(const task of listens.slice(0,4)){
     const r=await complete(task,record(task));assert.equal(r.status,200,JSON.stringify(r));
     assert.equal(r.data.task.status,"Terminée");assert.equal(r.data.history.taskId,task.id);
@@ -95,7 +105,7 @@ test("daily completion: permissions, failure, retry, concurrency, legacy clients
   assert.equal(conflict.status,409,JSON.stringify(conflict));
   const coaching=await complete(coach,record(coach));assert.equal(coaching.status,200,JSON.stringify(coaching));
   const coachingRetry=await complete(coach,record(coach));assert.equal(coachingRetry.status,200,JSON.stringify(coachingRetry));
-  const [tasks,quality,history,coachingRows]=await Promise.all(["tasks","qualityHistory","taskHistory","coachingHistory"].map(state));
+  const [tasks,quality,history,coachingRows]=await Promise.all(["tasks","qualityHistory","taskHistory","coachingHistory"].map(key=>state(key)));
   for(const task of [...listens,coach]){
     assert.equal(tasks.find(t=>t.id===task.id).status,"Terminée");
     assert.equal(history.filter(h=>h.taskId===task.id).length,1);

@@ -95,12 +95,17 @@
     const identity=task=>String(task?.legacyOriginalId||task?.taskId||task?.id||"");
     const dueToday=[],dueIds=new Map();
     for(const task of [...rows,...(completedHistory||[]).filter(t=>done(t)&&completionDate(t)===today)]){
-      if(cancelled(task)||!(String(task?.due_at||"").slice(0,10)===today||done(task)&&completionDate(task)===today))continue;
+      if(cancelled(task)||String(task?.due_at||"").slice(0,10)!==today)continue;
       const id=identity(task);
       if(id&&dueIds.has(id)){const i=dueIds.get(id);if(done(task)&&!done(dueToday[i]))dueToday[i]=task;continue;}
       if(id)dueIds.set(id,dueToday.length);dueToday.push(task);
     }
-    const completedRows=rows.filter(task=>done(task)&&completionDate(task)===today);
+    const completedIds=new Set();
+    const completedRows=rows.filter(task=>{
+      if(!done(task)||completionDate(task)!==today)return false;
+      const id=identity(task);if(id&&completedIds.has(id))return false;
+      if(id)completedIds.add(id);return true;
+    });
     const seen=new Set(completedRows.flatMap(task=>[String(task?.id||""),String(task?.legacyOriginalId||"")]).filter(Boolean));
     const historyKeys=new Set();
     const extraHistory=(completedHistory||[]).filter(task=>done(task)&&completionDate(task)===today).filter(task=>{

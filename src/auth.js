@@ -2151,6 +2151,8 @@
     if(!record?.id||!task?.id)return false;
     const sourceKey=String(task.id).startsWith("auto:listen:")?"qualityHistory":"coachingHistory";
     const state=window.crmGetLocalState?.();
+    if(!Array.isArray(state?.[sourceKey])||!Array.isArray(state?.tasks)||
+      (history&&!Array.isArray(state?.taskHistory)))return false;
     const canonical=value=>JSON.stringify(value,(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)
       ?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b))):v);
     const comparable=(row,key)=>{
@@ -2165,7 +2167,9 @@
       if(!matches.length){rows.unshift(item);return;}
       // Retain a divergent local version before replacing duplicates or an
       // unconfirmed edit. Never discard it when local storage is unavailable.
-      if(local&&!merge&&matches.some(i=>canonical(comparable(rows[i],key))!==canonical(comparable(item,key)))&&
+      const divergent=merge?matches.slice(1).some(i=>canonical(rows[i])!==canonical(rows[matches[0]])):
+        matches.some(i=>canonical(comparable(rows[i],key))!==canonical(comparable(item,key)));
+      if(local&&divergent&&
         !recordCloudConflict(key,cloudBase.get(key),rows,identity,false,true))return;
       const index=matches[0];rows[index]=merge?{...rows[index],...item}:item;
       for(const i of matches.slice(1).reverse())rows.splice(i,1);

@@ -14,7 +14,7 @@ for(const role of ["admin","chef_plateau"])test("hydratation initiale avec clés
   const values={tasks:[{id:"t"}],appPermissions:{admin:["quality"]},trainingThemes:[{}],
     trainingObservationArchive:[],trainingObservationArchiveInitialized:true,appointmentReviewHistory:[]};
   const context={window:{crmGetLocalState:()=>state},currentProfile:{role},
-    dataKeys:Object.keys(values),localStorage:{getItem:k=>JSON.stringify(values[k.slice(8)])},
+    dataKeys:Object.keys(values),cloudKeyHasLocalWork:()=>false,localStorage:{getItem:k=>JSON.stringify(values[k.slice(8)])},
     sessionStorage:{removeItem(){}},applyRemotePayloadToMemory:(key,value)=>{
       assert.ok(Object.hasOwn(state,key),"clé absente des références : "+key);state[key]=value;
     }};
