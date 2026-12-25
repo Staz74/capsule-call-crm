@@ -226,7 +226,13 @@
   function syncOwnerOptions(select,tasks,ownerName){
     if(!select)return;
     const current=select.value||"all",values=new Map();
-    (tasks||[]).forEach(task=>{const id=String(task?.assigned_to_profile_id||task?.assigned_to_role||task?.owner||"");if(id)values.set(id,String(ownerName?.(task)||task.assigned_to_role||task.owner||"Responsable"));});
+    (tasks||[]).forEach(task=>{
+      const id=String(task?.assigned_to_profile_id||task?.assigned_to_role||task?.owner||"");
+      if(!id)return;
+      const kind=task?.assigned_to_profile_id?"Personne":task?.assigned_to_role?"Équipe (rôle)":"Attribution historique";
+      const name=String(ownerName?.(task)||task.assigned_to_role||task.owner||"Responsable");
+      values.set(id,name+" · "+kind);
+    });
     const options=[...values.entries()].sort((a,b)=>a[1].localeCompare(b[1],"fr"));
     const signature=options.map(([id,name])=>`${id}:${name}`).join("|");
     if(select.dataset.optionsSignature===signature)return;

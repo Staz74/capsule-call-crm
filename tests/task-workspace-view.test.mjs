@@ -90,3 +90,22 @@ test("completed legacy history respects the current ownership and search filters
   assert.equal(view.filterTasks(history,{...options,query:"réunion"}).length,0);
   assert.equal(view.filterTasks(history,{...options,filter:"cancelled"}).length,0);
 });
+
+test("le filtre distingue le rôle collectif et la personne sans changer les identifiants",()=>{
+  const tasks=[
+    {id:"role",assigned_to_role:"chef_plateau",status:"todo",due_at:today},
+    {id:"person",assigned_to_profile_id:"profile-1",assigned_to_role:"chef_plateau",status:"todo",due_at:today},
+    {id:"legacy",owner:"Responsable Production",status:"todo",due_at:today}
+  ];
+  const select={value:"chef_plateau",dataset:{},innerHTML:""};
+  view.syncOwnerOptions(select,tasks,()=>"Responsable Production");
+  assert.match(select.innerHTML,/value="chef_plateau">Responsable Production · Équipe \(rôle\)/);
+  assert.match(select.innerHTML,/value="profile-1">Responsable Production · Personne/);
+  assert.match(select.innerHTML,/value="Responsable Production">Responsable Production · Attribution historique/);
+  assert.equal(select.value,"chef_plateau");
+  for(const [assignee,id] of [["chef_plateau","role"],["profile-1","person"],["Responsable Production","legacy"]]){
+    const filtered=view.filterTasks(tasks,{filter:"team",today,assignee});
+    assert.deepEqual(filtered.map(t=>t.id),[id]);
+    assert.equal(view.summarize(filtered,today).dailyTotal,1);
+  }
+});
