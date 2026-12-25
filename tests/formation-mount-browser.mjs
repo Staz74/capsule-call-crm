@@ -17,6 +17,7 @@ const user={id:role==="admin"?"test-admin":"test-user",app_metadata:{role}},sess
 const profile={id:user.id,username:"test",display_name:"Test",role,is_active:true};
 const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Zurich"}).format(new Date());
 const prior=new Date(today+"T12:00:00Z");prior.setUTCDate(prior.getUTCDate()-1);const yesterday=prior.toISOString().slice(0,10);
+const next=new Date(today+"T12:00:00Z");next.setUTCDate(next.getUTCDate()+1);const tomorrow=next.toISOString().slice(0,10);
 const tasks=[{id:"old",status:"Terminée",completedOn:"2026-12-22",completionSourceKind:"record"},
   {id:"auto:listen:1:2026-12-22:1",status:"Annulée",cancelled_reason:"daily_reset_confirmed"}];
 const permissions={admin:["formationAgenda","quality"],chef_plateau:["dashboard","tasks","quality","formationAgenda"],responsable_formation:["dashboard","quality","formationAgenda"],rh:["dashboard","formationAgenda"],caller:[]};
@@ -28,7 +29,7 @@ const client={
  signOut:async()=>{sessionStorage.removeItem("testSession");return {}}},
  rpc:async(name,args)=>{
    if(name==="crm_my_role_access")return {data:{moduleAccess:permissions}};
-   if(name==="crm_training_schedule_read")return {data:[{etag:"v1",session:{id:"s1",title:"Séance test",date:today,time:"09:00",duration:60,trainerId:"t1",employeeIds:["e1","e2"],presentEmployeeIds:["e1"],recordingIds:["a1"],status:"completed",managedSchedule:true,followup:{}}},{etag:"v2",session:{id:"s2",title:"Créneau occupé",date:today,time:"10:00",duration:90,trainerId:"t1",employeeIds:["e1"],status:"planned",managedSchedule:true}},{etag:"v0",session:{id:"s0",title:"Séance passée",date:yesterday,time:"08:00",duration:30,trainerId:"t1",employeeIds:["e2"],status:"planned",managedSchedule:true}}]};
+   if(name==="crm_training_schedule_read")return {data:[{etag:"v1",session:{id:"s1",title:"Séance test",date:today,time:"09:00",duration:60,trainerId:"t1",employeeIds:["e1","e2"],presentEmployeeIds:["e1"],recordingIds:["a1"],status:"completed",managedSchedule:true,followup:{}}},{etag:"v2",session:{id:"s2",title:"Créneau occupé",date:today,time:"10:00",duration:90,trainerId:"t1",employeeIds:["e1"],status:"planned",managedSchedule:true}},{etag:"v0",session:{id:"s0",title:"Séance passée",date:yesterday,time:"08:00",duration:30,trainerId:"t1",employeeIds:["e2"],status:"planned",managedSchedule:true}},{etag:"v3",session:{id:"s3",title:"Séance future",date:tomorrow,time:"09:00",duration:30,trainerId:"t1",employeeIds:["e2"],status:"scheduled",managedSchedule:true}},{etag:"v4",session:{id:"s4",title:"Historique terminé",date:yesterday,time:"11:00",duration:30,trainerId:"t1",employeeIds:["e2"],status:"completed",managedSchedule:true}}]};
    if(name==="crm_training_schedule_options")return {data:{employees:[{id:"e1",name:"Test A"},{id:"e2",name:"Test B"}],trainers:[{id:"t1",name:"Formatrice"}],taxonomy:[{key:"k1",label:"Sujet test"}]}};
    if(name==="crm_training_recording_options")return {data:[]};
    if(name==="crm_training_session_resources")return {data:{librarySnapshot:{title:"Support historique",materials:[{id:"a1",name:"Vocal test",mime_type:"audio/wav",storage_path:"test/audio.wav"}]},recordings:[]}};
@@ -88,6 +89,12 @@ try{
   assert.match(await page.locator('#nav [data-page="quality"]').innerText(),/Écoutes qualité/);
   await nav.click();await page.locator('#screen-formationAgenda.active').waitFor();
   await page.getByText("À traiter · séance passée").waitFor();
+  const formation=page.locator("#screen-formationAgenda");
+  assert.equal(await formation.locator(".st-stats > div").nth(1).locator("strong").innerText(),"2");
+  assert.equal(await formation.locator('[data-st-open="s0"]').evaluate(el=>el.closest("section").querySelector("h2").textContent),"Séances passées à traiter");
+  assert.equal(await formation.locator('[data-st-open="s2"]').isVisible(),true);
+  assert.equal(await formation.locator('[data-st-open="s3"]').isVisible(),true);
+  assert.equal(await formation.locator('[data-st-open="s4"]').count(),0);
   if(process.env.SCREENSHOT_DIR&&role==="responsable_formation")await page.screenshot({path:join(process.env.SCREENSHOT_DIR,"formations-recette.png")});
   await page.getByRole("button",{name:"Programmer une formation"}).click();
   await page.locator('[data-st-schedule]').waitFor();await page.locator('[data-st-schedule] [name="employeeIds"]').selectOption("e1");
@@ -121,7 +128,9 @@ try{
   await page.getByRole("button",{name:"Reprendre ma saisie de formation"}).click();
   assert.equal(await page.locator('#modalForm [name="notes"]').inputValue(),"Observation privée");
   await page.evaluate(()=>closeModal());
-  await page.locator('[data-st-tab="history"]').click();await page.locator('[data-st-open="s1"]').click();
+  await page.locator('[data-st-tab="history"]').click();
+  assert.equal(await page.locator('[data-st-open="s4"]').isVisible(),true);
+  await page.locator('[data-st-open="s1"]').click();
   await page.evaluate(()=>window.holdSigned=true);
   await page.locator('[data-st-session-preview="s1"]').click();
   await page.waitForFunction(()=>typeof window.releaseSigned==="function");

@@ -99,20 +99,28 @@
   }
   function render() {
     const root=$("#screen-formationAgenda");if(!root||!active())return;
-    const sessions=rows.map(r=>r.session), done=sessions.filter(s=>s.status==="completed"&&s.actualDate===today()).length;
-    const upcoming=sessions.filter(s=>["planned","scheduled"].includes(s.status)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+    const day=today(),sessions=rows.map(r=>r.session), done=sessions.filter(s=>s.status==="completed"&&s.actualDate===day).length;
+    const scheduled=s=>["planned","scheduled"].includes(s.status);
+    const byDate=(a,b)=>String((a.date||"")+(a.time||"")).localeCompare(String((b.date||"")+(b.time||"")));
+    const upcoming=sessions.filter(s=>scheduled(s)&&s.date>=day).sort(byDate);
+    const past=sessions.filter(s=>scheduled(s)&&s.date&&s.date<day).sort(byDate);
+    const undated=sessions.filter(s=>scheduled(s)&&!s.date);
     const todo=sessions.filter(pending), history=sessions.filter(s=>["completed","cancelled","not_done"].includes(s.status));
     root.className="screen cc-simple-training"+(root.classList.contains("active")?" active":"");
     const nav=$('[data-page="formationAgenda"]');if(nav)nav.innerHTML='<span class="ico">▦</span>Formations';
     const crumb=$("#crumb");if(root.classList.contains("active")&&crumb)crumb.textContent="Formations";
-    const visible=tab==="upcoming"?sessions.filter(s=>s.date===today()||["planned","scheduled"].includes(s.status)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)):[],
-      days=[...new Set(visible.map(s=>s.date))];
+    const visible=tab==="upcoming"?sessions.filter(s=>s.date===day||scheduled(s)&&s.date>day).sort(byDate):[],
+      days=[...new Set(visible.map(s=>s.date))],pastDays=[...new Set(past.map(s=>s.date))];
+    const pastMarkup=tab==="upcoming"&&(past.length||undated.length)?
+      `<section><div class="st-section-head"><h2>Séances passées à traiter</h2></div>
+      ${pastDays.map(date=>`<h3>${esc(labelDate(date))}</h3>${sessionTable(past.filter(s=>s.date===date))}`).join("")}</section>
+      ${undated.length?`<section><div class="st-section-head"><h2>Séances à date inconnue</h2></div>${sessionTable(undated)}</section>`:""}`:"";
     root.innerHTML=`<div class="head"><div><div class="eyebrow">FORMATION</div><h1>Formations</h1><div class="sub">Planifier, animer et vérifier les acquis. Tout au même endroit.</div></div><button class="btn primary" data-st-new>＋ Programmer une formation</button></div>
       ${suspended.get(mountedAccount)?.length?'<button class="btn" data-st-restore>Reprendre ma saisie de formation</button>':""}
       <div class="st-tabs">${[["upcoming","À venir",upcoming.length],["review","À valider",todo.reduce((n,s)=>n+(s.presentEmployeeIds||[]).filter(id=>!s.followup?.[id]).length,0)],["history","Historique"],["supports","Supports"],["agenda","Agenda"]].map(([key,title,n])=>`<button data-st-tab="${key}" aria-pressed="${tab===key}">${title}${n!=null?` <small>${n}</small>`:""}</button>`).join("")}</div>
       <div class="st-stats"><div><small>Formations réalisées aujourd’hui</small><strong>${done} / 3</strong><small>Objectif quotidien · encore ${Math.max(0,3-done)}</small></div><div><small>À venir</small><strong>${upcoming.length}</strong><small>Aujourd’hui et prochains jours</small></div><div><small>Participants à valider</small><strong>${todo.reduce((n,s)=>n+(s.presentEmployeeIds||[]).filter(id=>!s.followup?.[id]).length,0)}</strong><small>Écoutes de suivi à effectuer</small></div></div>
       <div class="st-content">${tab==="agenda"?agenda():tab==="supports"?library.map(l=>`<article class="st-card"><strong>${esc(l.title)}</strong><small>${l.archived_at?"Archivé":l.validated_at?"Disponible":"En préparation"}</small><button data-st-library="${esc(l.id)}">Consulter / modifier</button></article>`).join("")+`<button class="btn" data-st-lib-new>Créer un support</button>`:
-      tab==="upcoming"?(days.map(day=>`<section><div class="st-section-head"><h2>${day===today()?"Aujourd’hui · ":""}${esc(labelDate(day))}</h2><button data-st-tab="agenda">Calendrier</button></div>${sessionTable(visible.filter(s=>s.date===day))}</section>`).join("")||"<p>Aucune séance dans cette liste.</p>"):
+      tab==="upcoming"?((days.map(date=>`<section><div class="st-section-head"><h2>${date===day?"Aujourd’hui · ":""}${esc(labelDate(date))}</h2><button data-st-tab="agenda">Calendrier</button></div>${sessionTable(visible.filter(s=>s.date===date))}</section>`).join("")+pastMarkup)||"<p>Aucune séance dans cette liste.</p>"):
       (tab==="review"?todo:history).map(s=>tab==="review"?reviewCard(s):card(s)).join("")||"<p>Aucune séance dans cette liste.</p>"}</div>`;
   }
   function reviewCard(s) {
