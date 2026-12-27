@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
-import { autonomousRanks as ranks, rankFor, counselorTierFor, counselorGridRuleForMonth, counselorGridStartForMonth, COUNSELOR_GRID_EFFECTIVE_FROM, dailyProductionAdjustment, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../_shared/payroll-calculations.ts";
+import { autonomousRanks as ranks, rankFor, counselorTierFor, counselorGridRuleForMonth, counselorGridStartForMonth, COUNSELOR_GRID_EFFECTIVE_FROM, dailyProductionAdjustment, isCollectiveObjectiveClosure, productionAdjustmentForDate, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../_shared/payroll-calculations.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -224,14 +224,14 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
   const statsThrough = todayDate <= lastDay ? new Date(Date.parse(todayDate + "T00:00:00Z") - 86400000).toISOString().slice(0,10) : lastDay;
   const missingDailyStatsDates: string[] = [];
   for (let cursor = expectedStatsStart; cursor <= statsThrough; cursor = new Date(Date.parse(cursor + "T00:00:00Z") + 86400000).toISOString().slice(0,10)) {
-    if (isWorkday(cursor) && !absenceDays.has(cursor) && !statsDates.has(cursor)) missingDailyStatsDates.push(cursor);
+    if (isWorkday(cursor) && !isCollectiveObjectiveClosure(cursor) && !absenceDays.has(cursor) && !statsDates.has(cursor)) missingDailyStatsDates.push(cursor);
   }
   const rdvAmount = (count: number) => dailyProductionAdjustment(count, configured);
   let productionMalus = 0, lateMalus = 0, absenceMalus = 0, invalidAppointmentMalus = 0, totalBonuses = 0;
   const maluses: any[] = [], bonuses: any[] = [];
   for (const [date, count] of [...workdayAppointments.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (date < malusStart || date >= todayDate || absenceDays.has(date)) continue;
-    const adjustment = rdvAmount(count);
+    const adjustment = productionAdjustmentForDate(date, rdvAmount(count));
     if (adjustment < 0) {
       const amount = Math.abs(adjustment);
       productionMalus += amount;

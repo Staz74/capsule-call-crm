@@ -52,6 +52,15 @@ export function dailyProductionAdjustment(count: number, rules: ProductionRules)
   }
   return Math.max(0, count - rules.rdvTarget) * rules.rdvBonusPerExtra;
 }
+// Proposed company-wide closures for daily appointment objectives only.
+// These dates do not determine pay, attendance, or the treatment of actual appointments.
+const collectiveObjectiveClosures = new Set(["2026-12-25", "2026-12-31", "2027-01-01"]);
+export function isCollectiveObjectiveClosure(date: string): boolean {
+  return collectiveObjectiveClosures.has(date);
+}
+export function productionAdjustmentForDate(date: string, adjustment: number): number {
+  return adjustment < 0 && isCollectiveObjectiveClosure(date) ? 0 : adjustment;
+}
 export function salaryBeforeCoefficient(base: number, bonuses: number, maluses: number): number {
   return Math.max(0, Number(base || 0) + Number(bonuses || 0) - Number(maluses || 0));
 }
