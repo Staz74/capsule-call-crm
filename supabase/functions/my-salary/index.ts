@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
-import { autonomousRanks as ranks, rankFor, dailyProductionAdjustment, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../_shared/payroll-calculations.ts";
+import { autonomousRanks as ranks, rankFor, dailyProductionAdjustment, isCollectiveObjectiveClosure, productionAdjustmentForDate, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../_shared/payroll-calculations.ts";
 
 const cors = { "Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods":"POST, OPTIONS", "Content-Type":"application/json" };
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});
@@ -170,14 +170,14 @@ Deno.serve(async(req:Request)=>{
   const statsThrough=todayDate<=monthEnd?new Date(Date.parse(todayDate+"T00:00:00Z")-86400000).toISOString().slice(0,10):monthEnd;
   const missingDailyStatsDates:string[]=[];
   for(let cursor=expectedStatsStart;cursor<=statsThrough;cursor=new Date(Date.parse(cursor+"T00:00:00Z")+86400000).toISOString().slice(0,10)){
-    if(isWorkday(cursor)&&!absenceDays.has(cursor)&&!statsDates.has(cursor))missingDailyStatsDates.push(cursor);
+    if(isWorkday(cursor)&&!isCollectiveObjectiveClosure(cursor)&&!absenceDays.has(cursor)&&!statsDates.has(cursor))missingDailyStatsDates.push(cursor);
   }
   const rdvAmount=(count:number)=>dailyProductionAdjustment(count,configured);
   const maluses:any[]=[];
   let productionMalus=0,missingRdv=0;
   for(const [date,count] of [...perDay.entries()].sort(([a],[b])=>a.localeCompare(b))){
     if(!isWorkday(date)||date<malusStart||date>=todayDate||absenceDays.has(date))continue;
-    const adjustment=rdvAmount(count);
+    const adjustment=productionAdjustmentForDate(date,rdvAmount(count));
     if(adjustment<0){
       const amount=Math.abs(adjustment);productionMalus+=amount;missingRdv+=Math.max(0,target-count);
       maluses.push({date,label:dateLabel(date),kind:"rdv",detail:count+" rendez-vous sur "+target,amount});
@@ -242,6 +242,7 @@ Deno.serve(async(req:Request)=>{
     if(!isWorkday(date)||date<malusStart||date>monthEnd||absenceDays.has(date))continue;
     const amount=rdvAmount(count);
     if(amount<=0)continue;
+    const extraAppointments=Math.max(0,count-target);
     productionBonuses+=amount;
     bonuses.push({date,label:dateLabel(date),kind:"rdvBonus",detail:count+" rendez-vous réalisés · "+extraAppointments+" au-delà de l’objectif",extraAppointments,amount});
   }
