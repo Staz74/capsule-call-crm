@@ -46,7 +46,20 @@ const server=createServer(async(req,res)=>{
         ${app}
         const query={select(){return this},order(){return this},range(){return Promise.resolve({data:[],error:null})},
           eq(){return this},limit(){return this},in(){return this},then(resolve){return Promise.resolve({data:[],error:null}).then(resolve)}};
-        window.crmSupabase={from:()=>Object.create(query),rpc:async(name,args)=>{
+        const followups=[];window.__followups=followups;
+        window.crmFlushState=async()=>true;
+        function fromFixture(table){
+          if(table==="crm_state_secure")return {select(){return this},eq(k,v){this.key=v;return this},
+            async maybeSingle(){const response=await fetch("/snapshot");return {data:{payload:(await response.json())[this.key]},error:null}}};
+          if(table==="crm_manager_tasks")return Object.assign(Object.create(query),{
+            eq(k,v){if(k==="source_key")this.source=v;return this},
+            async maybeSingle(){return {data:followups.find(t=>t.source_key===this.source)||null,error:null}},
+            insert(row){this.row=row;return this},
+            async single(){const row={...this.row,id:"followup-"+(followups.length+1)};followups.push(row);return {data:row,error:null}}
+          });
+          return Object.create(query);
+        }
+        window.crmSupabase={from:fromFixture,rpc:async(name,args)=>{
           if(name!=="crm_complete_daily_task_record")return {data:[],error:null};
           try{return await (await fetch("/complete",{method:"POST",body:JSON.stringify(args)})).json()}
           catch(e){throw e}
@@ -113,9 +126,17 @@ try{
   assert.equal(await a.locator('#modalForm [name="date"]').inputValue(),due);
   assert.equal(await a.locator('#modalForm [name="date"]').evaluate(el=>el.readOnly),true);
   await a.locator('#modalForm [name="objective"]').fill("Coaching de recette");
+  await a.locator('#modalForm [name="createEffectivenessFollowup"]').check();
+  await a.locator('#modalForm [name="followupDate"]').fill(day);
   await a.locator('#modalForm button[type="submit"]').click();
   await a.waitForFunction(()=>!document.querySelector("#modalbg").classList.contains("open"));
   assert.equal(snapshot.coachingHistory.length,1);assert.equal(snapshot.taskHistory.length,2);
+  await a.waitForFunction(()=>window.__followups.length===1);
+  const followup=await a.evaluate(()=>window.__followups[0]);
+  assert.equal(followup.due_at,day);
+  assert.equal(followup.related_entity_id,String(snapshot.coachingHistory[0].id));
+  await a.evaluate(async date=>window.ccCreateCoachingFollowup(crmGetLocalState().coachingHistory[0],date),day);
+  assert.equal(await a.evaluate(()=>window.__followups.length),1);
   await b.evaluate(()=>window.ccSyncFixture());
   assert.equal(await b.locator(`[data-task-detail="legacy:${coach}"]`).count(),0);
   for(let slot=2;slot<=6;slot++)for(const kind of ["listen","coach"]){

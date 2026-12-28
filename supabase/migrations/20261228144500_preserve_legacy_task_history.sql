@@ -10,6 +10,22 @@ begin
   if jsonb_typeof(old.payload) is distinct from 'array' then return new; end if;
   v_link := case old.state_key when 'qualityHistory' then 'qualityTaskId'
     when 'coachingHistory' then 'coachingTaskId' else 'taskId' end;
+  -- New daily entries must also be unique, even if neither existed before.
+  if old.state_key='taskHistory' and jsonb_typeof(new.payload)='array' then
+    if exists (
+      with entries as (
+        select x->>v_link as link, x->>'id' as id from jsonb_array_elements(new.payload) x
+      ), duplicate_links as (
+        select link from entries where link is not null group by link having count(*)>1
+        union
+        select e.link from entries e join
+          (select id from entries where id is not null group by id having count(*)>1) d using(id)
+      )
+      select 1 from duplicate_links d
+      where d.link ~ '^auto:(listen|coach):[^:]+:[0-9]{4}-[0-9]{2}-[0-9]{2}:[1-9][0-9]?$'
+        and not exists(select 1 from jsonb_array_elements(old.payload) o where o->>v_link=d.link)
+    ) then raise exception 'Compte rendu quotidien ambigu' using errcode='PT409'; end if;
+  end if;
   for v_old in select value from jsonb_array_elements(old.payload)
     where coalesce(value->>v_link,'') ~ '^auto:(listen|coach):[^:]+:[0-9]{4}-[0-9]{2}-[0-9]{2}:[1-9][0-9]?$'
   loop

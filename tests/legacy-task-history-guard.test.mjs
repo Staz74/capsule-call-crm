@@ -7,10 +7,11 @@ test("les doublons historiques restent intacts sans bloquer une clôture indépe
   const mod = process.env.PGLITE_MODULE;
   const { PGlite } = await import(mod.startsWith("file:") ? mod : pathToFileURL(mod).href);
   const sql = await readFile(new URL("../supabase/migrations/20261228144500_preserve_legacy_task_history.sql", import.meta.url), "utf8");
-  const start = sql.indexOf("      -- Legacy journals");
-  const end = sql.indexOf("      raise exception 'Compte rendu quotidien ambigu'", start);
+  const prior = await readFile(new URL("../supabase/migrations/20261224050050_atomic_daily_task_completion.sql", import.meta.url), "utf8");
+  const start = prior.indexOf("create or replace function public.crm_guard_daily_completion_evidence()");
+  const end = prior.indexOf("create trigger crm_guard_daily_completion_evidence", start);
   assert.ok(start >= 0 && end > start);
-  const original = sql.slice(0, start) + sql.slice(end);
+  const original = prior.slice(start, end);
   const db = new PGlite();
   try {
     await db.exec("create table public.crm_state(state_key text primary key,payload jsonb not null)");
