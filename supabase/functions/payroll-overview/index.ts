@@ -1,3 +1,4 @@
+import { calculateTeleprospecting, isTeleprospector, teleprospectingDailyRows, teleprospectingTimeline, teleprospectingDepartureDate, validTeleprospectingApproval, validPayDate, readTeleprospectingRows, TELEPROSPECTING_PAY_FROM } from "../_shared/teleprospecting-payroll.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
 import { autonomousRanks as ranks, rankFor, counselorTierFor, counselorGridRuleForMonth, counselorGridStartForMonth, COUNSELOR_GRID_EFFECTIVE_FROM, dailyProductionAdjustment, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../_shared/payroll-calculations.ts";
@@ -55,6 +56,10 @@ const lppOpeningValue = (row: Record<string, unknown>) => {
   return numeric(field(row, openingAliases));
 };
 const loginAliases = ["premiere_connexion", "first_login", "heure_premiere_connexion", "h_1ere_co", "first_connection", "première connexion"];
+function historyForEmployeeForApproval(employee: any, histories: any): any[] {
+  const entry = histories?.[String(employee.id)];
+  return Array.isArray(entry) ? entry : Array.isArray(employee.onboardingHistory) ? employee.onboardingHistory : [];
+}
 const legacyFixedRate = 4973.69;
 function legacyFixedForNovember(employee: Record<string, any>, _historyEntries: any[], month: string) {
   const empty = { days: 0, euros: 0, rate: legacyFixedRate, amount: 0 };
@@ -131,7 +136,7 @@ function summarizeFormerEmployee(employee: Record<string, any>, rows: any[], mon
   };
 }
 
-function summarizeEmployee(employee: Record<string, any>, rows: any[], attendance: Record<string, any>, salaryRules: Record<string, any>, onboardingHistory: Record<string, any>, salaryAdjustments: any[], qualityHistory: any[], appointmentReviewHistory: any[], month: string, todayDate: string, appointmentFacts: any[] = [], ledgerAdjustments: any[] = [], departureDateOverride?: string | null, prorateBase = false) {
+function summarizeEmployee(employee: Record<string, any>, rows: any[], attendance: Record<string, any>, salaryRules: Record<string, any>, onboardingHistory: Record<string, any>, salaryAdjustments: any[], qualityHistory: any[], appointmentReviewHistory: any[], month: string, todayDate: string, appointmentFacts: any[] = [], ledgerAdjustments: any[] = [], departureDateOverride?: string | null, prorateBase = false, teleContext?: any) {
   const monthStart = month + "-01";
   const monthLastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
   const forcedLastDay = dateOf(departureDateOverride);
@@ -330,7 +335,7 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
   const nextRankSalary = nextRank ? Math.round(salaryBeforeRank * nextRank.coefficient) + legacyFixed.amount + legacyCommission + manualAdjustmentTotal : null;
   const productionEntry = onboardingEntries.find((entry: any) => normalize(Array.isArray(entry) ? entry[1] : entry?.title || entry?.label).includes("entree en production"));
   const beginnerSince = dateOf(employee.beginnerSince || employee.productionStartedAt || employee.statusChangedAt || (Array.isArray(productionEntry) ? productionEntry[0] : productionEntry?.date || productionEntry?.createdAt));
-  return {
+  const legacy = {
     employeeId: employee.id,
     name: String(employee.name || ""),
     status: employeeStatus === "autonome" ? "autonome" : "debutant",
@@ -377,6 +382,36 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     missingDailyStatsDates,
     productionDays: appointmentsByDate.size
   };
+  if (!teleContext || !isTeleprospector(employee) || month + "-01" < TELEPROSPECTING_PAY_FROM) return legacy;
+  const policy = calculateTeleprospecting({
+    employee, history: onboardingEntries, month, today: todayDate,
+    daily: teleprospectingDailyRows(matchedRows, dateOf, attendance.crm), approvals: teleContext.terms,
+    signatureEvents: teleContext.events, bookedAppointments: teleContext.booked,
+    invalidReviews: invalidReviewEvents, absences, lates, absenceDeduction: absenceMalus,
+    adjustments: manualAdjustmentTotal + legacyCommission,
+    adjustmentsPresent: Boolean(salaryAdjustmentsLedger.length || legacyCommissionDetails.length),
+    formerAdjustments: [...salaryAdjustmentsLedger, ...legacyCommissionDetails.map(() => ({}))],
+    syncComplete: teleContext.syncComplete, attendanceKnown: teleContext.attendanceKnown,
+    endDate: forcedLastDay || undefined
+  });
+  if (!policy) return legacy;
+  return {
+    ...legacy, payPolicyVersion: policy.version, fixedPeriods: policy.fixedPeriods,
+    departureSettled: "settled" in policy && policy.settled,
+    departureSettledAmount: "settledAmount" in policy ? policy.settledAmount : null,
+    departurePriorDue: "priorDue" in policy ? policy.priorDue : null,
+    baseSalary: policy.fixed, salaryBaseProrated: policy.fixed,
+    salaryBaseBeforeCoefficient: policy.fixed == null ? null : policy.fixed + policy.bonus - policy.malus,
+    formula: "Fixe proratisé + primes progressives + ajustement RDV − retenues validées",
+    bonus: policy.bonus, malus: policy.malus, salary: policy.salary,
+    rankName: null, rankCoefficient: null, nextRankName: null, nextRankCoefficient: null, nextRankSalary: null,
+    signatures: policy.signatureCount, signatureBonus: policy.signatureBonus,
+    bonusBreakdown: { production: policy.productionBonus, signatures: policy.signatureBonus, honoredAppointments: 0 },
+    malusBreakdown: { production: policy.productionMalus, lateness: policy.lateMalus, absence: policy.absenceMalus, noShow: 0, quality: 0 },
+    bonusEvents: [...policy.bonusEvents, ...(policy.signatureBonus ? [{ type: "signatures", amount: policy.signatureBonus, detail: "Primes progressives de signatures confirmées" }] : [])],
+    malusEvents: policy.malusEvents,
+    completeness: policy.completeness, honoredAppointmentCount: 0, noShowAppointmentCount: 0
+  };
 }
 
 Deno.serve(async (request: Request) => {
@@ -415,7 +450,7 @@ Deno.serve(async (request: Request) => {
     const eligible = allEmployees.filter((employee: any) => {
       if (!employee || normalize(employee.role).includes("conseiller") || employee.archivedAt || normalize(employee.status) === "sorti") return false;
       const status = normalize(employee.status);
-      return status === "autonome" || status === "debutant";
+      return status === "autonome" || status === "debutant" || (month + "-01" >= TELEPROSPECTING_PAY_FROM && isTeleprospector(employee) && status === "en onboarding");
     });
     const activeEmployeeIds = new Set(eligible.map((employee: any) => String(employee?.id ?? "")));
     const archivedEmployees = Array.isArray(state.archivedEmployees) ? state.archivedEmployees : [];
@@ -424,39 +459,16 @@ Deno.serve(async (request: Request) => {
     const nextMonthStart = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1)).toISOString().slice(0, 10);
     const statusCategory = (employee: any) => {
       const statuses = [employee?.status, employee?.previousStatus].map(normalize);
-      return statuses.find((status: string) => status === "autonome" || status === "debutant") || "";
+      return statuses.find((status: string) => status === "autonome" || status === "debutant") ||
+        (month === "2026-12" && isTeleprospector(employee) ? "à confirmer" : "");
     };
-    const seenFormerPayrollIds = new Set<string>();
-    const formerPayrollEligible = archivedEmployees.filter((employee: any) => {
-      const id = String(employee?.id ?? "");
-      const departureDate = dateOf(employee?.archivedAt);
-      const archivedForMonth = departureDate >= monthStart && (departureDate <= lastDay || departureDate === nextMonthStart);
-      if (!id || normalize(employee.role).includes("conseiller") || !archivedForMonth || !statusCategory(employee)
-        || activeEmployeeIds.has(id) || seenFormerPayrollIds.has(id)) return false;
-      seenFormerPayrollIds.add(id);
-      return true;
-    });
-    const formerPayrollIds = new Set(formerPayrollEligible.map((employee: any) => String(employee.id)));
     const salaryAdjustments = Array.isArray(state.salaryAdjustments) ? state.salaryAdjustments : [];
-    const seenFormerAdjustmentIds = new Set<string>();
-    const formerEligible = archivedEmployees.filter((employee: any) => {
-      const id = String(employee?.id ?? "");
-      const departureDate = dateOf(employee?.archivedAt);
-      const leftDuringMonth = departureDate >= monthStart && departureDate <= lastDay;
-      const legacyHistory = Array.isArray(employee?.related?.onboardingHistory) ? employee.related.onboardingHistory : Array.isArray(employee?.onboardingHistory) ? employee.onboardingHistory : [];
-      const hasNovemberAutonomousProrata = month === "2026-11" && departureDate >= "2026-11-01" && legacyFixedForNovember(employee, legacyHistory, month).amount > 0;
-      const hasMonthAdjustment = salaryAdjustmentsForEmployee(salaryAdjustments, employee?.id, month).length > 0;
-      if (!id || normalize(employee.role).includes("conseiller") || leftDuringMonth || (!hasNovemberAutonomousProrata && !hasMonthAdjustment)
-        || activeEmployeeIds.has(id) || formerPayrollIds.has(id) || seenFormerAdjustmentIds.has(id)) return false;
-      seenFormerAdjustmentIds.add(id);
-      return true;
-    });
     const rows = Array.isArray(state.kpiRows) ? state.kpiRows : [];
     const payMonthStart = month + "-01";
     const { data: periodRecord, error: periodError } = await admin.from("crm_payroll_periods").select("period_status,snapshot,source_fingerprint,revision,verified_at,closed_at").eq("pay_month", payMonthStart).maybeSingle();
     if (periodError) throw periodError;
     if (periodRecord?.period_status === "closed" && periodRecord.snapshot && typeof periodRecord.snapshot === "object") {
-      if (body.action === "append_adjustment" || body.action === "append_event") {
+      if (["append_adjustment","append_event","append_teleprospecting_approval"].includes(body.action)) {
         return json({ error: "La période est clôturée. Enregistre la correction sur une période ultérieure en indiquant la période d’origine." }, 409);
       }
       return json({ ...periodRecord.snapshot, period: { status: "closed", verifiedAt: periodRecord.verified_at, closedAt: periodRecord.closed_at, revision: periodRecord.revision }, fromSnapshot: true });
@@ -467,7 +479,7 @@ Deno.serve(async (request: Request) => {
       const currency = String(body.currency ?? "MGA").toUpperCase();
       const reason = String(body.reason ?? "").trim();
       const idempotencyKey = String(body.idempotencyKey ?? "").trim();
-      const sourcePeriod = typeof body.sourcePeriod === "string" && /^\\d{4}-(0[1-9]|1[0-2])$/.test(body.sourcePeriod) ? body.sourcePeriod + "-01" : null;
+      const sourcePeriod = typeof body.sourcePeriod === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(body.sourcePeriod) ? body.sourcePeriod + "-01" : null;
       if (!employeeId || !Number.isFinite(amount) || amount === 0 || !/^[A-Z]{3}$/.test(currency) || reason.length < 3 || reason.length > 1000 || idempotencyKey.length < 8 || idempotencyKey.length > 160) {
         return json({ error: "Ajustement incomplet : collaborateur, montant signé, devise, motif et clé anti-doublon sont requis." }, 400);
       }
@@ -497,6 +509,27 @@ Deno.serve(async (request: Request) => {
       if (insertError) throw insertError;
       return json({ ok: true, adjustmentId: inserted.id });
     }
+    if (body.action === "append_teleprospecting_approval") {
+      const employeeId = String(body.employeeId || "").trim(), from = validPayDate(body.effectiveFrom);
+      const approvedOn = validPayDate(body.approvedOn), reviewedThrough = validPayDate(body.reviewedThrough);
+      const reference = String(body.reference || "").trim();
+      const employee = allEmployees.find((e: any) => String(e?.id) === employeeId && !e.archivedAt);
+      if (!employee || !isTeleprospector(employee) || !from || from.slice(0,7) !== month ||
+          from < TELEPROSPECTING_PAY_FROM || !approvedOn || approvedOn > todayDate || !reviewedThrough ||
+          reference.length < 3 || reference.length > 160 || body.directionValidated !== true) {
+        return json({ error: "Validation de direction datée et référencée requise." }, 400);
+      }
+      const history = historyForEmployeeForApproval(employee, state.onboardingHistory);
+      const timeline = teleprospectingTimeline(employee, history);
+      const term = { employee_id: employeeId, category: "teleprospecting_fixed_approval", currency: "MGA",
+        monthly_amount: 1000000, effective_from: from, effective_to: null, created_by: user.id,
+        details: { directionValidated: true, approvedOn, reviewedThrough, reference } };
+      if (!validTeleprospectingApproval(term, timeline)) return json({ error: "Dates ou preuves du bilan de direction insuffisantes." }, 400);
+      const result = await admin.from("crm_payroll_contract_terms").insert({ ...term, person_name: String(employee.name || "") }).select("id").single();
+      if (result.error?.code === "23505") return json({ error: "Le fixe acquis est déjà enregistré." }, 409);
+      if (result.error) throw result.error;
+      return json({ ok: true, approvalId: result.data.id });
+    }
     if (body.action === "append_event") {
       const employeeId = String(body.employeeId ?? "").trim();
       const eventType = String(body.eventType ?? "").trim();
@@ -505,16 +538,77 @@ Deno.serve(async (request: Request) => {
       const eventStatus = String(body.eventStatus ?? "").trim();
       const sourceReference = String(body.sourceReference ?? "").trim();
       const justification = String(body.justification ?? "").trim();
-      if (!employeeId || !["transversal_appointment","counselor_opening"].includes(eventType) || !eventDate || eventDate < payMonthStart
+      if (!employeeId || !["transversal_appointment","counselor_opening","teleprospecting_signature","teleprospecting_signature_reversal","teleprospecting_source_reconciliation","teleprospecting_daily_malus_validation","teleprospecting_late_validation","teleprospecting_december_status","teleprospecting_departure_review","teleprospecting_departure_settled"].includes(eventType) || !eventDate || eventDate < payMonthStart
         || eventDate > new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5,7)), 0)).toISOString().slice(0,10)
         || eventDate < COUNSELOR_GRID_EFFECTIVE_FROM
         || !activity || !sourceReference || sourceReference.length > 160 || justification.length < 3 || justification.length > 1000) {
         return json({ error: "Événement incomplet : collaborateur, période, activité, référence et justification sont requis." }, 400);
       }
-      const allowedStatuses = eventType === "transversal_appointment" ? ["honored","pending","cancelled"] : ["confirmed","pending","cancelled"];
+      const allowedStatuses = eventType === "teleprospecting_signature_reversal" ? ["cancelled"] : eventType === "transversal_appointment" ? ["honored","pending","cancelled"] : ["confirmed","pending","cancelled"];
       if (!allowedStatuses.includes(eventStatus)) return json({ error: "Statut d’événement non autorisé." }, 400);
       const employee = [...allEmployees, ...archivedEmployees].find((item: any) => String(item?.id) === employeeId);
-      if (!employee || !normalize(employee.role).includes("conseiller")) return json({ error: "Collaborateur conseiller introuvable." }, 404);
+      if (eventType.startsWith("teleprospecting_")) {
+        const departureProof = ["teleprospecting_departure_review","teleprospecting_departure_settled"].includes(eventType);
+        if (!employee || !isTeleprospector(employee) || eventDate < TELEPROSPECTING_PAY_FROM || eventDate > todayDate ||
+            (employee.archivedAt && eventDate > dateOf(employee.archivedAt) && !departureProof))
+          return json({ error: "Téléprospecteur et date d’activité vérifiée requis." }, 400);
+        if (departureProof) {
+          if (month !== "2026-12" || !employee.archivedAt || eventDate !== payMonthStart ||
+              eventStatus !== "confirmed" || body.departureValidated !== true)
+            return json({ error: "Validation explicite du départ ou du règlement de décembre requise." }, 400);
+          if (eventType === "teleprospecting_departure_review" &&
+              (!validPayDate(activity.split("|")[0]) || activity.split("|")[0] > todayDate ||
+               (activity.includes("|") && (activity.split("|")[1] !== "prior_due_confirmed" || activity.split("|").length !== 2 || body.priorDueConfirmed !== true)) ||
+               (dateOf(employee.actualStart) && activity.split("|")[0] < dateOf(employee.actualStart))))
+            return json({ error: "Date effective du départ invalide." }, 400);
+          if (eventType === "teleprospecting_departure_settled") {
+            if (!/^\d+$/.test(activity) || !Number.isSafeInteger(Number(activity)) || body.paymentConfirmed !== true)
+              return json({ error: "Montant et règlement explicitement confirmés requis." }, 400);
+            const review = await admin.from("crm_payroll_manual_events").select("id")
+              .eq("employee_id",employeeId).eq("event_type","teleprospecting_departure_review")
+              .eq("event_date",payMonthStart).eq("event_status","confirmed").limit(1).maybeSingle();
+            if (review.error) throw review.error;
+            if (!review.data) return json({ error: "Confirme d’abord le départ effectif." }, 409);
+          }
+        }
+        if (eventType === "teleprospecting_source_reconciliation" &&
+            (eventDate !== payMonthStart || eventStatus !== "confirmed" || body.sourceReconciled !== true))
+          return json({ error: "Rapprochement intégral du mois explicitement confirmé requis." }, 400);
+        if (eventType === "teleprospecting_signature" && eventStatus !== "confirmed")
+          return json({ error: "Seules les signatures confirmées sont enregistrables." }, 400);
+        if (eventType === "teleprospecting_december_status" &&
+            (month !== "2026-12" || eventDate !== payMonthStart || eventStatus !== "confirmed" ||
+             body.decemberStatusConfirmed !== true || !["Autonome","Débutant","En onboarding"].includes(activity)))
+          return json({ error: "Statut de décembre explicitement confirmé et référencé requis." }, 400);
+        if (["teleprospecting_daily_malus_validation","teleprospecting_late_validation"].includes(eventType)) {
+          if (eventDate < "2027-01-01" || eventDate >= todayDate || eventStatus !== "confirmed" || body.penaltyValidated !== true)
+            return json({ error: "La retenue doit être explicitement validée après la journée concernée." }, 400);
+          if (eventType === "teleprospecting_daily_malus_validation") {
+            const timeline = teleprospectingTimeline(employee, historyForEmployeeForApproval(employee, state.onboardingHistory));
+            if (timeline.issues.length || !timeline.autonomousFrom || eventDate < timeline.autonomousFrom)
+              return json({ error: "Le malus rendez-vous est réservé à l’autonomie validée." }, 400);
+            const count = Number(body.validAppointments);
+            if (!Number.isSafeInteger(count) || count < 0 || count >= 3 || activity !== String(count) + " RDV valides")
+              return json({ error: "Le nombre de rendez-vous valides examiné doit être précisé." }, 400);
+          } else {
+            const minutes = Number(body.lateMinutes);
+            if (!Number.isSafeInteger(minutes) || minutes <= 0 || activity !== String(minutes) + " min")
+              return json({ error: "Durée du retard vérifiée requise." }, 400);
+            const attendance = await admin.from("crm_state").select("payload").eq("state_key","local:cc_attendance_" + employeeId).maybeSingle();
+            if (attendance.error) throw attendance.error;
+            const matches = (Array.isArray(attendance.data?.payload?.lates) ? attendance.data.payload.lates : [])
+              .filter((l: any) => dateOf(l.date) === eventDate && Number(l.minutes ?? l.duration ?? l.retardMinutes) === minutes);
+            if (matches.length !== 1) return json({ error: "Le retard source doit être identifié sans ambiguïté." }, 409);
+          }
+        }
+        if (eventType === "teleprospecting_signature_reversal") {
+          const original = await admin.from("crm_payroll_manual_events").select("employee_id,event_date,event_status")
+            .eq("event_type","teleprospecting_signature").eq("source_reference",sourceReference).maybeSingle();
+          if (original.error) throw original.error;
+          if (!original.data || String(original.data.employee_id) !== employeeId || original.data.event_date !== eventDate || original.data.event_status !== "confirmed")
+            return json({ error: "La preuve originale doit correspondre au collaborateur et à la date." }, 409);
+        }
+      } else if (!employee || !normalize(employee.role).includes("conseiller")) return json({ error: "Collaborateur conseiller introuvable." }, 404);
       const insert = await admin.from("crm_payroll_manual_events").insert({
         employee_id: employeeId, person_name: String(employee.name || ""), event_type: eventType,
         event_date: eventDate, activity, event_status: eventStatus, source_reference: sourceReference,
@@ -531,7 +625,7 @@ Deno.serve(async (request: Request) => {
       admin.from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,counselor_employee_id,booked_date,appointment_date,status_value,status_label").gte("appointment_date", payMonthStart).lte("appointment_date", monthEndDate),
       admin.from("crm_brokerlink_appointment_sync").select("covered_from,covered_to,last_success_at,unmapped_callers,unmapped_counselors").eq("scope", "LPP").maybeSingle(),
       admin.from("crm_payroll_adjustments").select("employee_id,person_name,pay_month,amount,currency,reason,source_period,source_event_id,created_at").eq("pay_month", payMonthStart),
-      admin.from("crm_payroll_contract_terms").select("profile_id,employee_id,person_name,category,currency,monthly_amount,effective_from,effective_to,details").lte("effective_from", monthEndDate).or("effective_to.is.null,effective_to.gte." + payMonthStart),
+      admin.from("crm_payroll_contract_terms").select("profile_id,employee_id,person_name,category,currency,monthly_amount,effective_from,effective_to,details,created_by").lte("effective_from", monthEndDate).or("effective_to.is.null,effective_to.gte." + payMonthStart),
       admin.from("crm_payroll_manual_events").select("employee_id,person_name,event_type,event_date,activity,event_status,source_reference,justification,created_by,created_at").gte("event_date", payMonthStart).lte("event_date", monthEndDate),
       admin.from("crm_payroll_rule_versions").select("rule_key,version,effective_from,effective_to,rules").in("rule_key", ["quality_rejected_appointment","counselor_openings_salary_grid"]).lte("effective_from", monthEndDate).or("effective_to.is.null,effective_to.gte." + payMonthStart)
     ]);
@@ -539,8 +633,61 @@ Deno.serve(async (request: Request) => {
     const appointmentFacts = appointmentResult.data || [];
     const appointmentSync = appointmentSyncResult.data || null;
     const ledgerAdjustments = ledgerResult.data || [];
-    const contractTerms = contractTermsResult.data || [];
     const manualPayrollEvents = manualEventsResult.data || [];
+    // Read the same complete, type-filtered evidence for selection and calculation.
+    // December archives can contain a validated departure from this month even
+    // when no active teleprospector remains.
+    const mayHaveTeleEvidence = month + "-01" >= TELEPROSPECTING_PAY_FROM &&
+      (eligible.some(isTeleprospector) || archivedEmployees.some((employee: any) => {
+        const archived = dateOf(employee?.archivedAt);
+        return isTeleprospector(employee) && (month === "2026-12" ||
+          (archived >= monthStart && (archived <= lastDay || archived === nextMonthStart)));
+      }));
+    const teleEvents = mayHaveTeleEvidence ? await readTeleprospectingRows(() => admin.from("crm_payroll_manual_events")
+      .select("id,employee_id,event_type,event_date,activity,event_status,source_reference,justification,created_by,created_at", { count: "exact" })
+      .in("event_type", ["teleprospecting_signature","teleprospecting_signature_reversal","teleprospecting_source_reconciliation","teleprospecting_daily_malus_validation","teleprospecting_late_validation","teleprospecting_december_status","teleprospecting_departure_review","teleprospecting_departure_settled"])
+      .gte("event_date", payMonthStart).lte("event_date", monthEndDate).order("id")) : [];
+    const effectiveDeparture = (employee: any) => month === "2026-12" && isTeleprospector(employee)
+      ? teleprospectingDepartureDate(employee, teleEvents, month, todayDate) : "";
+    // The archive timestamp is only a candidate-selection fallback when no
+    // effective date is confirmed. It must never be displayed as a departure.
+    const selectionDeparture = (employee: any) => effectiveDeparture(employee) || dateOf(employee?.archivedAt);
+    const seenFormerPayrollIds = new Set<string>();
+    const formerPayrollEligible = archivedEmployees.filter((employee: any) => {
+      const id = String(employee?.id ?? ""), departureDate = selectionDeparture(employee);
+      const confirmed = effectiveDeparture(employee);
+      const inMonth = departureDate >= monthStart && (departureDate <= lastDay || (!confirmed && departureDate === nextMonthStart));
+      if (!id || normalize(employee.role).includes("conseiller") || !inMonth || !statusCategory(employee)
+        || activeEmployeeIds.has(id) || seenFormerPayrollIds.has(id)) return false;
+      seenFormerPayrollIds.add(id);
+      return true;
+    });
+    const formerPayrollIds = new Set(formerPayrollEligible.map((employee: any) => String(employee.id)));
+    // An earlier departure enters December only with an explicit, referenced
+    // debt in the existing adjustment ledger.
+    if (month === "2026-12") for (const employee of archivedEmployees) {
+      const id = String(employee?.id ?? ""), departure = selectionDeparture(employee);
+      const due = ledgerAdjustments.some((a: any) => String(a.employee_id) === id &&
+        a.currency === "MGA" && dateOf(a.source_period) && dateOf(a.source_period) < payMonthStart &&
+        Number(a.amount) > 0 && String(a.reason || "").trim());
+      if (id && departure && departure < payMonthStart && due && isTeleprospector(employee) &&
+          !activeEmployeeIds.has(id) && !formerPayrollIds.has(id)) {
+        formerPayrollEligible.push(employee); formerPayrollIds.add(id);
+      }
+    }
+    const contractTerms = contractTermsResult.data || [];
+    const seenFormerAdjustmentIds = new Set<string>();
+    const formerEligible = archivedEmployees.filter((employee: any) => {
+      const id = String(employee?.id ?? ""), departureDate = selectionDeparture(employee);
+      const leftDuringMonth = departureDate >= monthStart && departureDate <= lastDay;
+      const legacyHistory = Array.isArray(employee?.related?.onboardingHistory) ? employee.related.onboardingHistory : Array.isArray(employee?.onboardingHistory) ? employee.onboardingHistory : [];
+      const hasNovemberAutonomousProrata = month === "2026-11" && departureDate >= "2026-11-01" && legacyFixedForNovember(employee, legacyHistory, month).amount > 0;
+      const hasMonthAdjustment = salaryAdjustmentsForEmployee(salaryAdjustments, employee?.id, month).length > 0;
+      if (!id || normalize(employee.role).includes("conseiller") || leftDuringMonth || (!hasNovemberAutonomousProrata && !hasMonthAdjustment)
+        || activeEmployeeIds.has(id) || formerPayrollIds.has(id) || seenFormerAdjustmentIds.has(id)) return false;
+      seenFormerAdjustmentIds.add(id);
+      return true;
+    });
     const payrollRuleVersions = payrollRuleVersionsResult.data || [];
     const qualityRuleVersions = payrollRuleVersions.filter((rule: any) => rule.rule_key === "quality_rejected_appointment");
     const counselorGridRuleVersions = payrollRuleVersions.filter((rule: any) => rule.rule_key === "counselor_openings_salary_grid");
@@ -548,7 +695,7 @@ Deno.serve(async (request: Request) => {
     const counselorGridStart = counselorGridRule ? counselorGridStartForMonth(month, counselorGridRule.effectiveFrom) : null;
     const qualityPenalty = qualityPenaltyForMonth(month, qualityRuleVersions);
     const qualityPenaltyAmount = qualityPenalty.amount;
-    const formerEntries = formerEligible.map((employee: any) => summarizeFormerEmployee(employee, rows, month, salaryAdjustments))
+    const formerEntries = formerEligible.filter((employee: any) => !formerPayrollIds.has(String(employee.id))).map((employee: any) => summarizeFormerEmployee(employee, rows, month, salaryAdjustments))
       .sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
     const attendanceKeys = [...new Set([...eligible, ...formerPayrollEligible].map((employee: any) => "local:cc_attendance_" + employee.id))];
     let attendanceRows: any[] = [];
@@ -570,20 +717,32 @@ Deno.serve(async (request: Request) => {
         : Array.isArray(employee.onboardingHistory) ? employee.onboardingHistory : [];
       return fallback.length ? { ...onboardingHistory, [id]: fallback } : onboardingHistory;
     };
+    const teleEnabled = month + "-01" >= TELEPROSPECTING_PAY_FROM && [...eligible, ...formerPayrollEligible].some(isTeleprospector);
+    const teleBooked = teleEnabled ? await readTeleprospectingRows(() => admin.from("crm_brokerlink_appointments")
+      .select("brokerlink_appointment_id,caller_employee_id,booked_date", { count: "exact" })
+      .eq("campaign", "LPP").gte("booked_date", payMonthStart).lte("booked_date", monthEndDate).order("brokerlink_appointment_id")) : [];
+    const teleSyncThrough = month >= currentMonth() ? todayDate : monthEndDate;
+    const teleSyncComplete = Boolean(appointmentSync?.last_success_at && appointmentSync?.covered_from &&
+      appointmentSync?.covered_to && String(appointmentSync.covered_from) <= payMonthStart &&
+      String(appointmentSync.covered_to) >= teleSyncThrough && appointmentSync.unmapped_callers === 0);
+    const teleContext = { terms: contractTerms, events: teleEvents, booked: teleBooked, syncComplete: teleSyncComplete };
     const entries = eligible.map((employee: any) => {
       const key = "local:cc_attendance_" + employee.id;
       const attendance = attendanceByKey.get(key);
-      return summarizeEmployee(employee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(employee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate, appointmentFacts, ledgerAdjustments);
+      return summarizeEmployee(employee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(employee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate, appointmentFacts, ledgerAdjustments, null, false, { ...teleContext, attendanceKnown: Boolean(attendance && typeof attendance === "object") });
     }).sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
     const formerPayrollEntries = formerPayrollEligible.map((employee: any) => {
       const category = statusCategory(employee);
       const archivedEmployee = { ...employee, status: category, previousStatus: category };
+      const departure = month === "2026-12" && isTeleprospector(employee)
+        ? effectiveDeparture(employee) : dateOf(employee.archivedAt);
       const key = "local:cc_attendance_" + employee.id;
       const attendance = attendanceByKey.get(key);
       return {
-        ...summarizeEmployee(archivedEmployee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(archivedEmployee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate, appointmentFacts, ledgerAdjustments, dateOf(employee.archivedAt), true),
+        ...summarizeEmployee(archivedEmployee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(archivedEmployee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate, appointmentFacts, ledgerAdjustments, departure || undefined, true, { ...teleContext, attendanceKnown: Boolean(attendance && typeof attendance === "object") }),
         isFormer: true,
-        departureDate: dateOf(employee.archivedAt)
+        departureDate: departure || null,
+        ...(month === "2026-12" && isTeleprospector(employee) ? { departureDateUnconfirmed: !departure } : {})
       };
     }).sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
     const managementPayroll = month === "2026-11" ? contractTerms
@@ -668,6 +827,7 @@ Deno.serve(async (request: Request) => {
       if (month >= currentMonth()) return json({ error: "Une période ne peut être vérifiée qu’après la fin du mois." }, 409);
       const incompleteRows = [
         ...entries.filter((row: any) => row.completeness?.status === "incomplete").map((row: any) => ({ employeeId: row.employeeId, name: row.name, missing: row.completeness.missing })),
+        ...formerPayrollEntries.filter((row: any) => row.payPolicyVersion && row.completeness?.status === "incomplete").map((row: any) => ({ employeeId: row.employeeId, name: row.name, missing: row.completeness.missing })),
         ...counselorEntries.map((row: any) => ({ employeeId: row.employeeId, name: row.name, missing: row.missing }))
       ];
       if (unmappedCallerAppointments > 0) incompleteRows.push({ name: "Brokerlink", missing: [unmappedCallerAppointments + " rendez-vous du mois sans téléprospecteur attribué"] });

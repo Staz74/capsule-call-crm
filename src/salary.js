@@ -84,14 +84,23 @@
     const rdv=data.appointmentsToday==null?"—":data.appointmentsToday+" / "+data.appointmentTarget;
     const tardies=data.demoMode||data.hasAttendanceData?String(data.lateCount):"—";
     const attendance=data.attendancePercent==null?"—":data.attendancePercent+" %";
-    const openings=data.openingsRemaining==null?"—":String(data.openingsRemaining);
+    const openings=data.payPolicyVersion?(data.openingsTotal==null?"—":String(data.openingsTotal)):(data.openingsRemaining==null?"—":String(data.openingsRemaining));
     const openingMeta=data.nextRank?"jusqu’à "+data.nextRank.name:data.rank?"Rang maximum":"Données en attente";
-    return [['RDV aujourd’hui',rdv,'rdv'],['Retards du mois',tardies,'late'],['Assiduité',attendance,'attendance'],['Ouvertures restantes',openings,'openings',openingMeta]].map(([label,value,kind,meta])=>'<article class="salary-stat"><div>'+label+'</div><strong class="serif '+kind+'">'+value+'</strong>'+(meta?'<small>'+esc(meta)+'</small>':'')+'</article>').join("");
+    return [['RDV aujourd’hui',rdv,'rdv'],['Retards du mois',tardies,'late'],['Assiduité',attendance,'attendance'],[data.payPolicyVersion?'Signatures confirmées':'Ouvertures restantes',openings,'openings',data.payPolicyVersion?'':openingMeta]].map(([label,value,kind,meta])=>'<article class="salary-stat"><div>'+label+'</div><strong class="serif '+kind+'">'+value+'</strong>'+(meta?'<small>'+esc(meta)+'</small>':'')+'</article>').join("");
   }
   function salaryTip(config){
     return '<b>Bonus rendez-vous</b><br>+'+amount(config.rdvBonusPerExtra)+' par rendez-vous au-delà de l’objectif ('+config.rdvTarget+' / jour)<br><b>Malus rendez-vous · objectif '+config.rdvTarget+' / jour</b><br>2 RDV : −'+amount(config.rdv2)+' · 1 RDV : −'+amount(config.rdv1)+' · 0 RDV : −'+amount(config.rdv0)+'<br><b>Rendez-vous non valable</b><br>−'+amount(config.invalidAppointment)+' par rendez-vous signalé après écoute<br><b>Retards</b><br>0–10 min : −'+amount(config.lateGreen)+' · 11–30 min : −'+amount(config.lateOrange)+' · +30 min : −'+amount(config.lateRed)+'<br><b>Absences</b><br>Demi-journée : −'+amount(config.absenceHalf)+' · Journée : −'+amount(config.absenceFull);
   }
   function renderPay(data){
+    if(data.payPolicyVersion){
+      const periods=(data.fixedPeriods||[]).map(p=>'<p>'+esc(p.from)+' – '+esc(p.to)+' · '+amount(p.amount)+' / mois</p>').join("");
+      return '<div class="salary-pay-label">Estimation de rémunération</div><div class="salary-pay-value serif">'+(data.currentRankEstimate==null?"Calcul incomplet":amount(data.currentRankEstimate))+'</div>'+
+        '<div class="salary-pay-meta">Fixe proratisé + primes progressives − retenues validées.</div>'+
+        '<section class="salary-calc-block"><div class="salary-calc-title">Détail du fixe</div>'+periods+
+        '<p>Fixe du mois : '+amount(data.baseSalary)+'</p><p>Prime signatures : '+amount(data.signatureBonus)+'</p>'+
+        '<p>Prime rendez-vous : '+amount(data.productionBonuses)+'</p><p>Retenues : '+amount(data.totalDeductions)+'</p>'+
+        '<p>Régularisations : '+amount(data.manualAdjustments||0)+'</p>'+(data.legacyCommission?'<p>Commission antérieure : '+amount(data.legacyCommission)+'</p>':"")+'</section>';
+    }
     const adjustedBase=data.salaryAfterMaluses??data.baseSalary??null;
     const currentSalary=data.currentRankEstimate;
     const salaryLabel=currentSalary==null?"En attente des données de rang":amount(currentSalary);
@@ -131,6 +140,12 @@
   }
   function renderRank(data){
     const box=document.getElementById("salaryRank"),ladder=document.getElementById("salaryRankLadder"),footerHost=document.getElementById("salaryRankFooter");
+    if(data.payPolicyVersion){
+      box.innerHTML='<div class="salary-rank-head"><div class="salary-rank-name">Règle du fixe</div><div class="salary-rank-next">Le fixe dépend des dates de statut et de la validation de direction.</div></div>';
+      ladder.innerHTML='<div class="salary-ladder-title">Primes de signatures</div><p>Tranches progressives : 25 000 Ar de 1 à 5, 50 000 de 6 à 10, 100 000 de 11 à 15, 125 000 de 16 à 20, 150 000 de 21 à 25, puis +25 000 Ar par tranche de 5.</p>';
+      footerHost.innerHTML="";
+      return;
+    }
     if(!data.rank){
       box.innerHTML='<div class="salary-rank-head"><div class="salary-rank-medal">'+crest(tiers[4],150)+'</div><div class="salary-rank-name">En attente</div><div class="salary-rank-next">Le rang et son coefficient apparaîtront avec les ouvertures confirmées.</div></div>';
     }else{
@@ -160,7 +175,9 @@
     else{notice.textContent="Estimation calculée avec les données du mois. Elle devient définitive après clôture par la Direction.";notice.className="salary-notice complete"}
     host.querySelector("#salaryStats").innerHTML=stats(data);
     host.querySelector("#salaryPay").innerHTML=renderPay(data);
-    host.querySelector("#salaryMaluses").parentElement.querySelector("#salaryTip").innerHTML=salaryTip(data.configuration);
+    host.querySelector("#salaryMaluses").parentElement.querySelector("#salaryTip").innerHTML=data.payPolicyVersion
+      ? '<b>Objectif</b><br>3 RDV valides par jour travaillé. En autonomie, −20 000 Ar par RDV manquant ; +10 000 Ar par RDV supplémentaire. Les refus qualité confirmés sont exclus sans seconde retenue.<br><b>Retards validés</b><br>10 000, 20 000 ou 30 000 Ar selon la durée.'
+      : salaryTip(data.configuration);
     renderBonuses(data);renderMaluses(data);renderRank(data);
     host.querySelector(".salary-main-content")?.classList.add("ready");
   }

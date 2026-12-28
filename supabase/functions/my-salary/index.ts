@@ -1,3 +1,4 @@
+import { calculateTeleprospecting, isTeleprospector, teleprospectingDailyRows, readTeleprospectingRows, TELEPROSPECTING_PAY_FROM } from "../_shared/teleprospecting-payroll.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
 import { autonomousRanks as ranks, rankFor, dailyProductionAdjustment, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../_shared/payroll-calculations.ts";
@@ -75,7 +76,7 @@ Deno.serve(async(req:Request)=>{
   const appointmentQuery=await admin.from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,appointment_date,status_value,status_label").eq("caller_employee_id",String(profile.employee_id)).gte("appointment_date",monthStart).lte("appointment_date",monthEnd);
   if(appointmentQuery.error)throw appointmentQuery.error;
   const appointmentFacts=appointmentQuery.data||[];
-  const syncQuery=await admin.from("crm_brokerlink_appointment_sync").select("covered_from,covered_to,last_success_at").eq("scope","LPP").maybeSingle();
+  const syncQuery=await admin.from("crm_brokerlink_appointment_sync").select("covered_from,covered_to,last_success_at,unmapped_callers").eq("scope","LPP").maybeSingle();
   if(syncQuery.error)throw syncQuery.error;
   const appointmentSync=syncQuery.data||null;
   const requiredCoverageThrough=month>=currentMonth()?todayDate:monthEnd;
@@ -87,7 +88,7 @@ Deno.serve(async(req:Request)=>{
   if(qualityRulesQuery.error)throw qualityRulesQuery.error;
   const qualityPenalty=qualityPenaltyForMonth(month,qualityRulesQuery.data||[]);
   const qualityPenaltyAmount=qualityPenalty.amount;
-  const legacyHistory=Array.isArray(state.onboardingHistory?.[String(employee.id)])?state.onboardingHistory[String(employee.id)]:[];
+  const legacyHistory=Array.isArray(state.onboardingHistory?.[String(employee.id)])?state.onboardingHistory[String(employee.id)]:Array.isArray(employee.onboardingHistory)?employee.onboardingHistory:[];
   const legacyFixed=legacyFixedForNovember(employee,legacyHistory,month);
   const legacyCommissionDetails=salaryAdjustmentsForEmployee(state.salaryAdjustments,employee.id,month);
   const legacyCommission=legacyCommissionDetails.reduce((sum:number,item:any)=>sum+item.amount,0);
@@ -112,7 +113,7 @@ Deno.serve(async(req:Request)=>{
   const attendance=state[attendanceKey]&&typeof state[attendanceKey]==="object"?state[attendanceKey]:{};
   let lates=(Array.isArray(attendance.lates)?attendance.lates:[]).filter((item:any)=>{const d=dateOf(item.date);return d>=malusStart&&d<=monthEnd&&isWorkday(d)&&!isNoLatePenaltyDate(d);});
   let absences=(Array.isArray(attendance.absences)?attendance.absences:[]).filter((item:any)=>{const d=dateOf(item.date);return d>=malusStart&&d<=monthEnd&&isWorkday(d);});
-  const demoMode=profile.employee_id===3&&profile.username==="christelle.laivao"&&month===currentMonth()&&monthRows.length===0&&lates.length===0&&absences.length===0;
+  const demoMode=!(monthStart>=TELEPROSPECTING_PAY_FROM&&isTeleprospector(employee))&&profile.employee_id===3&&profile.username==="christelle.laivao"&&month===currentMonth()&&monthRows.length===0&&lates.length===0&&absences.length===0;
   if(demoMode){
     const demoDates=[month+"-10",month+"-11",month+"-12",month+"-13"];
     monthRows=[
@@ -242,6 +243,7 @@ Deno.serve(async(req:Request)=>{
     if(!isWorkday(date)||date<malusStart||date>monthEnd||absenceDays.has(date))continue;
     const amount=rdvAmount(count);
     if(amount<=0)continue;
+    const extraAppointments=Math.max(0,count-target);
     productionBonuses+=amount;
     bonuses.push({date,label:dateLabel(date),kind:"rdvBonus",detail:count+" rendez-vous réalisés · "+extraAppointments+" au-delà de l’objectif",extraAppointments,amount});
   }
@@ -266,6 +268,42 @@ Deno.serve(async(req:Request)=>{
   const completeness=payrollCompleteness({hasAppointments:hasAppointmentData,hasOpenings:hasOpeningData,unknownStatuses:unknownAppointmentStatuses.length,missingDailyDays:missingDailyStatsDates.length,syncCoverageComplete});
   const completenessMissing=completeness.missing;
   const salaryStatus=month>=currentMonth()?"provisional":completeness.status==="incomplete"?"incomplete":"open";
+  if(monthStart>=TELEPROSPECTING_PAY_FROM && isTeleprospector(employee)){
+    const [terms,events,booked,adjustments]=await Promise.all([
+      admin.from("crm_payroll_contract_terms").select("employee_id,category,currency,monthly_amount,effective_from,effective_to,details,created_by").eq("employee_id",String(employee.id)).eq("category","teleprospecting_fixed_approval").lte("effective_from",monthEnd),
+      readTeleprospectingRows(()=>admin.from("crm_payroll_manual_events").select("id,employee_id,event_type,event_date,event_status,activity,source_reference,justification,created_by,created_at",{count:"exact"}).eq("employee_id",String(employee.id)).in("event_type",["teleprospecting_signature","teleprospecting_signature_reversal","teleprospecting_source_reconciliation","teleprospecting_daily_malus_validation","teleprospecting_late_validation","teleprospecting_december_status"]).gte("event_date",monthStart).lte("event_date",monthEnd).order("id")),
+      readTeleprospectingRows(()=>admin.from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,booked_date",{count:"exact"}).eq("campaign","LPP").eq("caller_employee_id",String(employee.id)).gte("booked_date",monthStart).lte("booked_date",monthEnd).order("brokerlink_appointment_id")),
+      admin.from("crm_payroll_adjustments").select("amount,currency").eq("employee_id",String(employee.id)).eq("pay_month",monthStart)
+    ]);
+    for(const result of [terms,adjustments])if(result.error)throw result.error;
+    const ledger=(adjustments.data||[]).filter((a:any)=>a.currency==="MGA").reduce((sum:number,a:any)=>sum+Number(a.amount||0),0);
+    const policy=calculateTeleprospecting({employee,history:legacyHistory,month,today:todayDate,
+      daily:teleprospectingDailyRows(monthRows,dateOf,attendance.crm),approvals:terms.data||[],signatureEvents:events,
+      bookedAppointments:booked,invalidReviews:invalidReviewEvents,absences,lates,absenceDeduction:absenceMalus,
+      adjustments:ledger+legacyCommission,adjustmentsPresent:Boolean((adjustments.data||[]).length||legacyCommissionDetails.length),attendanceKnown:Object.prototype.hasOwnProperty.call(state,attendanceKey),
+      syncComplete:Boolean(syncCoverageComplete&&appointmentSync?.last_success_at&&appointmentSync?.unmapped_callers===0)});
+    if(policy)return json({
+      month,username:profile.username,displayName:profile.display_name,employeeName:employee.name,
+      payPolicyVersion:policy.version,fixedPeriods:policy.fixedPeriods,signatureBonus:policy.signatureBonus,
+      salaryStatus:month>=currentMonth()?"provisional":policy.completeness.status==="incomplete"?"incomplete":"open",salaryIsFinal:false,completeness:policy.completeness,
+      baseSalary:policy.fixed,fullMonthBaseSalary:policy.fixed,isNovember2026Prorata:false,
+      salaryAfterMaluses:policy.fixed==null?null:policy.fixed+policy.bonus-policy.malus,
+      currentRankEstimate:policy.salary,nextRankEstimate:null,rank:null,nextRank:null,
+      totalBonuses:policy.bonus,totalDeductions:policy.malus,productionBonuses:policy.productionBonus,
+      presenceBonus:0,noShowMalus:0,productionMalus:policy.productionMalus,lateMalus:policy.lateMalus,
+      absenceMalus:policy.absenceMalus,invalidAppointmentMalus:0,
+      bonusBreakdown:{production:policy.productionBonus,signatures:policy.signatureBonus,honoredAppointments:0},
+      malusBreakdown:{production:policy.productionMalus,lateness:policy.lateMalus,absence:policy.absenceMalus,noShow:0,quality:0},
+      bonuses:[...policy.bonusEvents,...(policy.signatureBonus?[{kind:"signatures",detail:"Primes progressives de signatures confirmées",amount:policy.signatureBonus}]:[])],
+      maluses:policy.malusEvents,
+      appointmentsToday:todayRdv,appointmentsTotal:hasAppointmentData?appointmentTotal:null,
+      openingsToday:hasOpeningData?todayOpenings:null,openingsTotal:policy.signatureCount,
+      appointmentTarget:3,lateCount:lates.length,absenceCount:absences.length,attendancePercent,tenureWeeks,
+      manualAdjustments:ledger,legacyCommission,legacyFixedProrata:0,
+      hasKpiData:hasAppointmentData,hasOpeningData,hasAttendanceData:Object.prototype.hasOwnProperty.call(state,attendanceKey),
+      configuration:configured,updatedAt:new Date().toISOString()
+    });
+  }
   return json({
     month,username:profile.username,displayName:profile.display_name,employeeName:employee.name,salaryStatus,salaryIsFinal:false,completeness:{status:completeness.status,missing:completenessMissing},appliedRuleVersions:{qualityRejectedAppointment:qualityPenalty},appointmentSync:{coveredFrom:appointmentSync?.covered_from||null,coveredTo:appointmentSync?.covered_to||null,lastSuccessAt:appointmentSync?.last_success_at||null},
     baseSalary,fullMonthBaseSalary,isNovember2026Prorata,salaryAfterMaluses,totalDeductions,totalBonuses,productionBonuses,presenceBonus,noShowMalus,productionMalus,lateMalus,absenceMalus,invalidAppointmentMalus,bonusBreakdown:{production:productionBonuses,honoredAppointments:presenceBonus},malusBreakdown:{production:productionMalus,lateness:lateMalus,absence:absenceMalus,noShow:noShowMalus,quality:invalidAppointmentMalus},

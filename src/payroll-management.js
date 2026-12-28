@@ -133,16 +133,18 @@
       const baseInfo = row.isFormer
         ? 'base ' + amount(row.baseSalary) + ' · prorata ' + count(row.salaryProrataDays) + '/' + count(row.salaryProrataPeriodDays) + ' jours = ' + amount(row.salaryBaseProrated)
         : 'base ' + amount(row.baseSalary);
-      const salaryCell = isSalary
+      const salaryCell = isSalary && row.payPolicyVersion
+        ? '<td class="payroll-money positive">+ ' + amount(row.bonus) + '</td><td class="payroll-money negative">− ' + amount(row.malus) + '</td><td>—</td><td>—</td><td class="payroll-total"><strong>' + amount(row.salary) + '</strong><small>Fixe proratisé · ' + amount(row.baseSalary) + '</small><details class="payroll-calculation-detail"><summary>Détail</summary><div>Prime signatures : ' + amount(row.signatureBonus) + '</div><div>' + escapeHtml((row.completeness?.missing || []).join(" · ") || "Données rapprochées") + '</div></details></td>'
+        : isSalary
         ? '<td class="payroll-money positive">' + (row.bonus ? "+ " + amount(row.bonus) : amount(0)) + '</td><td class="payroll-money negative">' + (row.malus ? "− " + amount(row.malus) : amount(0)) + '</td><td class="payroll-legacy-fixed">' + amount(row.legacyFixedProrata || 0) + (row.legacyFixedDays ? '<small>'+row.legacyFixedDays+' jour(s)</small>':"") + '</td><td class="payroll-legacy-commission">' + amount(row.legacyCommission || 0) + '</td><td class="payroll-total"><strong>' + amount(row.salary) + '</strong><small>' + escapeHtml(row.rankName ? row.rankName + " · × " + Number(row.rankCoefficient).toLocaleString("fr-FR", { minimumFractionDigits: 2 }) : "Rang en attente") + ' · ' + baseInfo + '</small><details class="payroll-calculation-detail"><summary>Détail du calcul</summary><div>Base avant coefficient : ' + amount(row.salaryBaseBeforeCoefficient) + '</div><div>Base ' + escapeHtml(row.rankName || "en attente") + ' · coefficient × ' + (row.rankCoefficient == null ? "—" : Number(row.rankCoefficient).toLocaleString("fr-FR", {minimumFractionDigits:2})) + '</div><div>Primes production : ' + amount(row.bonusBreakdown?.production || 0) + ' · RDV honorés : ' + amount(row.bonusBreakdown?.honoredAppointments || 0) + '</div><div>Malus production : ' + amount(row.malusBreakdown?.production || 0) + ' · retard/absence : ' + amount((row.malusBreakdown?.lateness || 0) + (row.malusBreakdown?.absence || 0)) + ' · lapins : ' + amount(row.malusBreakdown?.noShow || 0) + ' · qualité : ' + amount(row.malusBreakdown?.quality || 0) + '</div><div>Correction manuelle : ' + amount(row.manualAdjustments || 0) + (row.manualAdjustmentDetails || []).map(item => '<p>' + escapeHtml(item.reason) + ' · ' + amount(item.amount, item.currency) + '</p>').join("") + '</div><div>' + escapeHtml((row.completeness?.missing || []).join(" · ") || "Données disponibles") + '</div></details></td>'
         : "";
-      const departureLabel = row.isFormer && row.departureDate
+      const departureLabel = row.isFormer && row.departureDateUnconfirmed ? " · départ à confirmer" : row.isFormer && row.departureDate
         ? " · départ le " + new Date(row.departureDate + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short" })
         : "";
       const incompletenessLabel = row.completeness?.status === "incomplete" ? " · calcul incomplet" : row.completeness?.status === "provisional" ? " · provisoire" : "";
       const name = '<span class="payroll-name">' + escapeHtml(row.name || "Collaboratrice") + '</span><small class="payroll-status-tag' + (row.isFormer ? ' is-former' : '') + '">' + (isSalary ? "Autonome" : "Débutante") + departureLabel + incompletenessLabel + '</small>';
       const conversion = isSalary ? '<td class="payroll-number">' + conversionCell(row.signatures, row.appointments) + '</td>' : "";
-      const nextRankCell = !isSalary ? "" : row.isFormer
+      const nextRankCell = !isSalary ? "" : row.payPolicyVersion ? '<td class="payroll-next-salary"><span>Fixe daté</span></td>' : row.isFormer
         ? '<td class="payroll-next-salary"><span>—</span><small>Collaborateur parti</small></td>'
         : row.nextRankSalary != null && row.nextRankName
           ? '<td class="payroll-next-salary"><strong>' + amount(row.nextRankSalary) + '</strong><small>Palier ' + escapeHtml(row.nextRankName) + ' · × ' + Number(row.nextRankCoefficient).toLocaleString("fr-FR", { minimumFractionDigits: 2 }) + '</small></td>'
@@ -168,7 +170,7 @@
     }
     host.innerHTML = bodyRows.join("");
   }
-  function renderSettlementPanel(month, autonomousRows, beginnerRows, formerRows, managementRows, counselorRows) {
+  function renderSettlementPanel(month, autonomousRows, beginnerRows, formerRows, managementRows, counselorRows, otherFormerRows = []) {
     if (!["admin","imperator"].includes(window.crmCurrentRole?.() || "")) { $("payrollSettlementPanel")?.remove(); $("payrollSettlementTab")?.remove(); return; }
     const screen = $("screen-payroll");
     if (!screen) return;
@@ -191,7 +193,7 @@
       panel = document.createElement("section");
       panel.id = "payrollSettlementPanel";
       panel.className = "panel payroll-panel";
-      panel.innerHTML = '<div class="panel-head"><div><div class="panel-title">Paies à régler</div><div class="panel-desc" id="payrollSettlementLabel"></div></div><span class="payroll-count">Direction</span></div><h3 style="margin:12px 0 8px">Choisir les personnes à payer</h3><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Sélection</th><th>Personne</th><th>Catégorie</th><th>RDV</th><th>Ouvertures confirmées</th><th>Bonus</th><th>Malus</th><th>Montant calculé</th><th>Détail</th></tr></thead><tbody id="payrollSettlementRows"></tbody></table></div><h3 style="margin:18px 0 8px">Récapitulatif sélectionné</h3><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Personne</th><th>Catégorie</th><th>À régler</th></tr></thead><tbody id="payrollSelectedRows"></tbody><tfoot id="payrollSettlementFoot"></tfoot></table></div><div class="payroll-audit-forms" id="payrollAuditForms"><h3>Ajustement justifié</h3><form id="payrollAdjustmentForm" class="payroll-inline-form"><select id="payrollAdjustmentPerson" required aria-label="Collaborateur"></select><input id="payrollAdjustmentAmount" type="number" step="0.01" required placeholder="Montant signé"><select id="payrollAdjustmentCurrency" aria-label="Devise"><option value="MGA">Ar</option><option value="TND">TND</option></select><input id="payrollAdjustmentReason" required minlength="3" maxlength="1000" placeholder="Motif"><input id="payrollAdjustmentSourcePeriod" type="month" aria-label="Période d’origine (facultatif)"><button class="btn" type="submit">Enregistrer l’ajustement</button></form><h3>Événement manuel vérifiable · conseillers</h3><form id="payrollEventForm" class="payroll-inline-form"><select id="payrollEventPerson" required aria-label="Conseiller"></select><select id="payrollEventType"><option value="counselor_opening">Ouverture de compte LPP</option><option value="transversal_appointment">RDV transversal</option></select><input id="payrollEventDate" type="date" required><input id="payrollEventActivity" required maxlength="120" placeholder="Produit / activité"><select id="payrollEventStatus"><option value="confirmed">Confirmé / honoré</option><option value="pending">En attente</option><option value="cancelled">Annulé</option></select><input id="payrollEventReference" required maxlength="160" placeholder="Référence unique"><input id="payrollEventReason" required minlength="3" maxlength="1000" placeholder="Justification"><button class="btn" type="submit">Enregistrer l’événement</button></form><p class="payroll-note">Ces saisies sont journalisées avec l’auteur, protégées contre les doublons et ne modifient pas les données Brokerlink.</p><p class="payroll-audit-status" id="payrollAuditStatus" aria-live="polite"></p></div>';
+      panel.innerHTML = '<div class="panel-head"><div><div class="panel-title">Paies à régler</div><div class="panel-desc" id="payrollSettlementLabel"></div></div><span class="payroll-count">Direction</span></div><h3 style="margin:12px 0 8px">Choisir les personnes à payer</h3><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Sélection</th><th>Personne</th><th>Catégorie</th><th>RDV</th><th>Ouvertures confirmées</th><th>Bonus</th><th>Malus</th><th>Montant calculé</th><th>Détail</th></tr></thead><tbody id="payrollSettlementRows"></tbody></table></div><h3 style="margin:18px 0 8px">Récapitulatif sélectionné</h3><div class="payroll-table-wrap"><table class="payroll-table"><thead><tr><th>Personne</th><th>Catégorie</th><th>À régler</th></tr></thead><tbody id="payrollSelectedRows"></tbody><tfoot id="payrollSettlementFoot"></tfoot></table></div><div class="payroll-audit-forms" id="payrollAuditForms"><h3>Ajustement justifié</h3><form id="payrollAdjustmentForm" class="payroll-inline-form"><select id="payrollAdjustmentPerson" required aria-label="Collaborateur"></select><input id="payrollAdjustmentAmount" type="number" step="0.01" required placeholder="Montant signé"><select id="payrollAdjustmentCurrency" aria-label="Devise"><option value="MGA">Ar</option><option value="TND">TND</option></select><input id="payrollAdjustmentReason" required minlength="3" maxlength="1000" placeholder="Motif"><input id="payrollAdjustmentSourcePeriod" type="month" aria-label="Période d’origine (facultatif)"><button class="btn" type="submit">Enregistrer l’ajustement</button></form><h3>Événement manuel vérifiable · conseillers</h3><form id="payrollEventForm" class="payroll-inline-form"><select id="payrollEventPerson" required aria-label="Conseiller"></select><select id="payrollEventType"><option value="counselor_opening">Ouverture de compte LPP</option><option value="transversal_appointment">RDV transversal</option></select><input id="payrollEventDate" type="date" required><input id="payrollEventActivity" required maxlength="120" placeholder="Produit / activité"><select id="payrollEventStatus"><option value="confirmed">Confirmé / honoré</option><option value="pending">En attente</option><option value="cancelled">Annulé</option></select><input id="payrollEventReference" required maxlength="160" placeholder="Référence unique"><input id="payrollEventReason" required minlength="3" maxlength="1000" placeholder="Justification"><button class="btn" type="submit">Enregistrer l’événement</button></form><h3>Rémunération téléprospection · preuves</h3><form id="telePayEvidenceForm" class="payroll-inline-form"><select id="telePayPerson" required aria-label="Téléprospecteur"></select><select id="telePayKind"><option value="signature">Signature LPP confirmée</option><option value="approval">Validation du fixe à 1 M Ar</option><option value="reconciliation">Rapprochement source du mois</option><option value="reversal">Annulation d’une preuve de signature</option><option value="daily">Validation du malus RDV</option><option value="late">Validation du malus retard</option><option value="decStatus">Statut confirmé de décembre</option></select><input id="telePayDate" type="date" required aria-label="Date d’acquisition ou d’effet"><span id="telePayApprovalFields" hidden><input id="telePayApproved" type="date" aria-label="Date de validation"><input id="telePayReviewed" type="date" aria-label="Bilan examiné jusqu’au"><label><input id="telePayConfirmed" type="checkbox"> Validation explicite de la direction</label></span><span id="telePayDecFields" hidden><select id="telePayDecStatus"><option value="Autonome">Autonome</option><option value="Débutant">Débutant</option><option value="En onboarding">En onboarding</option></select><label><input id="telePayDecConfirmed" type="checkbox"> Statut de décembre explicitement confirmé</label></span><span id="telePayPenaltyFields" hidden><input id="telePayRdv" type="number" min="0" max="2" step="1" placeholder="RDV valides"><input id="telePayMinutes" type="number" min="1" step="1" placeholder="Minutes"><label><input id="telePayPenaltyConfirmed" type="checkbox"> Retenue explicitement validée</label></span><label id="telePayReconciledField" hidden><input id="telePayReconciled" type="checkbox"> Sources intégralement rapprochées pour ce mois</label><input id="telePayReference" required minlength="3" maxlength="160" placeholder="Référence de preuve"><input id="telePayReason" required minlength="3" maxlength="1000" placeholder="Justification de la signature"><button class="btn" type="submit">Enregistrer la preuve</button></form><p class="payroll-note">Utiliser une référence stable sans nom de client. Le fixe acquis est enregistré une seule fois.</p><p class="payroll-note">Ces saisies sont journalisées avec l’auteur, protégées contre les doublons et ne modifient pas les données Brokerlink.</p><p class="payroll-audit-status" id="payrollAuditStatus" aria-live="polite"></p></div>';
     }
     if (tab.parentNode === screen) screen.insertBefore(panel, tab.nextSibling);
     else screen.prepend(panel);
@@ -210,10 +212,10 @@
       rows.push({
         id: String(row.id ?? row.employeeId ?? ("employee:" + String(row.name || ""))), name: row.name, category: category + (former ? " · partie" : ""),
         appointments: row.appointments, signatures: row.signatures,
-        bonus: isBeginner ? 0 : row.bonus || 0, malus: isBeginner ? 0 : row.malus || 0,
-        amount: isBeginner ? (row.signatures == null ? null : Math.max(0, Number(row.signatures) || 0) * 40000 + Number(row.manualAdjustments || 0)) : (row.salary ?? null),
+        payPolicyVersion: row.payPolicyVersion, settled: !!row.departureSettled, bonus: row.payPolicyVersion ? row.bonus || 0 : isBeginner ? 0 : row.bonus || 0, malus: row.payPolicyVersion ? row.malus || 0 : isBeginner ? 0 : row.malus || 0,
+        amount: row.payPolicyVersion ? (row.salary ?? null) : isBeginner ? (row.signatures == null ? null : Math.max(0, Number(row.signatures) || 0) * 40000 + Number(row.manualAdjustments || 0)) : (row.salary ?? null),
         currency: "MGA", status: row.completeness?.status || (isBeginner && row.signatures == null ? "incomplete" : "complete"),
-        detail: isBeginner ? (former ? "Partie · montant à confirmer" : row.signatures == null ? "Ouvertures manquantes" : count(row.signatures) + " ouverture(s) × 40 000 Ar") :
+        detail: row.payPolicyVersion ? (row.completeness?.missing || []).join(" · ") || (row.departureSettled ? "Règlement confirmé · historique conservé" : former ? "Commissions du départ · 40 000 Ar par signature éligible" : "Fixe daté et primes progressives") : isBeginner ? (former ? "Partie · montant à confirmer" : row.signatures == null ? "Ouvertures manquantes" : count(row.signatures) + " ouverture(s) × 40 000 Ar") :
           (row.rankName ? row.rankName + " · × " + Number(row.rankCoefficient || 0).toLocaleString("fr-FR", {minimumFractionDigits:2}) : "Salaire calculé dans l’onglet autonomes"),
         former
       });
@@ -226,6 +228,7 @@
     }));
     (autonomousRows || []).forEach(row => addEmployee(row, "Autonome"));
     (beginnerRows || []).forEach(row => addEmployee(row, "Débutante"));
+    otherFormerRows.forEach(row => addEmployee(row, "Sortant"));
     (formerRows || []).forEach(row => {
       const formerId = String(row.id ?? row.employeeId ?? ("employee:" + String(row.name || "")));
       if (rows.some(item => item.id === formerId)) return;
@@ -242,22 +245,22 @@
     try { selectedIds = new Set(JSON.parse(localStorage.getItem(storageKey) || "[]").map(String)); } catch {}
     const body = $("payrollSettlementRows");
     if (!body) return;
-    body.innerHTML = rows.map(row => {
-      const unknown = row.former && String(row.category).includes("Débutante");
+    body.innerHTML = rows.filter(row => !row.settled).map(row => {
+      const unknown = row.former && !row.payPolicyVersion && String(row.category).includes("Débutante");
       const amountCell = unknown || row.amount == null || row.status === "incomplete" ? "À confirmer · données incomplètes" : amount(row.amount, row.currency);
       return '<tr' + (row.former ? ' class="payroll-former-row"' : '') + '><td><input type="checkbox" data-payroll-select="' + esc(row.id) + '"' + (selectedIds.has(String(row.id)) ? ' checked' : '') + ' aria-label="Sélectionner ' + esc(row.name || "personne") + ' pour paiement"></td><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td>' + count(row.appointments) + '</td><td>' + count(row.signatures) + '</td><td>' + amount(row.bonus, row.currency) + '</td><td>' + amount(row.malus, row.currency) + '</td><td><strong>' + amountCell + '</strong></td><td>' + esc(row.detail || "—") + '</td></tr>';
     }).join("") || '<tr><td colspan="9">Aucune personne concernée pour ce mois.</td></tr>';
     const renderSelected = () => {
-      const chosen = rows.filter(row => selectedIds.has(String(row.id)));
+      const chosen = rows.filter(row => !row.settled && selectedIds.has(String(row.id)));
       const selectedBody = $("payrollSelectedRows");
       const foot = $("payrollSettlementFoot");
       if (selectedBody) selectedBody.innerHTML = chosen.map(row => {
-        const unknown = row.former && String(row.category).includes("Débutante");
+        const unknown = row.former && !row.payPolicyVersion && String(row.category).includes("Débutante");
         return '<tr><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td><strong>' + (unknown || row.amount == null || row.status === "incomplete" ? "À confirmer" : amount(row.amount, row.currency)) + '</strong></td></tr>';
       }).join("") || '<tr><td colspan="3">Coche les personnes que tu vas payer; elles apparaîtront ici.</td></tr>';
       const totals = new Map();
       for (const row of chosen) {
-        if (row.amount == null || row.status === "incomplete" || (row.former && String(row.category).includes("Débutante"))) continue;
+        if (row.settled || row.amount == null || row.status === "incomplete" || (row.former && !row.payPolicyVersion && String(row.category).includes("Débutante"))) continue;
         const currency = String(row.currency || "MGA").toUpperCase();
         totals.set(currency, (totals.get(currency) || 0) + Number(row.amount || 0));
       }
@@ -334,6 +337,70 @@
       personSelect.innerHTML = '<option value="">Collaborateur concerné</option>' + eligible.map(row => '<option value="' + escapeHtml(row.id) + '" data-currency="' + escapeHtml(row.currency || "MGA") + '">' + escapeHtml(row.name) + ' · ' + escapeHtml(row.category || "") + '</option>').join("");
       personSelect.onchange = () => { const currency = personSelect.selectedOptions[0]?.dataset.currency; if (currency && $("payrollAdjustmentCurrency")) $("payrollAdjustmentCurrency").value = currency; };
     }
+    const teleForm = $("telePayEvidenceForm"), telePerson = $("telePayPerson"), teleKind = $("telePayKind");
+    if (telePerson) telePerson.innerHTML = '<option value="">Téléprospecteur concerné</option>' + (rows || []).filter(row => row.payPolicyVersion).map(row => '<option value="' + escapeHtml(row.id) + '">' + escapeHtml(row.name) + '</option>').join("");
+    if (teleKind && !$("telePayDepartureFields")) {
+      teleKind.insertAdjacentHTML("beforeend", '<option value="departureReview">Confirmer le départ effectif</option><option value="departureSettled">Confirmer un règlement déjà effectué ou un solde nul</option>');
+      teleKind.insertAdjacentHTML("afterend", '<span id="telePayDepartureFields" hidden><input id="telePayDepartureDate" type="date" aria-label="Date effective du départ"><input id="telePayDepartureAmount" type="number" min="0" step="1" aria-label="Solde réglé en Ar"><label id="telePayPriorDueField"><input id="telePayPriorDueConfirmed" type="checkbox"> Dettes antérieures inscrites explicitement dues et vérifiées</label><label><input id="telePayDepartureConfirmed" type="checkbox"> Validation explicite de la direction</label></span>');
+    }
+    const teleMode = () => {
+      const approval = teleKind?.value === "approval";
+      if ($("telePayApprovalFields")) $("telePayApprovalFields").hidden = !approval;
+      const reconciliation = teleKind?.value === "reconciliation", penalty = ["daily","late"].includes(teleKind?.value), decStatus = teleKind?.value === "decStatus";
+      const departureReview = teleKind?.value === "departureReview", departureSettled = teleKind?.value === "departureSettled";
+      if ($("telePayDepartureFields")) $("telePayDepartureFields").hidden = !departureReview && !departureSettled;
+      if ($("telePayDepartureDate")) { $("telePayDepartureDate").hidden = !departureReview; $("telePayDepartureDate").required = departureReview; }
+      if ($("telePayDepartureAmount")) { $("telePayDepartureAmount").hidden = !departureSettled; $("telePayDepartureAmount").required = departureSettled; }
+      if ($("telePayPriorDueField")) $("telePayPriorDueField").hidden = !departureReview;
+      if ($("telePayDepartureConfirmed")) $("telePayDepartureConfirmed").required = departureReview || departureSettled;
+      if ($("telePayDecFields")) $("telePayDecFields").hidden = !decStatus;
+      if ($("telePayDecConfirmed")) $("telePayDecConfirmed").required = decStatus;
+      if ($("telePayPenaltyFields")) $("telePayPenaltyFields").hidden = !penalty;
+      if ($("telePayPenaltyConfirmed")) $("telePayPenaltyConfirmed").required = penalty;
+      if ($("telePayRdv")) { $("telePayRdv").hidden = teleKind?.value !== "daily"; $("telePayRdv").required = teleKind?.value === "daily"; }
+      if ($("telePayMinutes")) { $("telePayMinutes").hidden = teleKind?.value !== "late"; $("telePayMinutes").required = teleKind?.value === "late"; }
+      if ($("telePayReconciledField")) $("telePayReconciledField").hidden = !reconciliation;
+      if ($("telePayReconciled")) $("telePayReconciled").required = reconciliation;
+      if ($("telePayDate")) { $("telePayDate").hidden = reconciliation || decStatus || departureReview || departureSettled; $("telePayDate").required = !reconciliation && !decStatus && !departureReview && !departureSettled; }
+      for (const id of ["telePayApproved","telePayReviewed","telePayConfirmed"]) if ($(id)) $(id).required = approval;
+      if ($("telePayReason")) { $("telePayReason").hidden = approval; $("telePayReason").required = !approval; }
+    };
+    const resetDepartureConfirmations = () => {
+      if ($("telePayDepartureConfirmed")) $("telePayDepartureConfirmed").checked = false;
+      if ($("telePayPriorDueConfirmed")) $("telePayPriorDueConfirmed").checked = false;
+    };
+    if (teleKind) teleKind.onchange = () => { resetDepartureConfirmations(); teleMode(); };
+    if (telePerson) telePerson.onchange = resetDepartureConfirmations;
+    teleMode();
+    if (teleForm) teleForm.onsubmit = async event => {
+      event.preventDefault();
+      try {
+        const kind = teleKind.value, approval = kind === "approval", date = $("telePayDate").value, reference = $("telePayReference").value;
+        const data = await invokePayroll(approval
+          ? {month,action:"append_teleprospecting_approval",employeeId:telePerson.value,effectiveFrom:date,approvedOn:$("telePayApproved").value,reviewedThrough:$("telePayReviewed").value,directionValidated:$("telePayConfirmed").checked,reference}
+          : {month, action:"append_event", employeeId:telePerson.value,
+            eventType:({decStatus:"teleprospecting_december_status",reconciliation:"teleprospecting_source_reconciliation",
+              reversal:"teleprospecting_signature_reversal",daily:"teleprospecting_daily_malus_validation",
+              late:"teleprospecting_late_validation",departureReview:"teleprospecting_departure_review",
+              departureSettled:"teleprospecting_departure_settled"})[kind] || "teleprospecting_signature",
+            eventDate:["reconciliation","decStatus","departureReview","departureSettled"].includes(kind)?month+"-01":date,
+            activity:kind==="departureReview"?$("telePayDepartureDate").value+($("telePayPriorDueConfirmed").checked?"|prior_due_confirmed":""):kind==="departureSettled"?$("telePayDepartureAmount").value:
+              kind==="decStatus"?$("telePayDecStatus").value:kind==="reconciliation"?"Rapprochement source":
+              kind==="reversal"?"Annulation de preuve":kind==="daily"?$("telePayRdv").value+" RDV valides":
+              kind==="late"?$("telePayMinutes").value+" min":"Signature LPP confirmée",
+            eventStatus:kind==="reversal"?"cancelled":"confirmed",
+            departureValidated:["departureReview","departureSettled"].includes(kind)&&$("telePayDepartureConfirmed").checked,
+            priorDueConfirmed:kind==="departureReview"&&$("telePayPriorDueConfirmed").checked,
+            paymentConfirmed:kind==="departureSettled"&&$("telePayDepartureConfirmed").checked,
+            decemberStatusConfirmed:kind==="decStatus"&&$("telePayDecConfirmed").checked,
+            sourceReconciled:kind==="reconciliation"&&$("telePayReconciled").checked,
+            penaltyValidated:["daily","late"].includes(kind)&&$("telePayPenaltyConfirmed").checked,
+            lateMinutes:Number($("telePayMinutes").value),validAppointments:Number($("telePayRdv").value),
+            sourceReference:reference,justification:$("telePayReason").value});
+        if (status) status.textContent = data?.duplicate ? "Référence déjà enregistrée." : "Preuve enregistrée.";
+        teleForm.reset(); teleMode(); await load(month);
+      } catch (error) { if (status) status.textContent = String(error?.message || error); }
+    };
     if (eventPerson) eventPerson.innerHTML = '<option value="">Conseiller concerné</option>' + (counselorRows || []).map(row => '<option value="' + escapeHtml(row.employeeId) + '">' + escapeHtml(row.name) + '</option>').join("");
     if ($("payrollEventDate") && !$("payrollEventDate").value) $("payrollEventDate").value = month + "-01";
     if (form) form.onsubmit = async event => {
@@ -386,7 +453,7 @@
     const state = $("payrollPeriodState"), verify = $("payrollVerify"), close = $("payrollClose");
     const period = data.period || {};
     const status = period.status || "open";
-    const hasIncomplete = (data.entries || []).some(row => row.completeness?.status === "incomplete") || (data.counselorEntries || []).some(row => row.status === "incomplete") || Number(data.unmappedCallerAppointments || 0) > 0 || data.syncCoverageComplete === false;
+    const hasIncomplete = [...(data.entries || []), ...(data.formerPayrollEntries || []).filter(row => row.payPolicyVersion)].some(row => row.completeness?.status === "incomplete") || (data.counselorEntries || []).some(row => row.status === "incomplete") || Number(data.unmappedCallerAppointments || 0) > 0 || data.syncCoverageComplete === false;
     const names = { closed: "Clôturée · montant figé", verified: "Vérifiée · prête à clôturer", provisional: "Provisoire · mois en cours", open: "À vérifier" };
     if (state) {
       state.textContent = names[status] || "À vérifier";
@@ -415,7 +482,7 @@
     const period = $("payrollPeriodLabel");
     if (period) period.textContent = "Statistiques de " + label;
     const autonomous = (data.entries || []).filter(row => row.status === "autonome");
-    const beginners = (data.entries || []).filter(row => row.status === "debutant");
+    const beginners = (data.entries || []).filter(row => row.status === "debutant" || (row.payPolicyVersion && row.status === "en onboarding"));
     const formerPayroll = Array.isArray(data.formerPayrollEntries) ? data.formerPayrollEntries : [];
     const allAutonomous = [...autonomous, ...formerPayroll.filter(row => row.status === "autonome")];
     const allBeginners = [...beginners, ...formerPayroll.filter(row => row.status === "debutant")];
@@ -430,7 +497,8 @@
     renderTable(allAutonomous, true);
     renderTable(allBeginners, false);
     renderFormerTable(former);
-    renderSettlementPanel(month, allAutonomous, allBeginners, former, data.managementPayroll || [], data.counselorEntries || []);
+    renderSettlementPanel(month, allAutonomous, allBeginners, former, data.managementPayroll || [], data.counselorEntries || [],
+      formerPayroll.filter(row => !["autonome","debutant"].includes(row.status)));
     renderPeriodActions(data);
     setMessage("Les montants sont calculés selon les données disponibles. Les éléments manquants restent « à confirmer » et les devises sont totalisées séparément.", "info");
   }
