@@ -125,7 +125,7 @@ function decemberDeparture(input: any, first: string, last: string, today: strin
     String(e.source_reference || "").trim() && String(e.justification || "").trim() &&
     Number.isFinite(Date.parse(String(e.created_at || ""))) && String(e.created_at).slice(0,10) <= today;
   const reviews = events.filter((e: any) => e.event_type === "teleprospecting_departure_review" && proof(e) && e.event_date === first);
-  const dates = [...new Set(reviews.map((e: any) => validPayDate(e.activity)).filter(Boolean))];
+  const dates = [...new Set(reviews.map((e: any) => validPayDate(String(e.activity || "").split("|")[0])).filter(Boolean))];
   const departure = dates.length === 1 ? String(dates[0]) : "";
   const start = validPayDate(input.employee.actualStart);
   if (!departure || departure > today || (start && departure < start)) issues.push("Départ effectif à confirmer par la direction");
@@ -138,6 +138,10 @@ function decemberDeparture(input: any, first: string, last: string, today: strin
   if (prior.some(a => a.currency !== "MGA" || !validPayDate(a.source_period) ||
       a.source_period >= first || Number(a.amount) <= 0 || !String(a.reason || "").trim()) ||
       input.adjustmentsPresent && !prior.length) issues.push("Régularisations du sortant à rapprocher séparément");
+  if (priorDue && !reviews.some((r: any) => String(r.activity).endsWith("|prior_due_confirmed") &&
+      prior.every(a => Number.isFinite(Date.parse(String(a.created_at || ""))) &&
+        Date.parse(a.created_at) <= Date.parse(r.created_at))))
+    issues.push("Dettes antérieures non explicitement validées par la direction");
   const sigs = new Map<string,string>();
   const reversed = new Set(events.filter((e: any) => e.event_type === "teleprospecting_signature_reversal" &&
     e.event_status === "cancelled" && e.created_by && String(e.justification || "").trim())

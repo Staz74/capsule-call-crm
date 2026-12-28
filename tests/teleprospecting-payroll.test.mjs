@@ -159,10 +159,10 @@ test("transition de statut datée et champ appels_passes reconnus sans attribuer
 test("sortants de décembre : départ prouvé, signatures éligibles et règlement confirmé", () => {
   const f = fixture("2026-12", { employee:{ ...employee, archivedAt:"2026-12-20" }, endDate:"2026-12-20",
     daily:[{date:"2026-12-01",appointments:0,signatures:2},{date:"2026-12-21",appointments:0,signatures:1}],
-    formerAdjustments:[{currency:"MGA",source_period:"2026-11-01",amount:40000,reason:"Dette antérieure validée"}],
+    formerAdjustments:[{currency:"MGA",source_period:"2026-11-01",amount:40000,reason:"Dette antérieure validée",created_at:"2026-12-25T12:00:00Z"}],
     adjustmentsPresent:true });
   const review = event("teleprospecting_departure_review","2026-12-01","departure",{
-    activity:"2026-12-20",created_at:"2027-01-01T09:00:00Z" });
+    activity:"2026-12-20|prior_due_confirmed",created_at:"2027-01-01T09:00:00Z" });
   f.signatureEvents.push(review);
   for (const [date,ref] of [["2026-12-01","a"],["2026-12-01","b"],["2026-12-21","after"]])
     f.signatureEvents.push(event("teleprospecting_signature",date,ref,{created_at:"2026-12-22T10:00:00Z"}));
@@ -175,6 +175,9 @@ test("sortants de décembre : départ prouvé, signatures éligibles et règleme
   f.signatureEvents.at(-1).activity = "80000";
   r = calculate(f);
   assert.equal(r.salary,null); assert.equal(r.settled,false);
+  review.activity = "2026-12-20";
+  assert.match(calculate(f).issues.join(" "),/Dettes antérieures/);
+  review.activity = "2026-12-20|prior_due_confirmed";
   f.signatureEvents = f.signatureEvents.filter(e => e !== review);
   assert.match(calculate(f).issues.join(" "),/Départ effectif/);
 });

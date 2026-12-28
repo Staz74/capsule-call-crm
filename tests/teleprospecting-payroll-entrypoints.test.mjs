@@ -138,3 +138,10 @@ test("sortant : validation réservée, solde calculé puis retiré des paiements
   assert.equal(result.body.formerPayrollEntries[0].departureSettled,true);
   assert.equal(state("archivedEmployees").payload.length,1);
 });
+test("dette antérieure : période d’origine enregistrée et mois courant refusé", async () => {
+  const db=fixture(), adjustment={month:"2026-12",action:"append_adjustment",employeeId:"42",amount:40000,
+    currency:"MGA",reason:"Dette antérieure explicitement due",idempotencyKey:"fixture-adjustment",sourcePeriod:"2026-11"};
+  assert.equal((await call("payroll-overview",db,"admin",{...adjustment,sourcePeriod:"2026-12"})).status,409);
+  assert.equal((await call("payroll-overview",db,"admin",adjustment)).status,200);
+  assert.equal(db.crm_payroll_adjustments[0].source_period,"2026-11-01");
+});

@@ -503,7 +503,7 @@ Deno.serve(async (request: Request) => {
       const currency = String(body.currency ?? "MGA").toUpperCase();
       const reason = String(body.reason ?? "").trim();
       const idempotencyKey = String(body.idempotencyKey ?? "").trim();
-      const sourcePeriod = typeof body.sourcePeriod === "string" && /^\\d{4}-(0[1-9]|1[0-2])$/.test(body.sourcePeriod) ? body.sourcePeriod + "-01" : null;
+      const sourcePeriod = typeof body.sourcePeriod === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(body.sourcePeriod) ? body.sourcePeriod + "-01" : null;
       if (!employeeId || !Number.isFinite(amount) || amount === 0 || !/^[A-Z]{3}$/.test(currency) || reason.length < 3 || reason.length > 1000 || idempotencyKey.length < 8 || idempotencyKey.length > 160) {
         return json({ error: "Ajustement incomplet : collaborateur, montant signé, devise, motif et clé anti-doublon sont requis." }, 400);
       }
@@ -581,7 +581,9 @@ Deno.serve(async (request: Request) => {
               eventStatus !== "confirmed" || body.departureValidated !== true)
             return json({ error: "Validation explicite du départ ou du règlement de décembre requise." }, 400);
           if (eventType === "teleprospecting_departure_review" &&
-              (!validPayDate(activity) || activity > todayDate || (dateOf(employee.actualStart) && activity < dateOf(employee.actualStart))))
+              (!validPayDate(activity.split("|")[0]) || activity.split("|")[0] > todayDate ||
+               (activity.includes("|") && (activity.split("|")[1] !== "prior_due_confirmed" || activity.split("|").length !== 2 || body.priorDueConfirmed !== true)) ||
+               (dateOf(employee.actualStart) && activity.split("|")[0] < dateOf(employee.actualStart))))
             return json({ error: "Date effective du départ invalide." }, 400);
           if (eventType === "teleprospecting_departure_settled") {
             if (!/^\d+$/.test(activity) || !Number.isSafeInteger(Number(activity)) || body.paymentConfirmed !== true)

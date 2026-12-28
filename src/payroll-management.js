@@ -341,7 +341,7 @@
     if (telePerson) telePerson.innerHTML = '<option value="">Téléprospecteur concerné</option>' + (rows || []).filter(row => row.payPolicyVersion).map(row => '<option value="' + escapeHtml(row.id) + '">' + escapeHtml(row.name) + '</option>').join("");
     if (teleKind && !$("telePayDepartureFields")) {
       teleKind.insertAdjacentHTML("beforeend", '<option value="departureReview">Confirmer le départ effectif</option><option value="departureSettled">Confirmer un règlement déjà effectué ou un solde nul</option>');
-      teleKind.insertAdjacentHTML("afterend", '<span id="telePayDepartureFields" hidden><input id="telePayDepartureDate" type="date" aria-label="Date effective du départ"><input id="telePayDepartureAmount" type="number" min="0" step="1" aria-label="Solde réglé en Ar"><label><input id="telePayDepartureConfirmed" type="checkbox"> Validation explicite de la direction</label></span>');
+      teleKind.insertAdjacentHTML("afterend", '<span id="telePayDepartureFields" hidden><input id="telePayDepartureDate" type="date" aria-label="Date effective du départ"><input id="telePayDepartureAmount" type="number" min="0" step="1" aria-label="Solde réglé en Ar"><label id="telePayPriorDueField"><input id="telePayPriorDueConfirmed" type="checkbox"> Dettes antérieures inscrites explicitement dues et vérifiées</label><label><input id="telePayDepartureConfirmed" type="checkbox"> Validation explicite de la direction</label></span>');
     }
     const teleMode = () => {
       const approval = teleKind?.value === "approval";
@@ -351,6 +351,7 @@
       if ($("telePayDepartureFields")) $("telePayDepartureFields").hidden = !departureReview && !departureSettled;
       if ($("telePayDepartureDate")) { $("telePayDepartureDate").hidden = !departureReview; $("telePayDepartureDate").required = departureReview; }
       if ($("telePayDepartureAmount")) { $("telePayDepartureAmount").hidden = !departureSettled; $("telePayDepartureAmount").required = departureSettled; }
+      if ($("telePayPriorDueField")) $("telePayPriorDueField").hidden = !departureReview;
       if ($("telePayDepartureConfirmed")) $("telePayDepartureConfirmed").required = departureReview || departureSettled;
       if ($("telePayDecFields")) $("telePayDecFields").hidden = !decStatus;
       if ($("telePayDecConfirmed")) $("telePayDecConfirmed").required = decStatus;
@@ -364,7 +365,12 @@
       for (const id of ["telePayApproved","telePayReviewed","telePayConfirmed"]) if ($(id)) $(id).required = approval;
       if ($("telePayReason")) { $("telePayReason").hidden = approval; $("telePayReason").required = !approval; }
     };
-    if (teleKind) teleKind.onchange = () => { if ($("telePayDepartureConfirmed")) $("telePayDepartureConfirmed").checked = false; teleMode(); };
+    const resetDepartureConfirmations = () => {
+      if ($("telePayDepartureConfirmed")) $("telePayDepartureConfirmed").checked = false;
+      if ($("telePayPriorDueConfirmed")) $("telePayPriorDueConfirmed").checked = false;
+    };
+    if (teleKind) teleKind.onchange = () => { resetDepartureConfirmations(); teleMode(); };
+    if (telePerson) telePerson.onchange = resetDepartureConfirmations;
     teleMode();
     if (teleForm) teleForm.onsubmit = async event => {
       event.preventDefault();
@@ -378,12 +384,13 @@
               late:"teleprospecting_late_validation",departureReview:"teleprospecting_departure_review",
               departureSettled:"teleprospecting_departure_settled"})[kind] || "teleprospecting_signature",
             eventDate:["reconciliation","decStatus","departureReview","departureSettled"].includes(kind)?month+"-01":date,
-            activity:kind==="departureReview"?$("telePayDepartureDate").value:kind==="departureSettled"?$("telePayDepartureAmount").value:
+            activity:kind==="departureReview"?$("telePayDepartureDate").value+($("telePayPriorDueConfirmed").checked?"|prior_due_confirmed":""):kind==="departureSettled"?$("telePayDepartureAmount").value:
               kind==="decStatus"?$("telePayDecStatus").value:kind==="reconciliation"?"Rapprochement source":
               kind==="reversal"?"Annulation de preuve":kind==="daily"?$("telePayRdv").value+" RDV valides":
               kind==="late"?$("telePayMinutes").value+" min":"Signature LPP confirmée",
             eventStatus:kind==="reversal"?"cancelled":"confirmed",
             departureValidated:["departureReview","departureSettled"].includes(kind)&&$("telePayDepartureConfirmed").checked,
+            priorDueConfirmed:kind==="departureReview"&&$("telePayPriorDueConfirmed").checked,
             paymentConfirmed:kind==="departureSettled"&&$("telePayDepartureConfirmed").checked,
             decemberStatusConfirmed:kind==="decStatus"&&$("telePayDecConfirmed").checked,
             sourceReconciled:kind==="reconciliation"&&$("telePayReconciled").checked,
