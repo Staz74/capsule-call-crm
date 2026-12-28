@@ -242,6 +242,7 @@ Deno.serve(async(req:Request)=>{
     if(!isWorkday(date)||date<malusStart||date>monthEnd||absenceDays.has(date))continue;
     const amount=rdvAmount(count);
     if(amount<=0)continue;
+    const extraAppointments=Math.max(0,count-target);
     productionBonuses+=amount;
     bonuses.push({date,label:dateLabel(date),kind:"rdvBonus",detail:count+" rendez-vous réalisés · "+extraAppointments+" au-delà de l’objectif",extraAppointments,amount});
   }
