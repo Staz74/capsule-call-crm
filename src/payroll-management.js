@@ -170,7 +170,7 @@
     }
     host.innerHTML = bodyRows.join("");
   }
-  function renderSettlementPanel(month, autonomousRows, beginnerRows, formerRows, managementRows, counselorRows) {
+  function renderSettlementPanel(month, autonomousRows, beginnerRows, formerRows, managementRows, counselorRows, otherFormerRows = []) {
     if (!["admin","imperator"].includes(window.crmCurrentRole?.() || "")) { $("payrollSettlementPanel")?.remove(); $("payrollSettlementTab")?.remove(); return; }
     const screen = $("screen-payroll");
     if (!screen) return;
@@ -212,10 +212,10 @@
       rows.push({
         id: String(row.id ?? row.employeeId ?? ("employee:" + String(row.name || ""))), name: row.name, category: category + (former ? " · partie" : ""),
         appointments: row.appointments, signatures: row.signatures,
-        payPolicyVersion: row.payPolicyVersion, bonus: row.payPolicyVersion ? row.bonus || 0 : isBeginner ? 0 : row.bonus || 0, malus: row.payPolicyVersion ? row.malus || 0 : isBeginner ? 0 : row.malus || 0,
+        payPolicyVersion: row.payPolicyVersion, settled: !!row.departureSettled, bonus: row.payPolicyVersion ? row.bonus || 0 : isBeginner ? 0 : row.bonus || 0, malus: row.payPolicyVersion ? row.malus || 0 : isBeginner ? 0 : row.malus || 0,
         amount: row.payPolicyVersion ? (row.salary ?? null) : isBeginner ? (row.signatures == null ? null : Math.max(0, Number(row.signatures) || 0) * 40000 + Number(row.manualAdjustments || 0)) : (row.salary ?? null),
         currency: "MGA", status: row.completeness?.status || (isBeginner && row.signatures == null ? "incomplete" : "complete"),
-        detail: row.payPolicyVersion ? (row.completeness?.missing || []).join(" · ") || "Fixe daté et primes progressives" : isBeginner ? (former ? "Partie · montant à confirmer" : row.signatures == null ? "Ouvertures manquantes" : count(row.signatures) + " ouverture(s) × 40 000 Ar") :
+        detail: row.payPolicyVersion ? (row.completeness?.missing || []).join(" · ") || (row.departureSettled ? "Règlement confirmé · historique conservé" : former ? "Commissions du départ · 40 000 Ar par signature éligible" : "Fixe daté et primes progressives") : isBeginner ? (former ? "Partie · montant à confirmer" : row.signatures == null ? "Ouvertures manquantes" : count(row.signatures) + " ouverture(s) × 40 000 Ar") :
           (row.rankName ? row.rankName + " · × " + Number(row.rankCoefficient || 0).toLocaleString("fr-FR", {minimumFractionDigits:2}) : "Salaire calculé dans l’onglet autonomes"),
         former
       });
@@ -228,6 +228,7 @@
     }));
     (autonomousRows || []).forEach(row => addEmployee(row, "Autonome"));
     (beginnerRows || []).forEach(row => addEmployee(row, "Débutante"));
+    otherFormerRows.forEach(row => addEmployee(row, "Sortant"));
     (formerRows || []).forEach(row => {
       const formerId = String(row.id ?? row.employeeId ?? ("employee:" + String(row.name || "")));
       if (rows.some(item => item.id === formerId)) return;
@@ -244,22 +245,22 @@
     try { selectedIds = new Set(JSON.parse(localStorage.getItem(storageKey) || "[]").map(String)); } catch {}
     const body = $("payrollSettlementRows");
     if (!body) return;
-    body.innerHTML = rows.map(row => {
-      const unknown = row.former && String(row.category).includes("Débutante");
+    body.innerHTML = rows.filter(row => !row.settled).map(row => {
+      const unknown = row.former && !row.payPolicyVersion && String(row.category).includes("Débutante");
       const amountCell = unknown || row.amount == null || row.status === "incomplete" ? "À confirmer · données incomplètes" : amount(row.amount, row.currency);
       return '<tr' + (row.former ? ' class="payroll-former-row"' : '') + '><td><input type="checkbox" data-payroll-select="' + esc(row.id) + '"' + (selectedIds.has(String(row.id)) ? ' checked' : '') + ' aria-label="Sélectionner ' + esc(row.name || "personne") + ' pour paiement"></td><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td>' + count(row.appointments) + '</td><td>' + count(row.signatures) + '</td><td>' + amount(row.bonus, row.currency) + '</td><td>' + amount(row.malus, row.currency) + '</td><td><strong>' + amountCell + '</strong></td><td>' + esc(row.detail || "—") + '</td></tr>';
     }).join("") || '<tr><td colspan="9">Aucune personne concernée pour ce mois.</td></tr>';
     const renderSelected = () => {
-      const chosen = rows.filter(row => selectedIds.has(String(row.id)));
+      const chosen = rows.filter(row => !row.settled && selectedIds.has(String(row.id)));
       const selectedBody = $("payrollSelectedRows");
       const foot = $("payrollSettlementFoot");
       if (selectedBody) selectedBody.innerHTML = chosen.map(row => {
-        const unknown = row.former && String(row.category).includes("Débutante");
+        const unknown = row.former && !row.payPolicyVersion && String(row.category).includes("Débutante");
         return '<tr><td><strong>' + esc(row.name || "—") + '</strong></td><td>' + esc(row.category || "—") + '</td><td><strong>' + (unknown || row.amount == null || row.status === "incomplete" ? "À confirmer" : amount(row.amount, row.currency)) + '</strong></td></tr>';
       }).join("") || '<tr><td colspan="3">Coche les personnes que tu vas payer; elles apparaîtront ici.</td></tr>';
       const totals = new Map();
       for (const row of chosen) {
-        if (row.amount == null || row.status === "incomplete" || (row.former && String(row.category).includes("Débutante"))) continue;
+        if (row.settled || row.amount == null || row.status === "incomplete" || (row.former && !row.payPolicyVersion && String(row.category).includes("Débutante"))) continue;
         const currency = String(row.currency || "MGA").toUpperCase();
         totals.set(currency, (totals.get(currency) || 0) + Number(row.amount || 0));
       }
@@ -337,11 +338,20 @@
       personSelect.onchange = () => { const currency = personSelect.selectedOptions[0]?.dataset.currency; if (currency && $("payrollAdjustmentCurrency")) $("payrollAdjustmentCurrency").value = currency; };
     }
     const teleForm = $("telePayEvidenceForm"), telePerson = $("telePayPerson"), teleKind = $("telePayKind");
-    if (telePerson) telePerson.innerHTML = '<option value="">Téléprospecteur concerné</option>' + (rows || []).filter(row => row.payPolicyVersion && !row.former).map(row => '<option value="' + escapeHtml(row.id) + '">' + escapeHtml(row.name) + '</option>').join("");
+    if (telePerson) telePerson.innerHTML = '<option value="">Téléprospecteur concerné</option>' + (rows || []).filter(row => row.payPolicyVersion).map(row => '<option value="' + escapeHtml(row.id) + '">' + escapeHtml(row.name) + '</option>').join("");
+    if (teleKind && !$("telePayDepartureFields")) {
+      teleKind.insertAdjacentHTML("beforeend", '<option value="departureReview">Confirmer le départ effectif</option><option value="departureSettled">Confirmer un règlement déjà effectué ou un solde nul</option>');
+      teleKind.insertAdjacentHTML("afterend", '<span id="telePayDepartureFields" hidden><input id="telePayDepartureDate" type="date" aria-label="Date effective du départ"><input id="telePayDepartureAmount" type="number" min="0" step="1" aria-label="Solde réglé en Ar"><label><input id="telePayDepartureConfirmed" type="checkbox"> Validation explicite de la direction</label></span>');
+    }
     const teleMode = () => {
       const approval = teleKind?.value === "approval";
       if ($("telePayApprovalFields")) $("telePayApprovalFields").hidden = !approval;
       const reconciliation = teleKind?.value === "reconciliation", penalty = ["daily","late"].includes(teleKind?.value), decStatus = teleKind?.value === "decStatus";
+      const departureReview = teleKind?.value === "departureReview", departureSettled = teleKind?.value === "departureSettled";
+      if ($("telePayDepartureFields")) $("telePayDepartureFields").hidden = !departureReview && !departureSettled;
+      if ($("telePayDepartureDate")) { $("telePayDepartureDate").hidden = !departureReview; $("telePayDepartureDate").required = departureReview; }
+      if ($("telePayDepartureAmount")) { $("telePayDepartureAmount").hidden = !departureSettled; $("telePayDepartureAmount").required = departureSettled; }
+      if ($("telePayDepartureConfirmed")) $("telePayDepartureConfirmed").required = departureReview || departureSettled;
       if ($("telePayDecFields")) $("telePayDecFields").hidden = !decStatus;
       if ($("telePayDecConfirmed")) $("telePayDecConfirmed").required = decStatus;
       if ($("telePayPenaltyFields")) $("telePayPenaltyFields").hidden = !penalty;
@@ -350,11 +360,11 @@
       if ($("telePayMinutes")) { $("telePayMinutes").hidden = teleKind?.value !== "late"; $("telePayMinutes").required = teleKind?.value === "late"; }
       if ($("telePayReconciledField")) $("telePayReconciledField").hidden = !reconciliation;
       if ($("telePayReconciled")) $("telePayReconciled").required = reconciliation;
-      if ($("telePayDate")) { $("telePayDate").hidden = reconciliation || decStatus; $("telePayDate").required = !reconciliation && !decStatus; }
+      if ($("telePayDate")) { $("telePayDate").hidden = reconciliation || decStatus || departureReview || departureSettled; $("telePayDate").required = !reconciliation && !decStatus && !departureReview && !departureSettled; }
       for (const id of ["telePayApproved","telePayReviewed","telePayConfirmed"]) if ($(id)) $(id).required = approval;
       if ($("telePayReason")) { $("telePayReason").hidden = approval; $("telePayReason").required = !approval; }
     };
-    if (teleKind) teleKind.onchange = teleMode;
+    if (teleKind) teleKind.onchange = () => { if ($("telePayDepartureConfirmed")) $("telePayDepartureConfirmed").checked = false; teleMode(); };
     teleMode();
     if (teleForm) teleForm.onsubmit = async event => {
       event.preventDefault();
@@ -362,7 +372,24 @@
         const kind = teleKind.value, approval = kind === "approval", date = $("telePayDate").value, reference = $("telePayReference").value;
         const data = await invokePayroll(approval
           ? {month,action:"append_teleprospecting_approval",employeeId:telePerson.value,effectiveFrom:date,approvedOn:$("telePayApproved").value,reviewedThrough:$("telePayReviewed").value,directionValidated:$("telePayConfirmed").checked,reference}
-          : {month,action:"append_event",employeeId:telePerson.value,eventType:kind==="decStatus"?"teleprospecting_december_status":kind==="reconciliation"?"teleprospecting_source_reconciliation":kind==="reversal"?"teleprospecting_signature_reversal":kind==="daily"?"teleprospecting_daily_malus_validation":kind==="late"?"teleprospecting_late_validation":"teleprospecting_signature",eventDate:["reconciliation","decStatus"].includes(kind)?month+"-01":date,activity:kind==="decStatus"?$("telePayDecStatus").value:kind==="reconciliation"?"Rapprochement source":kind==="reversal"?"Annulation de preuve":kind==="daily"?$("telePayRdv").value+" RDV valides":kind==="late"?$("telePayMinutes").value+" min":"Signature LPP confirmée",eventStatus:kind==="reversal"?"cancelled":"confirmed",decemberStatusConfirmed:kind==="decStatus"&&$("telePayDecConfirmed").checked,sourceReconciled:kind==="reconciliation"&&$("telePayReconciled").checked,penaltyValidated:["daily","late"].includes(kind)&&$("telePayPenaltyConfirmed").checked,lateMinutes:Number($("telePayMinutes").value),validAppointments:Number($("telePayRdv").value),sourceReference:reference,justification:$("telePayReason").value});
+          : {month, action:"append_event", employeeId:telePerson.value,
+            eventType:({decStatus:"teleprospecting_december_status",reconciliation:"teleprospecting_source_reconciliation",
+              reversal:"teleprospecting_signature_reversal",daily:"teleprospecting_daily_malus_validation",
+              late:"teleprospecting_late_validation",departureReview:"teleprospecting_departure_review",
+              departureSettled:"teleprospecting_departure_settled"})[kind] || "teleprospecting_signature",
+            eventDate:["reconciliation","decStatus","departureReview","departureSettled"].includes(kind)?month+"-01":date,
+            activity:kind==="departureReview"?$("telePayDepartureDate").value:kind==="departureSettled"?$("telePayDepartureAmount").value:
+              kind==="decStatus"?$("telePayDecStatus").value:kind==="reconciliation"?"Rapprochement source":
+              kind==="reversal"?"Annulation de preuve":kind==="daily"?$("telePayRdv").value+" RDV valides":
+              kind==="late"?$("telePayMinutes").value+" min":"Signature LPP confirmée",
+            eventStatus:kind==="reversal"?"cancelled":"confirmed",
+            departureValidated:["departureReview","departureSettled"].includes(kind)&&$("telePayDepartureConfirmed").checked,
+            paymentConfirmed:kind==="departureSettled"&&$("telePayDepartureConfirmed").checked,
+            decemberStatusConfirmed:kind==="decStatus"&&$("telePayDecConfirmed").checked,
+            sourceReconciled:kind==="reconciliation"&&$("telePayReconciled").checked,
+            penaltyValidated:["daily","late"].includes(kind)&&$("telePayPenaltyConfirmed").checked,
+            lateMinutes:Number($("telePayMinutes").value),validAppointments:Number($("telePayRdv").value),
+            sourceReference:reference,justification:$("telePayReason").value});
         if (status) status.textContent = data?.duplicate ? "Référence déjà enregistrée." : "Preuve enregistrée.";
         teleForm.reset(); teleMode(); await load(month);
       } catch (error) { if (status) status.textContent = String(error?.message || error); }
@@ -448,7 +475,7 @@
     const period = $("payrollPeriodLabel");
     if (period) period.textContent = "Statistiques de " + label;
     const autonomous = (data.entries || []).filter(row => row.status === "autonome");
-    const beginners = (data.entries || []).filter(row => row.status === "debutant");
+    const beginners = (data.entries || []).filter(row => row.status === "debutant" || (row.payPolicyVersion && row.status === "en onboarding"));
     const formerPayroll = Array.isArray(data.formerPayrollEntries) ? data.formerPayrollEntries : [];
     const allAutonomous = [...autonomous, ...formerPayroll.filter(row => row.status === "autonome")];
     const allBeginners = [...beginners, ...formerPayroll.filter(row => row.status === "debutant")];
@@ -463,7 +490,8 @@
     renderTable(allAutonomous, true);
     renderTable(allBeginners, false);
     renderFormerTable(former);
-    renderSettlementPanel(month, allAutonomous, allBeginners, former, data.managementPayroll || [], data.counselorEntries || []);
+    renderSettlementPanel(month, allAutonomous, allBeginners, former, data.managementPayroll || [], data.counselorEntries || [],
+      formerPayroll.filter(row => !["autonome","debutant"].includes(row.status)));
     renderPeriodActions(data);
     setMessage("Les montants sont calculés selon les données disponibles. Les éléments manquants restent « à confirmer » et les devises sont totalisées séparément.", "info");
   }

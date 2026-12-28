@@ -5,7 +5,8 @@ alter table public.crm_payroll_manual_events
   add constraint crm_payroll_manual_events_event_type_check
   check (event_type in ('transversal_appointment','counselor_opening','teleprospecting_signature',
     'teleprospecting_signature_reversal','teleprospecting_source_reconciliation',
-    'teleprospecting_daily_malus_validation','teleprospecting_late_validation','teleprospecting_december_status'));
+    'teleprospecting_daily_malus_validation','teleprospecting_late_validation','teleprospecting_december_status',
+    'teleprospecting_departure_review','teleprospecting_departure_settled'));
 
 -- The approved million-ariary fixed is acquired once and cannot regress.
 create unique index crm_payroll_teleprospecting_approval_once

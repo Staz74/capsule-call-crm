@@ -45,6 +45,7 @@ class Query {
   or(expr){const match=expr.match(/^effective_to\.is\.null,effective_to\.gte\.(.+)$/);if(!match)throw Error("Unexpected filter");this.filters.push(r=>r.effective_to==null||r.effective_to>=match[1]);return this;}
   order(k){this.sort=k;return this;}
   range(a,b){this.start=a;this.end=b;return this;}
+  limit(n){this.end=n-1;return this;}
   maybeSingle(){this.isSingle=true;return this;}
   single(){this.isSingle=true;return this;}
   insert(value){this.insertValue=value;return this;}
@@ -114,4 +115,26 @@ test("preuves : droits direction, validation explicite et période clôturée", 
   const closed=await call("payroll-overview",db,"admin",{...event,sourceReconciled:true});
   assert.equal(closed.status,409);
   assert.ok(!closed.log.some(x=>x.startsWith("insert:")));
+});
+test("sortant : validation réservée, solde calculé puis retiré des paiements sans effacer la fiche", async () => {
+  const db=fixture();
+  const state=key=>db.crm_state.find(row=>row.state_key===key);
+  state("employees").payload=[];
+  state("archivedEmployees").payload=[{...person,status:"Sorti",previousStatus:"Autonome",archivedAt:"2026-12-01"}];
+  const review={month:"2026-12",action:"append_event",employeeId:"42",eventType:"teleprospecting_departure_review",
+    eventDate:"2026-12-01",activity:"2026-12-01",eventStatus:"confirmed",sourceReference:"fixture-departure",
+    justification:"Départ effectif vérifié",departureValidated:true};
+  assert.equal((await call("payroll-overview",db,"caller",review)).status,403);
+  assert.equal((await call("payroll-overview",db,"admin",{...review,departureValidated:false})).status,400);
+  assert.equal((await call("payroll-overview",db,"admin",review)).status,200);
+  let result=await call("payroll-overview",db,"admin");
+  assert.equal(result.body.formerPayrollEntries[0].salary,400000,JSON.stringify(result.body.formerPayrollEntries));
+  const payment={...review,eventType:"teleprospecting_departure_settled",activity:"400000",
+    sourceReference:"fixture-payment",paymentConfirmed:true};
+  assert.equal((await call("payroll-overview",db,"admin",{...payment,paymentConfirmed:false})).status,400);
+  assert.equal((await call("payroll-overview",db,"admin",payment)).status,200);
+  result=await call("payroll-overview",db,"admin");
+  assert.equal(result.body.formerPayrollEntries[0].salary,0);
+  assert.equal(result.body.formerPayrollEntries[0].departureSettled,true);
+  assert.equal(state("archivedEmployees").payload.length,1);
 });

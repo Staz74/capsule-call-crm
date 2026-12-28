@@ -51,7 +51,9 @@ function historyEntry(entry: any) {
 }
 export function teleprospectingTimeline(employee: any, history: any[]) {
   const entries = (Array.isArray(history) ? history : []).map(historyEntry);
-  const autonomy = entries.filter(e => e.title === "autonomie validee par le responsable" && e.date).map(e => e.date).sort();
+  // The profile status-change handler records this second title on an explicit
+  // status transition. It dates autonomy only; it never approves the 1 M fixed.
+  const autonomy = entries.filter(e => ["autonomie validee par le responsable", "statut passe a autonome"].includes(e.title) && e.date).map(e => e.date).sort();
   const start = validPayDate(employee.actualStart);
   const autonomousFrom = autonomy[0] || "";
   const status = norm(employee.status);
@@ -106,7 +108,7 @@ export function teleprospectingDailyRows(rows: any[], parseDate: (v: unknown) =>
     const date = pick("date", "jour", "date_activite", "created_at");
     const appointments = pick("rdv_pris", "rendez_vous", "appointments", "appointment_count", "nombre_rdv", "nb_rdv", "total_rdv");
     const signatures = pick("ouvertures_lpp", "ouvertures_confirmees", "signatures_confirmees", "signatures_validees", "confirmed_signatures", "validated_signatures");
-    const calls = pick("appels", "appels_effectues", "calls", "call_count", "calls_made");
+    const calls = pick("appels_passes", "appels", "appels_effectues", "calls", "call_count", "calls_made");
     const login = pick("premiere_connexion", "first_login", "heure_premiere_connexion", "h_1ere_co", "first_connection");
     const day = date ? parseDate(keys[date]) : "", rdv = appointments ? number(keys[appointments]) : null;
     const worked = Boolean((rdv || 0) > 0 || (calls && (number(keys[calls]) || 0) > 0) ||
@@ -114,16 +116,94 @@ export function teleprospectingDailyRows(rows: any[], parseDate: (v: unknown) =>
     return { date: day, appointments: rdv, signatures: signatures ? number(keys[signatures]) : null, worked };
   });
 }
+// December departures are commission-only estimates. The existing adjustment
+// ledger carries explicitly approved earlier debts; no prior period is reopened.
+function decemberDeparture(input: any, first: string, last: string, today: string) {
+  const id = String(input.employee.id), issues: string[] = [];
+  const events = (input.signatureEvents || []).filter((e: any) => String(e.employee_id) === id);
+  const proof = (e: any) => e.event_status === "confirmed" && e.created_by &&
+    String(e.source_reference || "").trim() && String(e.justification || "").trim() &&
+    Number.isFinite(Date.parse(String(e.created_at || ""))) && String(e.created_at).slice(0,10) <= today;
+  const reviews = events.filter((e: any) => e.event_type === "teleprospecting_departure_review" && proof(e) && e.event_date === first);
+  const dates = [...new Set(reviews.map((e: any) => validPayDate(e.activity)).filter(Boolean))];
+  const departure = dates.length === 1 ? String(dates[0]) : "";
+  const start = validPayDate(input.employee.actualStart);
+  if (!departure || departure > today || (start && departure < start)) issues.push("Départ effectif à confirmer par la direction");
+  if (!start) issues.push("Date d’entrée effective non établie");
+  if (!today) issues.push("Date de calcul inconnue");
+  const prior = (input.formerAdjustments || []) as any[];
+  const priorDue = prior.filter(a => a.currency === "MGA" && validPayDate(a.source_period) &&
+    a.source_period < first && Number(a.amount) > 0 && String(a.reason || "").trim())
+    .reduce((sum, a) => sum + Number(a.amount), 0);
+  if (prior.some(a => a.currency !== "MGA" || !validPayDate(a.source_period) ||
+      a.source_period >= first || Number(a.amount) <= 0 || !String(a.reason || "").trim()) ||
+      input.adjustmentsPresent && !prior.length) issues.push("Régularisations du sortant à rapprocher séparément");
+  const sigs = new Map<string,string>();
+  const reversed = new Set(events.filter((e: any) => e.event_type === "teleprospecting_signature_reversal" &&
+    e.event_status === "cancelled" && e.created_by && String(e.justification || "").trim())
+    .map((e: any) => String(e.source_reference || "").trim()));
+  for (const e of events.filter((e: any) => e.event_type === "teleprospecting_signature" && e.event_status === "confirmed")) {
+    const date = validPayDate(e.event_date), ref = String(e.source_reference || "").trim();
+    if (!date || !ref || !e.created_by || !String(e.justification || "").trim()) { issues.push("Signature sans preuve datée"); continue; }
+    if (!departure || date > departure || date < first || date > last || (start && date < start) || reversed.has(ref)) continue;
+    if (sigs.has(ref) && sigs.get(ref) !== date) issues.push("Référence de signature contradictoire");
+    sigs.set(ref, date);
+  }
+  if (departure >= first) {
+    if (!input.syncComplete) issues.push("Couverture Brokerlink à confirmer");
+    const latest = Math.max(0, ...events.filter((e: any) => /teleprospecting_signature/.test(e.event_type))
+      .map((e: any) => Date.parse(String(e.created_at || "")) || 0));
+    if (!events.some((e: any) => e.event_type === "teleprospecting_source_reconciliation" && proof(e) &&
+      e.event_date === first && Date.parse(e.created_at) >= latest &&
+      String(e.created_at).slice(0,10) >= (today <= last ? today : addDays(last, 1))))
+      issues.push("Rapprochement source du mois non validé");
+    const daily = new Map<string,number>();
+    for (const row of input.daily || []) {
+      if (row.date < first || row.date > departure || row.date > last) continue;
+      if (daily.has(row.date) || !Number.isSafeInteger(row.signatures) || row.signatures < 0) {
+        issues.push("Signatures du sortant à rapprocher"); continue;
+      }
+      daily.set(row.date, row.signatures);
+    }
+    for (const date of new Set([...daily.keys(), ...sigs.values()])) {
+      if (daily.get(date) !== [...sigs.values()].filter(d => d === date).length)
+        issues.push("Signatures du sortant à rapprocher");
+    }
+  }
+  const signatureBonus = sigs.size * 40000, gross = signatureBonus + priorDue;
+  const settlements = events.filter((e: any) => e.event_type === "teleprospecting_departure_settled" &&
+    e.event_date === first && proof(e));
+  const hasSettlement = settlements.length > 0;
+  const lastEvidence = Math.max(0, ...events.filter((e: any) => e.event_type !== "teleprospecting_departure_settled")
+    .map((e: any) => Date.parse(String(e.created_at || "")) || 0),
+    ...prior.map(a => Date.parse(String(a.created_at || "")) || 0));
+  if (hasSettlement && (settlements.length !== 1 || String(settlements[0].activity) !== String(gross) ||
+    !reviews.length || Date.parse(settlements[0].created_at) < lastEvidence))
+    issues.push("Versement du sortant à rapprocher du solde vérifié");
+  const missing = [...new Set(issues)];
+  const settled = hasSettlement && !missing.length;
+  return {
+    version: "teleprospecting-2026-12-departure-v1", fixed: 0, fixedPeriods: [],
+    signatureCount: sigs.size, signatureBonus, productionBonus: 0, productionMalus: 0,
+    lateMalus: 0, absenceMalus: 0, bonus: signatureBonus, malus: 0,
+    priorDue, settled, settledAmount: settled && !missing.length ? gross : null,
+    salary: missing.length ? null : settled ? 0 : gross,
+    issues: missing, bonusEvents: [], malusEvents: [],
+    completeness: { status: missing.length ? "incomplete" : "complete", missing }
+  };
+}
 export function calculateTeleprospecting(input: {
   employee: any; history: any[]; month: string; today: string; daily: TeleDaily[];
   approvals: any[]; signatureEvents: any[]; bookedAppointments: any[]; invalidReviews: any[];
   absences: any[]; lates: any[]; absenceDeduction: number; adjustments: number;
   syncComplete: boolean; attendanceKnown: boolean; adjustmentsPresent?: boolean;
-  endDate?: string;
+  endDate?: string; formerAdjustments?: any[];
 }) {
   const { employee, month } = input;
   if (!isTeleprospector(employee) || month + "-01" < TELEPROSPECTING_PAY_FROM) return null;
   const first = month + "-01", monthLast = monthEnd(month), today = validPayDate(input.today);
+  if (month === "2026-12" && (input.endDate || employee.archivedAt))
+    return decemberDeparture(input, first, monthLast, today);
   const end = validPayDate(input.endDate), last = end && end < monthLast ? end : monthLast;
   const decemberTransition = month === "2026-12";
   const timeline = teleprospectingTimeline(employee, input.history);

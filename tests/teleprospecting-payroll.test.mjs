@@ -72,7 +72,7 @@ test("un fixe à 1 M requiert une preuve direction datée et un bilan suffisant"
   assert.equal(calculate(fixture("2026-12", { employee: { ...employee, actualStart: "" } })).fixed, null);
   const former = calculate(fixture("2026-12", { endDate: "2026-12-20" }));
   assert.equal(former.salary, null);
-  assert.match(former.issues.join(" "), /Sortant/);
+  assert.match(former.issues.join(" "), /Départ effectif/);
 });
 test("le statut de décembre reste figé après changement de statut en janvier", () => {
   const f = fixture("2026-12", { employee: { ...employee, status: "Débutant" }, history: [] });
@@ -147,4 +147,45 @@ test("pagination des preuves : refus d’une réponse tronquée ou mouvante", as
   const query = () => ({ range: async (a, b) => ({ data: rows.slice(a, b + 1), count: rows.length, error: null }) });
   assert.equal((await readTeleprospectingRows(query)).length, 1001);
   await assert.rejects(() => readTeleprospectingRows(() => ({ range: async () => ({ data: [], count: 1 }) })));
+});
+test("transition de statut datée et champ appels_passes reconnus sans attribuer le fixe exceptionnel", () => {
+  const h = [["2026-10-01", "Statut passé à Autonome", "Débutant → Autonome"]];
+  const timeline = teleprospectingTimeline(employee, h);
+  assert.equal(timeline.autonomousFrom, "2026-10-01");
+  assert.equal(validTeleprospectingApproval({ ...approval, created_by: null }, timeline), false);
+  assert.deepEqual(teleprospectingDailyRows([{ date:"2026-12-01", appels_passes:30, rdv_pris:0 }], v => v),
+    [{ date:"2026-12-01", appointments:0, signatures:null, worked:true }]);
+});
+test("sortants de décembre : départ prouvé, signatures éligibles et règlement confirmé", () => {
+  const f = fixture("2026-12", { employee:{ ...employee, archivedAt:"2026-12-20" }, endDate:"2026-12-20",
+    daily:[{date:"2026-12-01",appointments:0,signatures:2},{date:"2026-12-21",appointments:0,signatures:1}],
+    formerAdjustments:[{currency:"MGA",source_period:"2026-11-01",amount:40000,reason:"Dette antérieure validée"}],
+    adjustmentsPresent:true });
+  const review = event("teleprospecting_departure_review","2026-12-01","departure",{
+    activity:"2026-12-20",created_at:"2027-01-01T09:00:00Z" });
+  f.signatureEvents.push(review);
+  for (const [date,ref] of [["2026-12-01","a"],["2026-12-01","b"],["2026-12-21","after"]])
+    f.signatureEvents.push(event("teleprospecting_signature",date,ref,{created_at:"2026-12-22T10:00:00Z"}));
+  let r = calculate(f);
+  assert.equal(r.signatureCount,2); assert.equal(r.salary,120000); assert.equal(r.fixed,0);
+  f.signatureEvents.push(event("teleprospecting_departure_settled","2026-12-01","payment",{
+    activity:"120000",created_at:"2027-01-01T13:00:00Z" }));
+  r = calculate(f);
+  assert.equal(r.salary,0); assert.equal(r.settled,true); assert.equal(r.settledAmount,120000);
+  f.signatureEvents.at(-1).activity = "80000";
+  r = calculate(f);
+  assert.equal(r.salary,null); assert.equal(r.settled,false);
+  f.signatureEvents = f.signatureEvents.filter(e => e !== review);
+  assert.match(calculate(f).issues.join(" "),/Départ effectif/);
+});
+test("départ de novembre : aucun dû supposé, solde nul confirmé conservé", () => {
+  const f = fixture("2026-12",{employee:{...employee,archivedAt:"2026-11-20"},endDate:"2026-11-20",daily:[],
+    signatureEvents:[event("teleprospecting_departure_review","2026-12-01","departure",{
+      activity:"2026-11-20",created_at:"2027-01-01T09:00:00Z"})],formerAdjustments:[]});
+  assert.equal(calculate(f).salary,0);
+  f.signatureEvents.push(event("teleprospecting_departure_settled","2026-12-01","zero",{
+    activity:"0",created_at:"2027-01-01T10:00:00Z"}));
+  assert.equal(calculate(f).settled,true);
+  f.formerAdjustments=[{currency:"MGA",amount:40000,reason:"Sans période"}];
+  assert.equal(calculate(f).salary,null);
 });

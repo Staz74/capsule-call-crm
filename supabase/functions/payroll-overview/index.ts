@@ -390,12 +390,16 @@ function summarizeEmployee(employee: Record<string, any>, rows: any[], attendanc
     invalidReviews: invalidReviewEvents, absences, lates, absenceDeduction: absenceMalus,
     adjustments: manualAdjustmentTotal + legacyCommission,
     adjustmentsPresent: Boolean(salaryAdjustmentsLedger.length || legacyCommissionDetails.length),
+    formerAdjustments: [...salaryAdjustmentsLedger, ...legacyCommissionDetails.map(() => ({}))],
     syncComplete: teleContext.syncComplete, attendanceKnown: teleContext.attendanceKnown,
     endDate: forcedLastDay || undefined
   });
   if (!policy) return legacy;
   return {
     ...legacy, payPolicyVersion: policy.version, fixedPeriods: policy.fixedPeriods,
+    departureSettled: "settled" in policy && policy.settled,
+    departureSettledAmount: "settledAmount" in policy ? policy.settledAmount : null,
+    departurePriorDue: "priorDue" in policy ? policy.priorDue : null,
     baseSalary: policy.fixed, salaryBaseProrated: policy.fixed,
     salaryBaseBeforeCoefficient: policy.fixed == null ? null : policy.fixed + policy.bonus - policy.malus,
     formula: "Fixe proratisé + primes progressives + ajustement RDV − retenues validées",
@@ -455,7 +459,8 @@ Deno.serve(async (request: Request) => {
     const nextMonthStart = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1)).toISOString().slice(0, 10);
     const statusCategory = (employee: any) => {
       const statuses = [employee?.status, employee?.previousStatus].map(normalize);
-      return statuses.find((status: string) => status === "autonome" || status === "debutant") || "";
+      return statuses.find((status: string) => status === "autonome" || status === "debutant") ||
+        (month === "2026-12" && isTeleprospector(employee) ? "à confirmer" : "");
     };
     const seenFormerPayrollIds = new Set<string>();
     const formerPayrollEligible = archivedEmployees.filter((employee: any) => {
@@ -557,7 +562,7 @@ Deno.serve(async (request: Request) => {
       const eventStatus = String(body.eventStatus ?? "").trim();
       const sourceReference = String(body.sourceReference ?? "").trim();
       const justification = String(body.justification ?? "").trim();
-      if (!employeeId || !["transversal_appointment","counselor_opening","teleprospecting_signature","teleprospecting_signature_reversal","teleprospecting_source_reconciliation","teleprospecting_daily_malus_validation","teleprospecting_late_validation","teleprospecting_december_status"].includes(eventType) || !eventDate || eventDate < payMonthStart
+      if (!employeeId || !["transversal_appointment","counselor_opening","teleprospecting_signature","teleprospecting_signature_reversal","teleprospecting_source_reconciliation","teleprospecting_daily_malus_validation","teleprospecting_late_validation","teleprospecting_december_status","teleprospecting_departure_review","teleprospecting_departure_settled"].includes(eventType) || !eventDate || eventDate < payMonthStart
         || eventDate > new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5,7)), 0)).toISOString().slice(0,10)
         || eventDate < COUNSELOR_GRID_EFFECTIVE_FROM
         || !activity || !sourceReference || sourceReference.length > 160 || justification.length < 3 || justification.length > 1000) {
@@ -567,9 +572,27 @@ Deno.serve(async (request: Request) => {
       if (!allowedStatuses.includes(eventStatus)) return json({ error: "Statut d’événement non autorisé." }, 400);
       const employee = [...allEmployees, ...archivedEmployees].find((item: any) => String(item?.id) === employeeId);
       if (eventType.startsWith("teleprospecting_")) {
+        const departureProof = ["teleprospecting_departure_review","teleprospecting_departure_settled"].includes(eventType);
         if (!employee || !isTeleprospector(employee) || eventDate < TELEPROSPECTING_PAY_FROM || eventDate > todayDate ||
-            (employee.archivedAt && eventDate > dateOf(employee.archivedAt)))
+            (employee.archivedAt && eventDate > dateOf(employee.archivedAt) && !departureProof))
           return json({ error: "Téléprospecteur et date d’activité vérifiée requis." }, 400);
+        if (departureProof) {
+          if (month !== "2026-12" || !employee.archivedAt || eventDate !== payMonthStart ||
+              eventStatus !== "confirmed" || body.departureValidated !== true)
+            return json({ error: "Validation explicite du départ ou du règlement de décembre requise." }, 400);
+          if (eventType === "teleprospecting_departure_review" &&
+              (!validPayDate(activity) || activity > todayDate || (dateOf(employee.actualStart) && activity < dateOf(employee.actualStart))))
+            return json({ error: "Date effective du départ invalide." }, 400);
+          if (eventType === "teleprospecting_departure_settled") {
+            if (!/^\d+$/.test(activity) || !Number.isSafeInteger(Number(activity)) || body.paymentConfirmed !== true)
+              return json({ error: "Montant et règlement explicitement confirmés requis." }, 400);
+            const review = await admin.from("crm_payroll_manual_events").select("id")
+              .eq("employee_id",employeeId).eq("event_type","teleprospecting_departure_review")
+              .eq("event_date",payMonthStart).eq("event_status","confirmed").limit(1).maybeSingle();
+            if (review.error) throw review.error;
+            if (!review.data) return json({ error: "Confirme d’abord le départ effectif." }, 409);
+          }
+        }
         if (eventType === "teleprospecting_source_reconciliation" &&
             (eventDate !== payMonthStart || eventStatus !== "confirmed" || body.sourceReconciled !== true))
           return json({ error: "Rapprochement intégral du mois explicitement confirmé requis." }, 400);
@@ -632,6 +655,18 @@ Deno.serve(async (request: Request) => {
     const appointmentFacts = appointmentResult.data || [];
     const appointmentSync = appointmentSyncResult.data || null;
     const ledgerAdjustments = ledgerResult.data || [];
+    // An earlier departure enters December only with an explicit, referenced
+    // debt in the existing adjustment ledger.
+    if (month === "2026-12") for (const employee of archivedEmployees) {
+      const id = String(employee?.id ?? ""), departure = dateOf(employee?.archivedAt);
+      const due = ledgerAdjustments.some((a: any) => String(a.employee_id) === id &&
+        a.currency === "MGA" && dateOf(a.source_period) && dateOf(a.source_period) < payMonthStart &&
+        Number(a.amount) > 0 && String(a.reason || "").trim());
+      if (id && departure && departure < payMonthStart && due && isTeleprospector(employee) &&
+          !activeEmployeeIds.has(id) && !formerPayrollIds.has(id)) {
+        formerPayrollEligible.push(employee); formerPayrollIds.add(id);
+      }
+    }
     const contractTerms = contractTermsResult.data || [];
     const manualPayrollEvents = manualEventsResult.data || [];
     const payrollRuleVersions = payrollRuleVersionsResult.data || [];
@@ -641,7 +676,7 @@ Deno.serve(async (request: Request) => {
     const counselorGridStart = counselorGridRule ? counselorGridStartForMonth(month, counselorGridRule.effectiveFrom) : null;
     const qualityPenalty = qualityPenaltyForMonth(month, qualityRuleVersions);
     const qualityPenaltyAmount = qualityPenalty.amount;
-    const formerEntries = formerEligible.map((employee: any) => summarizeFormerEmployee(employee, rows, month, salaryAdjustments))
+    const formerEntries = formerEligible.filter((employee: any) => !formerPayrollIds.has(String(employee.id))).map((employee: any) => summarizeFormerEmployee(employee, rows, month, salaryAdjustments))
       .sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
     const attendanceKeys = [...new Set([...eligible, ...formerPayrollEligible].map((employee: any) => "local:cc_attendance_" + employee.id))];
     let attendanceRows: any[] = [];
@@ -669,7 +704,7 @@ Deno.serve(async (request: Request) => {
         .eq("campaign", "LPP").gte("booked_date", payMonthStart).lte("booked_date", monthEndDate).order("brokerlink_appointment_id")),
       readTeleprospectingRows(() => admin.from("crm_payroll_manual_events")
         .select("id,employee_id,event_type,event_date,activity,event_status,source_reference,justification,created_by,created_at", { count: "exact" })
-        .in("event_type", ["teleprospecting_signature","teleprospecting_signature_reversal","teleprospecting_source_reconciliation","teleprospecting_daily_malus_validation","teleprospecting_late_validation","teleprospecting_december_status"])
+          .in("event_type", ["teleprospecting_signature","teleprospecting_signature_reversal","teleprospecting_source_reconciliation","teleprospecting_daily_malus_validation","teleprospecting_late_validation","teleprospecting_december_status","teleprospecting_departure_review","teleprospecting_departure_settled"])
         .gte("event_date", payMonthStart).lte("event_date", monthEndDate).order("id"))
     ]) : [[], []];
     const teleSyncThrough = month >= currentMonth() ? todayDate : monthEndDate;
