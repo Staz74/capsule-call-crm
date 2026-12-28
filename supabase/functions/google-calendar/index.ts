@@ -80,14 +80,35 @@ async function createAuthorizationUrl(profileId: string) {
 }
 
 async function exchangeToken(body: Record<string, string>) {
-  const response = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(body),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error("google_oauth_exchange_failed");
-  return result as Record<string, unknown>;
+  let response: Response;
+  try {
+    response = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(body),
+    });
+  } catch {
+    throw new Error("google_oauth_temporarily_unavailable");
+  }
+  const parsed: unknown = await response.json().catch(() => null);
+  const result = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? parsed as Record<string, unknown> : {};
+  const error = typeof result.error === "string" ? result.error : "";
+  // Never return or log Google's raw response, descriptions, codes or tokens.
+  if (response.status === 429 || response.status >= 500 || error === "server_error" || error === "temporarily_unavailable") {
+    throw new Error("google_oauth_temporarily_unavailable");
+  }
+  if (error === "invalid_grant") {
+    throw new Error(body.grant_type === "refresh_token" ? "google_reauthorization_required" : "google_oauth_code_invalid");
+  }
+  if (["invalid_client", "unauthorized_client", "invalid_request", "unsupported_grant_type"].includes(error)) {
+    throw new Error("google_oauth_configuration_error");
+  }
+  if (error === "access_denied" || response.status === 403) throw new Error("google_oauth_access_denied");
+  if (!response.ok || error || typeof result.access_token !== "string" || !result.access_token) {
+    throw new Error("google_oauth_exchange_failed");
+  }
+  return result;
 }
 
 async function completeAuthorization(reqUrl: URL) {
@@ -130,13 +151,15 @@ async function completeAuthorization(reqUrl: URL) {
 
 async function getAccessToken() {
   const { data: refreshToken, error } = await service.rpc("crm_recruitment_google_get_refresh_token");
-  if (error || !refreshToken || !clientId || !clientSecret) throw new Error("google_reauthorization_required");
+  if (error) throw new Error("google_token_storage_unavailable");
+  if (!clientId || !clientSecret) throw new Error("google_not_configured");
+  if (!refreshToken) throw new Error("google_reauthorization_required");
   const token = await exchangeToken({
     refresh_token: String(refreshToken), client_id: clientId, client_secret: clientSecret,
     grant_type: "refresh_token",
   });
   const access = String(token.access_token || "");
-  if (!access) throw new Error("google_reauthorization_required");
+  if (!access) throw new Error("google_oauth_exchange_failed");
   return access;
 }
 
@@ -378,6 +401,7 @@ Deno.serve(async req => {
       await service.rpc("crm_recruitment_google_set_status", { p_status: "reauthorization_required" });
     }
     console.error("google-calendar", code);
+    if (req.method === "GET") return redirect("error");
     const status = code === "google_not_configured" ? 503
       : code === "not_authorized" ? 403 : code === "candidate_email_missing" ? 422 : 502;
     return json({ error: code }, status, req.headers.get("Origin") || "");
