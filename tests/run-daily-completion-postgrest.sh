@@ -30,4 +30,7 @@ for _ in {1..40}; do
   sleep 0.5
 done
 curl -fsS "$POSTGREST_URL/" >/dev/null
+psql "$test_url" -v ON_ERROR_STOP=1 \
+  -f supabase/migrations/20261228144500_preserve_legacy_task_history.sql \
+  -f tests/sql/legacy-task-history-guard.sql
 node --test tests/daily-completion-postgrest.mjs
