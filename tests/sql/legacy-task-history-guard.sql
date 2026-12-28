@@ -69,6 +69,14 @@ begin
     raise exception 'Effacement ancien accepté';
   exception when sqlstate 'PT409' then null; end;
   begin
+    update public.crm_state set payload=(
+      select jsonb_agg(x order by n) from jsonb_array_elements(journal) with ordinality a(x,n)
+      where n<>(select min(m) from jsonb_array_elements(journal) with ordinality b(y,m) where y->>'id'='legacy-a')
+    ) || '[{"id":"independent","taskId":"auto:coach:101:2025-01-01:2"}]'::jsonb
+      where state_key='taskHistory';
+    raise exception 'Réduction du doublon acceptée';
+  exception when sqlstate 'PT409' then null; end;
+  begin
     update public.crm_state set payload=journal || jsonb_build_array(before_legacy->0)
       where state_key='taskHistory';
     raise exception 'Nouveau doublon accepté';

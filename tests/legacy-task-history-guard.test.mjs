@@ -38,3 +38,22 @@ test("les doublons historiques restent intacts sans bloquer une clôture indépe
     await assert.rejects(() => db.query("update public.crm_state set payload=payload || '[{}]'::jsonb where state_key='qualityHistory'"), /Compte rendu quotidien ambigu/);
   } finally { await db.close(); }
 });
+
+test("un doublon identique ne peut pas être réduit lors d’un ajout", { skip: !process.env.PGLITE_MODULE }, async () => {
+  const mod = process.env.PGLITE_MODULE;
+  const { PGlite } = await import(mod.startsWith("file:") ? mod : pathToFileURL(mod).href);
+  const sql = await readFile(new URL("../supabase/migrations/20261228144500_preserve_legacy_task_history.sql", import.meta.url), "utf8");
+  const db = new PGlite();
+  try {
+    await db.exec("create table public.crm_state(state_key text primary key,payload jsonb not null)");
+    const a={id:"a",taskId:"auto:coach:fixture:2026-12-01:1"};
+    const b={id:"b",taskId:"auto:coach:fixture:2026-12-01:2"};
+    await db.query("insert into public.crm_state values ('taskHistory',$1::jsonb)",[JSON.stringify([a,a])]);
+    await db.exec(sql);
+    await db.exec("create trigger guard before update of payload on public.crm_state for each row execute function public.crm_guard_daily_completion_evidence()");
+    const update=items=>db.query("update public.crm_state set payload=$1::jsonb where state_key='taskHistory'",[JSON.stringify(items)]);
+    await assert.rejects(()=>update([a,b]),/Compte rendu quotidien ambigu/);
+    await update([a,a,b]);
+    assert.deepEqual((await db.query("select payload from public.crm_state where state_key='taskHistory'")).rows[0].payload,[a,a,b]);
+  } finally { await db.close(); }
+});

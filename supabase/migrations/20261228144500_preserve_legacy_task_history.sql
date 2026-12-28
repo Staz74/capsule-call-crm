@@ -35,7 +35,10 @@ begin
     select value into v_new from jsonb_array_elements(new.payload)
       where value->>v_link=v_old->>v_link and value->>'id'=v_old->>'id' limit 1;
     if (select count(*) from jsonb_array_elements(new.payload) x
-      where x->>v_link=v_old->>v_link or x->>'id'=v_old->>'id')<>1 then
+      where x->>v_link=v_old->>v_link or x->>'id'=v_old->>'id')<>1
+      or (old.state_key='taskHistory' and
+        (select count(*) from jsonb_array_elements(old.payload) x
+          where x->>v_link=v_old->>v_link or x->>'id'=v_old->>'id')>1) then
       -- Legacy journals may already contain several entries for one task.
       -- Permit an unrelated update only when that entire conflicting set is
       -- unchanged. Never remove, rewrite, or add to the ambiguous evidence.
