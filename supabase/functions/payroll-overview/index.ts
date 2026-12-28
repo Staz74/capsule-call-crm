@@ -1,4 +1,4 @@
-import { calculateTeleprospecting, isTeleprospector, teleprospectingDailyRows, teleprospectingTimeline, validTeleprospectingApproval, validPayDate, readTeleprospectingRows, TELEPROSPECTING_PAY_FROM } from "../_shared/teleprospecting-payroll.ts";
+import { calculateTeleprospecting, isTeleprospector, teleprospectingDailyRows, teleprospectingTimeline, teleprospectingDepartureDate, validTeleprospectingApproval, validPayDate, readTeleprospectingRows, TELEPROSPECTING_PAY_FROM } from "../_shared/teleprospecting-payroll.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
 import { autonomousRanks as ranks, rankFor, counselorTierFor, counselorGridRuleForMonth, counselorGridStartForMonth, COUNSELOR_GRID_EFFECTIVE_FROM, dailyProductionAdjustment, salaryBeforeCoefficient, payrollCompleteness, dedupeAppointmentReviews, qualityPenaltyForMonth } from "../_shared/payroll-calculations.ts";
@@ -462,31 +462,7 @@ Deno.serve(async (request: Request) => {
       return statuses.find((status: string) => status === "autonome" || status === "debutant") ||
         (month === "2026-12" && isTeleprospector(employee) ? "à confirmer" : "");
     };
-    const seenFormerPayrollIds = new Set<string>();
-    const formerPayrollEligible = archivedEmployees.filter((employee: any) => {
-      const id = String(employee?.id ?? "");
-      const departureDate = dateOf(employee?.archivedAt);
-      const archivedForMonth = departureDate >= monthStart && (departureDate <= lastDay || departureDate === nextMonthStart);
-      if (!id || normalize(employee.role).includes("conseiller") || !archivedForMonth || !statusCategory(employee)
-        || activeEmployeeIds.has(id) || seenFormerPayrollIds.has(id)) return false;
-      seenFormerPayrollIds.add(id);
-      return true;
-    });
-    const formerPayrollIds = new Set(formerPayrollEligible.map((employee: any) => String(employee.id)));
     const salaryAdjustments = Array.isArray(state.salaryAdjustments) ? state.salaryAdjustments : [];
-    const seenFormerAdjustmentIds = new Set<string>();
-    const formerEligible = archivedEmployees.filter((employee: any) => {
-      const id = String(employee?.id ?? "");
-      const departureDate = dateOf(employee?.archivedAt);
-      const leftDuringMonth = departureDate >= monthStart && departureDate <= lastDay;
-      const legacyHistory = Array.isArray(employee?.related?.onboardingHistory) ? employee.related.onboardingHistory : Array.isArray(employee?.onboardingHistory) ? employee.onboardingHistory : [];
-      const hasNovemberAutonomousProrata = month === "2026-11" && departureDate >= "2026-11-01" && legacyFixedForNovember(employee, legacyHistory, month).amount > 0;
-      const hasMonthAdjustment = salaryAdjustmentsForEmployee(salaryAdjustments, employee?.id, month).length > 0;
-      if (!id || normalize(employee.role).includes("conseiller") || leftDuringMonth || (!hasNovemberAutonomousProrata && !hasMonthAdjustment)
-        || activeEmployeeIds.has(id) || formerPayrollIds.has(id) || seenFormerAdjustmentIds.has(id)) return false;
-      seenFormerAdjustmentIds.add(id);
-      return true;
-    });
     const rows = Array.isArray(state.kpiRows) ? state.kpiRows : [];
     const payMonthStart = month + "-01";
     const { data: periodRecord, error: periodError } = await admin.from("crm_payroll_periods").select("period_status,snapshot,source_fingerprint,revision,verified_at,closed_at").eq("pay_month", payMonthStart).maybeSingle();
@@ -657,10 +633,27 @@ Deno.serve(async (request: Request) => {
     const appointmentFacts = appointmentResult.data || [];
     const appointmentSync = appointmentSyncResult.data || null;
     const ledgerAdjustments = ledgerResult.data || [];
+    const manualPayrollEvents = manualEventsResult.data || [];
+    const effectiveDeparture = (employee: any) => month === "2026-12" && isTeleprospector(employee)
+      ? teleprospectingDepartureDate(employee, manualPayrollEvents, month, todayDate) : "";
+    // The archive timestamp is only a candidate-selection fallback when no
+    // effective date is confirmed. It must never be displayed as a departure.
+    const selectionDeparture = (employee: any) => effectiveDeparture(employee) || dateOf(employee?.archivedAt);
+    const seenFormerPayrollIds = new Set<string>();
+    const formerPayrollEligible = archivedEmployees.filter((employee: any) => {
+      const id = String(employee?.id ?? ""), departureDate = selectionDeparture(employee);
+      const confirmed = effectiveDeparture(employee);
+      const inMonth = departureDate >= monthStart && (departureDate <= lastDay || (!confirmed && departureDate === nextMonthStart));
+      if (!id || normalize(employee.role).includes("conseiller") || !inMonth || !statusCategory(employee)
+        || activeEmployeeIds.has(id) || seenFormerPayrollIds.has(id)) return false;
+      seenFormerPayrollIds.add(id);
+      return true;
+    });
+    const formerPayrollIds = new Set(formerPayrollEligible.map((employee: any) => String(employee.id)));
     // An earlier departure enters December only with an explicit, referenced
     // debt in the existing adjustment ledger.
     if (month === "2026-12") for (const employee of archivedEmployees) {
-      const id = String(employee?.id ?? ""), departure = dateOf(employee?.archivedAt);
+      const id = String(employee?.id ?? ""), departure = selectionDeparture(employee);
       const due = ledgerAdjustments.some((a: any) => String(a.employee_id) === id &&
         a.currency === "MGA" && dateOf(a.source_period) && dateOf(a.source_period) < payMonthStart &&
         Number(a.amount) > 0 && String(a.reason || "").trim());
@@ -670,7 +663,18 @@ Deno.serve(async (request: Request) => {
       }
     }
     const contractTerms = contractTermsResult.data || [];
-    const manualPayrollEvents = manualEventsResult.data || [];
+    const seenFormerAdjustmentIds = new Set<string>();
+    const formerEligible = archivedEmployees.filter((employee: any) => {
+      const id = String(employee?.id ?? ""), departureDate = selectionDeparture(employee);
+      const leftDuringMonth = departureDate >= monthStart && departureDate <= lastDay;
+      const legacyHistory = Array.isArray(employee?.related?.onboardingHistory) ? employee.related.onboardingHistory : Array.isArray(employee?.onboardingHistory) ? employee.onboardingHistory : [];
+      const hasNovemberAutonomousProrata = month === "2026-11" && departureDate >= "2026-11-01" && legacyFixedForNovember(employee, legacyHistory, month).amount > 0;
+      const hasMonthAdjustment = salaryAdjustmentsForEmployee(salaryAdjustments, employee?.id, month).length > 0;
+      if (!id || normalize(employee.role).includes("conseiller") || leftDuringMonth || (!hasNovemberAutonomousProrata && !hasMonthAdjustment)
+        || activeEmployeeIds.has(id) || formerPayrollIds.has(id) || seenFormerAdjustmentIds.has(id)) return false;
+      seenFormerAdjustmentIds.add(id);
+      return true;
+    });
     const payrollRuleVersions = payrollRuleVersionsResult.data || [];
     const qualityRuleVersions = payrollRuleVersions.filter((rule: any) => rule.rule_key === "quality_rejected_appointment");
     const counselorGridRuleVersions = payrollRuleVersions.filter((rule: any) => rule.rule_key === "counselor_openings_salary_grid");
@@ -722,12 +726,15 @@ Deno.serve(async (request: Request) => {
     const formerPayrollEntries = formerPayrollEligible.map((employee: any) => {
       const category = statusCategory(employee);
       const archivedEmployee = { ...employee, status: category, previousStatus: category };
+      const departure = month === "2026-12" && isTeleprospector(employee)
+        ? effectiveDeparture(employee) : dateOf(employee.archivedAt);
       const key = "local:cc_attendance_" + employee.id;
       const attendance = attendanceByKey.get(key);
       return {
-        ...summarizeEmployee(archivedEmployee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(archivedEmployee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate, appointmentFacts, ledgerAdjustments, dateOf(employee.archivedAt), true, { ...teleContext, attendanceKnown: Boolean(attendance && typeof attendance === "object") }),
+        ...summarizeEmployee(archivedEmployee, rows, attendance && typeof attendance === "object" ? attendance : {}, salaryRules, historyForEmployee(archivedEmployee), adjustmentsForMonth, qualityHistory, appointmentReviewHistory, month, todayDate, appointmentFacts, ledgerAdjustments, departure || undefined, true, { ...teleContext, attendanceKnown: Boolean(attendance && typeof attendance === "object") }),
         isFormer: true,
-        departureDate: dateOf(employee.archivedAt)
+        departureDate: departure || null,
+        ...(month === "2026-12" && isTeleprospector(employee) ? { departureDateUnconfirmed: !departure } : {})
       };
     }).sort((a: any, b: any) => a.name.localeCompare(b.name, "fr"));
     const managementPayroll = month === "2026-11" ? contractTerms

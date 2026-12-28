@@ -67,16 +67,20 @@ class FixedDate extends Date {
   constructor(...args){super(...(args.length?args:["2026-12-02T12:00:00Z"]));}
   static now(){return Date.parse("2026-12-02T12:00:00Z");}
 }
-async function call(entry,tables,identity,body={month:"2026-12"}) {
+async function call(entry,tables,identity,body={month:"2026-12"},clock) {
   let handler;const log=[];
   const code=await readFile(new URL("../supabase/functions/"+entry+"/index.ts",import.meta.url),"utf8");
   const js=stripTypeScriptTypes(code.replace(/^import [^\n]*\n/gm,""));
   const role=identity==="admin"?"admin":"caller";
   const client={auth:{getUser:async()=>({data:{user:{id:identity,app_metadata:{role}}},error:null})},
     from:table=>new Query(tables,table,log)};
+  const Clock=clock?class extends Date {
+    constructor(...args){super(...(args.length?args:[clock]));}
+    static now(){return Date.parse(clock);}
+  }:FixedDate;
   runInNewContext(js,{...policy,...legacy,ranks:legacy.autonomousRanks,createClient:()=>client,Deno:{serve:f=>{handler=f;},env:{get:k=>({
     SUPABASE_URL:"https://fixture.invalid",SUPABASE_ANON_KEY:"fixture",SUPABASE_SERVICE_ROLE_KEY:"fixture"
-  })[k]}},Date:FixedDate,Request,Response,Intl,TextEncoder,crypto:webcrypto,console:{error(...args){log.push(args.map(String).join(" "));}}});
+  })[k]}},Date:Clock,Request,Response,Intl,TextEncoder,crypto:webcrypto,console:{error(...args){log.push(args.map(String).join(" "));}}});
   const response=await handler(new Request("https://fixture.invalid",{method:"POST",headers:{Authorization:"Bearer fixture"},body:JSON.stringify(body)}));
   return {status:response.status,body:await response.json(),log};
 }
@@ -144,4 +148,76 @@ test("dette antérieure : période d’origine enregistrée et mois courant refu
   assert.equal((await call("payroll-overview",db,"admin",{...adjustment,sourcePeriod:"2026-12"})).status,409);
   assert.equal((await call("payroll-overview",db,"admin",adjustment)).status,200);
   assert.equal(db.crm_payroll_adjustments[0].source_period,"2026-11-01");
+});
+
+test("sortie de décembre : date effective confirmée, indépendamment de l’archivage", async () => {
+  const clock="2026-12-28T12:00:00Z";
+  for(const archivedAt of ["2026-12-22","2027-01-02"]){
+    const db=fixture(), state=key=>db.crm_state.find(r=>r.state_key===key);
+    const former={...person,status:"Sorti",previousStatus:"Autonome",archivedAt};
+    state("employees").payload=[];
+    state("archivedEmployees").payload=[former,{...former}];
+    state("kpiRows").payload=[
+      {date:"2026-12-16",collaborateur:person.name,rdv_pris:1,ouvertures_lpp:1},
+      {date:"2026-12-19",collaborateur:person.name,rdv_pris:1,ouvertures_lpp:1}
+    ];
+    const event=(type,date,activity,ref)=>({employee_id:"42",event_type:type,event_date:date,activity,
+      event_status:"confirmed",source_reference:ref,justification:"Preuve fictive",created_by:"fixture-admin",
+      created_at:"2026-12-28T10:00:00Z"});
+    db.crm_payroll_manual_events=[
+      event("teleprospecting_departure_review","2026-12-01","2026-12-17","departure"),
+      event("teleprospecting_source_reconciliation","2026-12-01","","reconciliation"),
+      event("teleprospecting_signature","2026-12-16","","before"),
+      event("teleprospecting_signature","2026-12-19","","after")
+    ];
+    db.crm_brokerlink_appointment_sync[0].covered_to="2026-12-28";
+    const result=await call("payroll-overview",db,"admin",{month:"2026-12"},clock);
+    assert.equal(result.status,200,JSON.stringify(result));
+    assert.equal(result.body.formerPayrollEntries.length,1);
+    const row=result.body.formerPayrollEntries[0];
+    assert.equal(row.departureDate,"2026-12-17");
+    assert.equal(row.departureDateUnconfirmed,false);
+    assert.equal(row.signatures,1);
+    assert.equal(row.salary,40000,JSON.stringify(row.completeness));
+    db.crm_payroll_manual_events.push(event("teleprospecting_departure_settled","2026-12-01","40000","settlement"));
+    const settled=await call("payroll-overview",db,"admin",{month:"2026-12"},clock);
+    assert.equal(settled.body.formerPayrollEntries[0].departureSettled,true);
+    assert.equal(settled.body.formerPayrollEntries[0].salary,0);
+    db.crm_payroll_manual_events.pop();
+    // Conflicting confirmed dates cannot be resolved from the archive timestamp.
+    db.crm_payroll_manual_events.push(event("teleprospecting_departure_review","2026-12-01","2026-12-18","other"));
+    if(archivedAt==="2026-12-22"){
+      const ambiguous=await call("payroll-overview",db,"admin",{month:"2026-12"},clock);
+      const pending=ambiguous.body.formerPayrollEntries[0];
+      assert.equal(pending.departureDate,null);assert.equal(pending.departureDateUnconfirmed,true);
+      assert.equal(pending.salary,null);
+    }
+    const otherMonth=await call("payroll-overview",db,"admin",{month:"2026-11"},clock);
+    assert.equal(otherMonth.body.formerPayrollEntries.length,0);
+    state("archivedEmployees").payload=[{...former,occupation:"Conseil",role:"Conseiller"}];
+    const otherRole=await call("payroll-overview",db,"admin",{month:"2026-12"},clock);
+    assert.equal(otherRole.body.formerPayrollEntries.length,0);
+    db.crm_payroll_periods=[{pay_month:"2026-12-01",period_status:"closed",snapshot:{formerPayrollEntries:[{departureDate:"2026-12-10"}]},revision:1}];
+    const closed=await call("payroll-overview",db,"admin",{month:"2026-12"},clock);
+    assert.deepEqual(closed.body.formerPayrollEntries,[{departureDate:"2026-12-10"}]);
+    assert.equal(closed.body.fromSnapshot,true);
+  }
+});
+
+test("régularisation antérieure : départ effectif hors mois, dette explicitement confirmée", async () => {
+  const db=fixture(), state=key=>db.crm_state.find(r=>r.state_key===key);
+  const former={...person,status:"Sorti",previousStatus:"Autonome",archivedAt:"2026-12-22"};
+  state("employees").payload=[];state("archivedEmployees").payload=[former,former];
+  db.crm_payroll_manual_events=[{employee_id:"42",event_type:"teleprospecting_departure_review",
+    event_date:"2026-12-01",activity:"2026-11-25|prior_due_confirmed",event_status:"confirmed",
+    source_reference:"review",justification:"Validation fictive",created_by:"fixture-admin",created_at:"2026-12-28T10:00:00Z"}];
+  const clock="2026-12-28T12:00:00Z";
+  let result=await call("payroll-overview",db,"admin",{month:"2026-12"},clock);
+  assert.equal(result.body.formerPayrollEntries.length,0);
+  db.crm_payroll_adjustments=[{employee_id:"42",pay_month:"2026-12-01",source_period:"2026-11-01",
+    amount:40000,currency:"MGA",reason:"Dette fictive confirmée",created_at:"2026-12-27T10:00:00Z"}];
+  result=await call("payroll-overview",db,"admin",{month:"2026-12"},clock);
+  assert.equal(result.body.formerPayrollEntries.length,1);
+  assert.equal(result.body.formerPayrollEntries[0].departureDate,"2026-11-25");
+  assert.equal(result.body.formerPayrollEntries[0].salary,40000,JSON.stringify(result.body.formerPayrollEntries[0].completeness));
 });

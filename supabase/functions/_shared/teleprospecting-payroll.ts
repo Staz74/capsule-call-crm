@@ -116,6 +116,18 @@ export function teleprospectingDailyRows(rows: any[], parseDate: (v: unknown) =>
     return { date: day, appointments: rdv, signatures: signatures ? number(keys[signatures]) : null, worked };
   });
 }
+// Only a dated, attributable direction review establishes a departure date.
+export function teleprospectingDepartureDate(employee: any, events: any[], month: string, today: string): string {
+  const id = String(employee?.id ?? ""), first = month + "-01";
+  const reviews = (Array.isArray(events) ? events : []).filter(e =>
+    String(e.employee_id) === id && e.event_type === "teleprospecting_departure_review" &&
+    e.event_status === "confirmed" && e.created_by && String(e.source_reference || "").trim() &&
+    String(e.justification || "").trim() && Number.isFinite(Date.parse(String(e.created_at || ""))) &&
+    String(e.created_at).slice(0,10) <= today && e.event_date === first);
+  const dates = [...new Set(reviews.map(e => validPayDate(String(e.activity || "").split("|")[0])).filter(Boolean))];
+  const date = dates.length === 1 ? String(dates[0]) : "", start = validPayDate(employee?.actualStart);
+  return date && date <= today && (!start || date >= start) ? date : "";
+}
 // December departures are commission-only estimates. The existing adjustment
 // ledger carries explicitly approved earlier debts; no prior period is reopened.
 function decemberDeparture(input: any, first: string, last: string, today: string) {
@@ -125,8 +137,7 @@ function decemberDeparture(input: any, first: string, last: string, today: strin
     String(e.source_reference || "").trim() && String(e.justification || "").trim() &&
     Number.isFinite(Date.parse(String(e.created_at || ""))) && String(e.created_at).slice(0,10) <= today;
   const reviews = events.filter((e: any) => e.event_type === "teleprospecting_departure_review" && proof(e) && e.event_date === first);
-  const dates = [...new Set(reviews.map((e: any) => validPayDate(String(e.activity || "").split("|")[0])).filter(Boolean))];
-  const departure = dates.length === 1 ? String(dates[0]) : "";
+  const departure = teleprospectingDepartureDate(input.employee, events, first.slice(0,7), today);
   const start = validPayDate(input.employee.actualStart);
   if (!departure || departure > today || (start && departure < start)) issues.push("Départ effectif à confirmer par la direction");
   if (!start) issues.push("Date d’entrée effective non établie");
