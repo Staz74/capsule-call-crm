@@ -59,7 +59,8 @@ class Query {
     }
     let rows=(this.tables[this.table]||[]).filter(r=>this.filters.every(f=>f(r)));
     if(this.sort)rows.sort((a,b)=>String(a[this.sort]).localeCompare(String(b[this.sort])));
-    const count=rows.length; rows=rows.slice(this.start,this.end+1);
+    const count=rows.length; rows=rows.slice(this.start,Math.min(this.end+1,this.start+1000));
+    if(this.tables.__truncateTelePage && this.table==="crm_payroll_manual_events" && this.start>=1000) rows=rows.slice(0,-1);
     return Promise.resolve({data:this.isSingle?(rows[0]||null):rows,count,error:null}).then(resolve,reject);
   }catch(e){return Promise.reject(e).then(resolve,reject);}}
 }
@@ -220,4 +221,32 @@ test("régularisation antérieure : départ effectif hors mois, dette explicitem
   assert.equal(result.body.formerPayrollEntries.length,1);
   assert.equal(result.body.formerPayrollEntries[0].departureDate,"2026-11-25");
   assert.equal(result.body.formerPayrollEntries[0].salary,40000,JSON.stringify(result.body.formerPayrollEntries[0].completeness));
+});
+
+test("preuves paginées avant sélection, même sans actif et avec archivage en janvier", async () => {
+  const db=fixture(), state=key=>db.crm_state.find(r=>r.state_key===key);
+  state("employees").payload=[];
+  state("archivedEmployees").payload=[{...person,status:"Sorti",previousStatus:"Autonome",archivedAt:"2027-01-02"}];
+  state("kpiRows").payload=[{date:"2026-12-16",collaborateur:person.name,rdv_pris:1,ouvertures_lpp:1}];
+  const event=(id,type,employee_id,activity="",date="2026-12-01")=>({id,employee_id,event_type:type,event_date:date,
+    activity,event_status:"confirmed",source_reference:id,justification:"Preuve fictive",
+    created_by:"fixture-admin",created_at:"2026-12-28T10:00:00Z"});
+  db.crm_payroll_manual_events=[
+    ...Array.from({length:1000},(_,i)=>event("a"+String(i).padStart(4,"0"),"counselor_opening","other")),
+    ...Array.from({length:1000},(_,i)=>event("b"+String(i).padStart(4,"0"),"teleprospecting_signature","other","","2026-12-16")),
+    event("z1","teleprospecting_departure_review","42","2026-12-17"),
+    event("z2","teleprospecting_source_reconciliation","42"),
+    event("z3","teleprospecting_signature","42","","2026-12-16")
+  ];
+  db.crm_brokerlink_appointment_sync[0].covered_to="2026-12-28";
+  const clock="2026-12-28T12:00:00Z";
+  const result=await call("payroll-overview",db,"admin",{month:"2026-12"},clock);
+  assert.equal(result.status,200,JSON.stringify(result));
+  assert.equal(result.body.formerPayrollEntries.length,1);
+  assert.equal(result.body.formerPayrollEntries[0].departureDate,"2026-12-17");
+  assert.equal(result.body.formerPayrollEntries[0].salary,40000);
+  db.__truncateTelePage=true;
+  const truncated=await call("payroll-overview",db,"admin",{month:"2026-12"},clock);
+  assert.equal(truncated.status,500);
+  assert.equal(truncated.body.formerPayrollEntries,undefined);
 });

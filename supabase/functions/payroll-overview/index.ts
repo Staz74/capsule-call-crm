@@ -634,8 +634,21 @@ Deno.serve(async (request: Request) => {
     const appointmentSync = appointmentSyncResult.data || null;
     const ledgerAdjustments = ledgerResult.data || [];
     const manualPayrollEvents = manualEventsResult.data || [];
+    // Read the same complete, type-filtered evidence for selection and calculation.
+    // December archives can contain a validated departure from this month even
+    // when no active teleprospector remains.
+    const mayHaveTeleEvidence = month + "-01" >= TELEPROSPECTING_PAY_FROM &&
+      (eligible.some(isTeleprospector) || archivedEmployees.some((employee: any) => {
+        const archived = dateOf(employee?.archivedAt);
+        return isTeleprospector(employee) && (month === "2026-12" ||
+          (archived >= monthStart && (archived <= lastDay || archived === nextMonthStart)));
+      }));
+    const teleEvents = mayHaveTeleEvidence ? await readTeleprospectingRows(() => admin.from("crm_payroll_manual_events")
+      .select("id,employee_id,event_type,event_date,activity,event_status,source_reference,justification,created_by,created_at", { count: "exact" })
+      .in("event_type", ["teleprospecting_signature","teleprospecting_signature_reversal","teleprospecting_source_reconciliation","teleprospecting_daily_malus_validation","teleprospecting_late_validation","teleprospecting_december_status","teleprospecting_departure_review","teleprospecting_departure_settled"])
+      .gte("event_date", payMonthStart).lte("event_date", monthEndDate).order("id")) : [];
     const effectiveDeparture = (employee: any) => month === "2026-12" && isTeleprospector(employee)
-      ? teleprospectingDepartureDate(employee, manualPayrollEvents, month, todayDate) : "";
+      ? teleprospectingDepartureDate(employee, teleEvents, month, todayDate) : "";
     // The archive timestamp is only a candidate-selection fallback when no
     // effective date is confirmed. It must never be displayed as a departure.
     const selectionDeparture = (employee: any) => effectiveDeparture(employee) || dateOf(employee?.archivedAt);
@@ -705,14 +718,9 @@ Deno.serve(async (request: Request) => {
       return fallback.length ? { ...onboardingHistory, [id]: fallback } : onboardingHistory;
     };
     const teleEnabled = month + "-01" >= TELEPROSPECTING_PAY_FROM && [...eligible, ...formerPayrollEligible].some(isTeleprospector);
-    const [teleBooked, teleEvents] = teleEnabled ? await Promise.all([
-      readTeleprospectingRows(() => admin.from("crm_brokerlink_appointments").select("brokerlink_appointment_id,caller_employee_id,booked_date", { count: "exact" })
-        .eq("campaign", "LPP").gte("booked_date", payMonthStart).lte("booked_date", monthEndDate).order("brokerlink_appointment_id")),
-      readTeleprospectingRows(() => admin.from("crm_payroll_manual_events")
-        .select("id,employee_id,event_type,event_date,activity,event_status,source_reference,justification,created_by,created_at", { count: "exact" })
-          .in("event_type", ["teleprospecting_signature","teleprospecting_signature_reversal","teleprospecting_source_reconciliation","teleprospecting_daily_malus_validation","teleprospecting_late_validation","teleprospecting_december_status","teleprospecting_departure_review","teleprospecting_departure_settled"])
-        .gte("event_date", payMonthStart).lte("event_date", monthEndDate).order("id"))
-    ]) : [[], []];
+    const teleBooked = teleEnabled ? await readTeleprospectingRows(() => admin.from("crm_brokerlink_appointments")
+      .select("brokerlink_appointment_id,caller_employee_id,booked_date", { count: "exact" })
+      .eq("campaign", "LPP").gte("booked_date", payMonthStart).lte("booked_date", monthEndDate).order("brokerlink_appointment_id")) : [];
     const teleSyncThrough = month >= currentMonth() ? todayDate : monthEndDate;
     const teleSyncComplete = Boolean(appointmentSync?.last_success_at && appointmentSync?.covered_from &&
       appointmentSync?.covered_to && String(appointmentSync.covered_from) <= payMonthStart &&
